@@ -1527,6 +1527,18 @@ export class HermesClient {
       this.emit()
     }
     void this.refreshSessions()
+    // A messaging chat compresses through the gateway's own lane: rotation gives a
+    // new session id, in-place compaction keeps the old one. Either way the viewer
+    // must reload that transcript, otherwise the chat looks unchanged after a
+    // successful compression.
+    const targetSession = typeof record.target_session_id === 'string' ? record.target_session_id : ''
+    if (record.status === 'compressed' && targetSession) {
+      try {
+        await this.openSession(targetSession)
+      } catch {
+        // Keep the report even if the reload fails; the next open fetches it.
+      }
+    }
     if (record.status === 'pending') {
       return 'Compression is still running on Hermes; the new history will appear when it finishes.'
     }
