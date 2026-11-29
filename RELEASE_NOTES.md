@@ -1,3 +1,16 @@
+## v0.0.93
+
+### Fixed
+
+- A dropped socket no longer strands the app on "Connecting…". The reconnect
+  scheduler skipped scheduling while the phase already read `connecting`, so one
+  interrupted attempt stopped every retry until the user pressed Reconnect.
+- Disconnects now say what happened in plain language — network reset, gateway
+  restart, or a timeout — instead of the raw `IO error: … (os error 10054)`, and
+  the Try again action stays available while the automatic retry continues.
+- After a gateway-side compression the viewer reloads the compressed session, so
+  the shortened transcript appears immediately instead of looking unchanged.
+
 ## v0.0.92
 
 ### Fixed

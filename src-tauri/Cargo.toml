@@ -1,6 +1,6 @@
 [package]
 name = "icyteru-desktop"
-version = "0.0.92"
+version = "0.0.93"
 edition = "2024"
 rust-version = "1.90"
 
