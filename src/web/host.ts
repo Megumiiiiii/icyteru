@@ -106,6 +106,29 @@ function readBackgroundConnectionPref(): boolean {
 }
 
 /**
+ * A dropped socket is not a broken setup, but the user still needs to know it
+ * happened and must be able to retry. The raw Windows/Tauri text
+ * ("IO error: An existing connection was forcibly closed ... os error 10054")
+ * is unreadable, so the banner gets a plain reason plus a hint that Icyteru is
+ * already retrying.
+ */
+function describeDisconnect(message: string): string {
+  if (/os error 10054|forcibly closed|connection reset|reset by peer|econnreset/i.test(message)) {
+    return 'Connection dropped by the network. Retrying automatically…'
+  }
+  if (/os error 10053|connection aborted/i.test(message)) {
+    return 'Connection was aborted locally. Retrying automatically…'
+  }
+  if (/os error 1006|1001|1013|going away|try again later/i.test(message)) {
+    return 'Hermes is restarting. Retrying automatically…'
+  }
+  if (/timed out|timeout|did not answer/i.test(message)) {
+    return 'Hermes did not answer in time. Retrying automatically…'
+  }
+  return message
+}
+
+/**
  * A dropped socket is not a broken setup. Windows/Tailscale resets arrive as
  * "os error 10054 / forcibly closed"; show a quiet reconnect instead of an error
  * card, otherwise a routine retry looks like a failure.
@@ -118,10 +141,10 @@ const client = new HermesClient(() => {
   if (client.lastError) {
     if (isTransientNetworkError(client.lastError)) {
       // Schedule before switching the phase: scheduleReconnect refuses 'connecting'.
-      error = ''
-      status = 'Connection lost — reconnecting…'
+      status = ''
+      error = describeDisconnect(client.lastError)
       scheduleReconnect()
-      phase = 'connecting'
+      phase = 'error'
     } else {
       phase = 'error'
       error = client.lastError
@@ -330,10 +353,10 @@ async function connectSaved(preserveScreen = false): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : ''
     if (isTransientNetworkError(message)) {
-      error = ''
-      status = 'Connection lost — reconnecting…'
+      status = ''
+      error = describeDisconnect(client.lastError)
       scheduleReconnect()
-      phase = 'connecting'
+      phase = 'error'
     } else {
       phase = 'error'
       error = message || 'Could not connect to Hermes.'

@@ -64,6 +64,29 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempt = 0
 
 /**
+ * A dropped socket is not a broken setup, but the user still needs to know it
+ * happened and must be able to retry. The raw Windows/Tauri text
+ * ("IO error: An existing connection was forcibly closed ... os error 10054")
+ * is unreadable, so the banner gets a plain reason plus a hint that Icyteru is
+ * already retrying.
+ */
+function describeDisconnect(message: string): string {
+  if (/os error 10054|forcibly closed|connection reset|reset by peer|econnreset/i.test(message)) {
+    return 'Connection dropped by the network. Retrying automatically…'
+  }
+  if (/os error 10053|connection aborted/i.test(message)) {
+    return 'Connection was aborted locally. Retrying automatically…'
+  }
+  if (/os error 1006|1001|1013|going away|try again later/i.test(message)) {
+    return 'Hermes is restarting. Retrying automatically…'
+  }
+  if (/timed out|timeout|did not answer/i.test(message)) {
+    return 'Hermes did not answer in time. Retrying automatically…'
+  }
+  return message
+}
+
+/**
  * A dropped socket is not a broken setup: Windows reports WSAECONNRESET as
  * "os error 10054 / forcibly closed". Surfacing that as an error card makes a
  * routine reconnect look like a failure, so it retries quietly instead.
@@ -96,18 +119,13 @@ function scheduleReconnect(): void {
 
 const client = new HermesClient(() => {
   if (client.lastError) {
-    if (isTransientNetworkError(client.lastError)) {
-      // Schedule while the phase is still 'ready': scheduleReconnect refuses to run
-      // once the phase reads 'connecting'.
-      error = ''
-      status = 'Connection lost — reconnecting…'
-      scheduleReconnect()
-      phase = 'connecting'
-    } else {
-      phase = 'error'
-      error = client.lastError
-      scheduleReconnect()
-    }
+    const message = client.lastError
+    // Show the reason and keep the retry button, but never the raw IO text; the
+    // reconnect is already scheduled, so the banner says so.
+    status = ''
+    error = isTransientNetworkError(message) ? describeDisconnect(message) : message
+    phase = 'error'
+    scheduleReconnect()
   }
   publish()
 })
