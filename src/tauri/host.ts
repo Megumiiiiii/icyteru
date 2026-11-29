@@ -107,7 +107,7 @@ function clearReconnectTimer(): void {
 }
 
 function scheduleReconnect(): void {
-  if (!saved.url || reconnectTimer || reconnecting || phase === 'connecting' || client.state.connected) return
+  if (!saved.url || reconnectTimer || reconnecting || client.state.connected) return
   if (error && isAuthError(error)) return
   const delay = RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)]
   reconnectAttempt += 1
