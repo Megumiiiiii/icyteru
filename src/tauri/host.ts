@@ -63,6 +63,15 @@ const RECONNECT_DELAYS_MS = [2000, 4000, 8000, 15000, 30000]
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempt = 0
 
+/**
+ * A dropped socket is not a broken setup: Windows reports WSAECONNRESET as
+ * "os error 10054 / forcibly closed". Surfacing that as an error card makes a
+ * routine reconnect look like a failure, so it retries quietly instead.
+ */
+function isTransientNetworkError(message: string): boolean {
+  return /os error 1005[0-9]|forcibly closed|connection reset|reset by peer|broken pipe|econnreset|connection aborted|network is unreachable/i.test(message)
+}
+
 function isAuthError(message: string): boolean {
   return /token|password|sign in|unauthorized|forbidden|401|403|refused the/i.test(message)
 }
@@ -87,9 +96,18 @@ function scheduleReconnect(): void {
 
 const client = new HermesClient(() => {
   if (client.lastError) {
-    phase = 'error'
-    error = client.lastError
-    scheduleReconnect()
+    if (isTransientNetworkError(client.lastError)) {
+      // Schedule while the phase is still 'ready': scheduleReconnect refuses to run
+      // once the phase reads 'connecting'.
+      error = ''
+      status = 'Connection lost — reconnecting…'
+      scheduleReconnect()
+      phase = 'connecting'
+    } else {
+      phase = 'error'
+      error = client.lastError
+      scheduleReconnect()
+    }
   }
   publish()
 })

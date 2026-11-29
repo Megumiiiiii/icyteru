@@ -105,11 +105,28 @@ function readBackgroundConnectionPref(): boolean {
   }
 }
 
+/**
+ * A dropped socket is not a broken setup. Windows/Tailscale resets arrive as
+ * "os error 10054 / forcibly closed"; show a quiet reconnect instead of an error
+ * card, otherwise a routine retry looks like a failure.
+ */
+function isTransientNetworkError(message: string): boolean {
+  return /os error 1005[0-9]|forcibly closed|connection reset|reset by peer|broken pipe|econnreset|connection aborted|network is unreachable/i.test(message)
+}
+
 const client = new HermesClient(() => {
   if (client.lastError) {
-    phase = 'error'
-    error = client.lastError
-    scheduleReconnect()
+    if (isTransientNetworkError(client.lastError)) {
+      // Schedule before switching the phase: scheduleReconnect refuses 'connecting'.
+      error = ''
+      status = 'Connection lost — reconnecting…'
+      scheduleReconnect()
+      phase = 'connecting'
+    } else {
+      phase = 'error'
+      error = client.lastError
+      scheduleReconnect()
+    }
   }
   publish()
 })
@@ -311,10 +328,18 @@ async function connectSaved(preserveScreen = false): Promise<void> {
     reconnectAttempt = 0
     await syncPushToken()
   } catch (err) {
-    phase = 'error'
-    error = err instanceof Error ? err.message : 'Could not connect to Hermes.'
-    status = ''
-    scheduleReconnect()
+    const message = err instanceof Error ? err.message : ''
+    if (isTransientNetworkError(message)) {
+      error = ''
+      status = 'Connection lost — reconnecting…'
+      scheduleReconnect()
+      phase = 'connecting'
+    } else {
+      phase = 'error'
+      error = message || 'Could not connect to Hermes.'
+      status = ''
+      scheduleReconnect()
+    }
   }
   publish()
 }
