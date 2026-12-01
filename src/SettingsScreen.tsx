@@ -35,6 +35,22 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   const [busy, setBusy] = useState(false)
   const [confirmForget, setConfirmForget] = useState(false)
   const [sakugaOn, setSakugaOn] = useState(isSakugaEnabled)
+  const [liquidTint, setLiquidTint] = useState(() => {
+    try {
+      const raw = Number(localStorage.getItem('icyteru-liquid-tint'))
+      return Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.15
+    } catch {
+      return 0.15
+    }
+  })
+  const isLiquid = snapshot.connection.theme === 'liquid-light' || snapshot.connection.theme === 'liquid-dark'
+  function changeLiquidTint(next: number) {
+    const clamped = Math.min(1, Math.max(0, next))
+    setLiquidTint(clamped)
+    try { localStorage.setItem('icyteru-liquid-tint', String(clamped)) } catch { /* ignore */ }
+    document.documentElement.style.setProperty('--liquid-tint', String(clamped))
+    window.dispatchEvent(new Event('icyteru:liquid-tint'))
+  }
   const [globalModelIndex, setGlobalModelIndex] = useState(() =>
     findModelChoiceIndex(snapshot.models, snapshot.globalModel, snapshot.globalProvider)
   )
@@ -287,9 +303,43 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               </button>
             ))}
           </div>
-          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, and the GitHub themes are the familiar plain light/dark palettes. System follows GitHub Light/Dark. Custom images below apply to GitHub Light/Dark only.</p>
+          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, and Liquid Light/Dark are translucent glass themes. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
+          {isLiquid && (
+            <div className="liquid-glass-control">
+              <div className="liquid-slider-pill">
+                <span className="liquid-icon" aria-hidden="true" title="Clear">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <rect x="3.5" y="4.5" width="11" height="11" rx="3" />
+                    <rect x="9.5" y="8.5" width="11" height="11" rx="3" />
+                  </svg>
+                </span>
+                <div className="liquid-range-wrap">
+                  <input
+                    className="liquid-range"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    aria-label="Liquid Glass clarity and tint"
+                    value={liquidTint}
+                    onChange={event => changeLiquidTint(Number(event.target.value))}
+                  />
+                  <div className="liquid-ticks" aria-hidden="true">
+                    <span /><span /><span />
+                  </div>
+                </div>
+                <span className="liquid-icon" aria-hidden="true" title="Tinted">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="3.5" y="4.5" width="11" height="11" rx="3" opacity="0.55" />
+                    <rect x="9.5" y="8.5" width="11" height="11" rx="3" />
+                  </svg>
+                </span>
+              </div>
+              <p className="hint liquid-caption">Clear is more transparent and tinted increases opacity, adding contrast to content and controls.</p>
+            </div>
+          )}
           <BackgroundCard
-            title="GitHub Light background"
+            title="Light background (GitHub & Liquid)"
             image={appearance?.light ?? null}
             onPick={file => {
               setAppearanceNote('')
@@ -305,7 +355,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             }}
           />
           <BackgroundCard
-            title="GitHub Dark background"
+            title="Dark background (GitHub & Liquid)"
             image={appearance?.dark ?? null}
             onPick={file => {
               setAppearanceNote('')
@@ -330,9 +380,9 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             />
           </label>
           <label>
-            Frost the panels ({Math.round(appearance?.blur ?? 12)} px)
+            {isLiquid ? `Glass blur (${Math.round(appearance?.blur ?? 12)} px)` : `Frost the panels (${Math.round(appearance?.blur ?? 12)} px)`}
             <input
-              type="range" min={0} max={28} step={1}
+              type="range" min={0} max={32} step={1}
               value={appearance?.blur ?? 12}
               onChange={event => void window.icyteru.setBackdrop(appearance?.dim ?? 0.4, Number(event.target.value)).then(onAppearance)}
             />
@@ -975,6 +1025,8 @@ function themeLabel(theme: ThemePreference): string {
     abyss: 'Abyss',
     'github-light': 'GitHub Light',
     'github-dark': 'GitHub Dark',
+    'liquid-light': 'Liquid Light',
+    'liquid-dark': 'Liquid Dark',
     system: 'System'
   }
   return labels[theme]

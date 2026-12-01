@@ -43,7 +43,7 @@ function session(id: string, title: string, source: string, minutesAgo: number):
 
 export function previewSnapshot(shot: string): Snapshot {
   const dark = shot.startsWith('dark')
-  const namedTheme = ['sakura', 'antartika', 'kraft', 'abyss', 'github-light', 'github-dark']
+  const namedTheme = ['sakura', 'antartika', 'kraft', 'abyss', 'github-light', 'github-dark', 'liquid-light', 'liquid-dark']
     .find(theme => shot.startsWith(theme))
   const connect = shot === 'connect'
   const markdown = shot === 'markdown' || shot === 'dark-markdown'

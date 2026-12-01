@@ -55,8 +55,8 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const mode = snapshot.connection.theme === 'system'
     ? (dark ? 'github-dark' : 'github-light')
     : snapshot.connection.theme
-  const image = mode === 'github-light' || mode === 'github-dark'
-    ? (mode === 'github-dark' ? appearance?.dark : appearance?.light)
+  const image = mode === 'github-light' || mode === 'github-dark' || mode === 'liquid-light' || mode === 'liquid-dark'
+    ? (mode === 'github-dark' || mode === 'liquid-dark' ? appearance?.dark : appearance?.light)
     : null
   useEffect(() => {
     void window.icyteru.getAppearance().then(setAppearance).catch(() => undefined)
@@ -158,20 +158,39 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     const root = document.documentElement
     root.dataset.backdrop = image
       ? 'image'
-      : mode === 'sakura'
-        ? 'sakura'
-        : mode === 'abyss'
-          ? 'abyss'
-          : mode === 'antartika'
-            ? 'antartika'
-            : mode === 'kraft'
-              ? 'kraft'
-              : mode === 'dark'
-                ? 'stars'
-                : 'plain'
+      : mode === 'liquid-light'
+        ? 'liquid-light'
+        : mode === 'liquid-dark'
+          ? 'liquid-dark'
+          : mode === 'sakura'
+            ? 'sakura'
+            : mode === 'abyss'
+              ? 'abyss'
+              : mode === 'antartika'
+                ? 'antartika'
+                : mode === 'kraft'
+                  ? 'kraft'
+                  : mode === 'dark'
+                    ? 'stars'
+                    : 'plain'
     root.style.setProperty('--bg-dim', String(appearance?.dim ?? 0.4))
     root.style.setProperty('--panel-blur', `${appearance?.blur ?? 12}px`)
   }, [mode, image, dark, appearance, snapshot.connection.theme])
+
+  useEffect(() => {
+    const applyTint = () => {
+      try {
+        const raw = Number(localStorage.getItem('icyteru-liquid-tint'))
+        const val = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.15
+        document.documentElement.style.setProperty('--liquid-tint', String(val))
+      } catch {
+        document.documentElement.style.setProperty('--liquid-tint', '0.15')
+      }
+    }
+    applyTint()
+    window.addEventListener('icyteru:liquid-tint', applyTint)
+    return () => window.removeEventListener('icyteru:liquid-tint', applyTint)
+  }, [])
 
   useEffect(() => {
     const openFromNotification = () => setPhoneView('chat')
@@ -567,7 +586,7 @@ function useDark(theme: ThemePreference): boolean {
   return dark
 }
 
-const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark'])
+const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark'])
 
 function resolveDark(theme: ThemePreference): boolean {
   if (theme === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches
