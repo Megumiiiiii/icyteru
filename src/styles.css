@@ -223,6 +223,29 @@
   --glass: rgba(22, 28, 42, calc(0.18 + var(--liquid-tint) * 0.58));
 }
 
+:root[data-theme="transparent"] {
+  color-scheme: dark;
+  --liquid-tint: 0.15;
+  --bg: transparent;
+  --sidebar: rgba(15, 23, 42, calc(0.22 + var(--liquid-tint) * 0.55));
+  --panel: rgba(15, 23, 42, calc(0.24 + var(--liquid-tint) * 0.55));
+  --surface: rgba(24, 34, 56, calc(0.28 + var(--liquid-tint) * 0.52));
+  --ink: #f8fafc;
+  --muted: #cbd5e1;
+  --line: rgba(255, 255, 255, calc(0.18 + var(--liquid-tint) * 0.18));
+  --accent: #38bdf8;
+  --accent-ink: #082f49;
+  --user: rgba(56, 189, 248, calc(0.18 + var(--liquid-tint) * 0.28));
+  --bubble-user: rgba(56, 189, 248, calc(0.22 + var(--liquid-tint) * 0.34));
+  --bubble-assistant: rgba(15, 23, 42, calc(0.24 + var(--liquid-tint) * 0.52));
+  --bubble-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 0, 0, 0.32);
+  --danger: #fca5a5;
+  --ok: #86efac;
+  --ok-bg: rgba(20, 83, 45, 0.45);
+  --shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 18px 50px rgba(0, 0, 0, 0.45);
+  --glass: rgba(15, 23, 42, calc(0.22 + var(--liquid-tint) * 0.55));
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 html, body { overscroll-behavior: none; }
@@ -2494,8 +2517,18 @@ html[data-backdrop="liquid-dark"] .sky-dim {
   opacity: 0;
 }
 
+html[data-theme="transparent"],
+html[data-theme="transparent"] body,
+html[data-theme="transparent"] #root {
+  background: transparent !important;
+}
+html[data-theme="transparent"] .sky {
+  display: none;
+}
+
 html[data-theme="liquid-light"] .chat,
-html[data-theme="liquid-dark"] .chat {
+html[data-theme="liquid-dark"] .chat,
+html[data-theme="transparent"] .chat {
   background: transparent;
   backdrop-filter: none;
 }
@@ -2507,7 +2540,11 @@ html[data-theme="liquid-light"] .connect-card,
 html[data-theme="liquid-dark"] .sidebar,
 html[data-theme="liquid-dark"] .details,
 html[data-theme="liquid-dark"] .settings,
-html[data-theme="liquid-dark"] .connect-card {
+html[data-theme="liquid-dark"] .connect-card,
+html[data-theme="transparent"] .sidebar,
+html[data-theme="transparent"] .details,
+html[data-theme="transparent"] .settings,
+html[data-theme="transparent"] .connect-card {
   background: var(--glass);
   backdrop-filter: blur(var(--panel-blur)) saturate(185%);
   -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(185%);
@@ -2522,7 +2559,12 @@ html[data-theme="liquid-dark"] .chat-head,
 html[data-theme="liquid-dark"] .composer,
 html[data-theme="liquid-dark"] .bubble,
 html[data-theme="liquid-dark"] .settings section,
-html[data-theme="liquid-dark"] .phone-nav {
+html[data-theme="liquid-dark"] .phone-nav,
+html[data-theme="transparent"] .chat-head,
+html[data-theme="transparent"] .composer,
+html[data-theme="transparent"] .bubble,
+html[data-theme="transparent"] .settings section,
+html[data-theme="transparent"] .phone-nav {
   backdrop-filter: blur(var(--panel-blur)) saturate(185%);
   -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(185%);
 }
@@ -2536,20 +2578,25 @@ html[data-theme="liquid-light"] .settings section {
 
 html[data-theme="liquid-dark"] .composer,
 html[data-theme="liquid-dark"] .bubble,
-html[data-theme="liquid-dark"] .settings section {
+html[data-theme="liquid-dark"] .settings section,
+html[data-theme="transparent"] .composer,
+html[data-theme="transparent"] .bubble,
+html[data-theme="transparent"] .settings section {
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.26), 0 10px 30px rgba(0, 0, 0, 0.32);
 }
 
 html[data-theme="liquid-light"] .ghost,
-html[data-theme="liquid-dark"] .ghost {
+html[data-theme="liquid-dark"] .ghost,
+html[data-theme="transparent"] .ghost {
   backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
   -webkit-backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
 }
 
 @media (max-width: 900px) {
   html[data-theme="liquid-light"] .bubble,
-  html[data-theme="liquid-dark"] .bubble {
+  html[data-theme="liquid-dark"] .bubble,
+  html[data-theme="transparent"] .bubble {
     backdrop-filter: blur(min(var(--panel-blur), 14px)) saturate(150%);
     -webkit-backdrop-filter: blur(min(var(--panel-blur), 14px)) saturate(150%);
   }

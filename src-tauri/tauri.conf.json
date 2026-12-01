@@ -23,7 +23,7 @@
         "center": true,
         "resizable": true,
         "visible": true,
-        "backgroundColor": "#f4f1ea",
+        "transparent": true,
         "useHttpsScheme": true,
         "dragDropEnabled": true,
         "zoomHotkeysEnabled": true,

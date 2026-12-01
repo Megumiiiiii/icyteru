@@ -43,7 +43,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
       return 0.15
     }
   })
-  const isLiquid = snapshot.connection.theme === 'liquid-light' || snapshot.connection.theme === 'liquid-dark'
+  const isLiquid = snapshot.connection.theme === 'liquid-light' || snapshot.connection.theme === 'liquid-dark' || snapshot.connection.theme === 'transparent'
   function changeLiquidTint(next: number) {
     const clamped = Math.min(1, Math.max(0, next))
     setLiquidTint(clamped)
@@ -303,7 +303,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               </button>
             ))}
           </div>
-          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, and Liquid Light/Dark are translucent glass themes. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
+          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, Liquid Light/Dark are translucent glass themes, and Transparent makes the desktop window see-through. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
           {isLiquid && (
             <div className="liquid-glass-control">
               <div className="liquid-slider-pill">
@@ -1027,6 +1027,7 @@ function themeLabel(theme: ThemePreference): string {
     'github-dark': 'GitHub Dark',
     'liquid-light': 'Liquid Light',
     'liquid-dark': 'Liquid Dark',
+    transparent: 'Transparent',
     system: 'System'
   }
   return labels[theme]

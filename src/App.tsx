@@ -156,9 +156,11 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   }, [])
   useEffect(() => {
     const root = document.documentElement
-    root.dataset.backdrop = image
-      ? 'image'
-      : mode === 'liquid-light'
+    root.dataset.backdrop = mode === 'transparent'
+      ? 'transparent'
+      : image
+        ? 'image'
+        : mode === 'liquid-light'
         ? 'liquid-light'
         : mode === 'liquid-dark'
           ? 'liquid-dark'
@@ -586,7 +588,7 @@ function useDark(theme: ThemePreference): boolean {
   return dark
 }
 
-const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark'])
+const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent'])
 
 function resolveDark(theme: ThemePreference): boolean {
   if (theme === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches

@@ -117,6 +117,14 @@ const PALETTES: Record<string, SakugaPalette> = {
     accent: '#a78bfa',
     ink: '#0b1120',
     sfx: ['#0b1120', '#ffffff']
+  },
+  transparent: {
+    fill: '#f8fafc',
+    shade: '#93c5fd',
+    line: '#38bdf8',
+    accent: '#c084fc',
+    ink: '#0b1120',
+    sfx: ['#0b1120', '#ffffff']
   }
 }
 
