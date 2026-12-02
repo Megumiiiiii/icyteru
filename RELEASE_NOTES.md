@@ -1,3 +1,22 @@
+## v0.0.94
+
+### Added
+
+- **Five new themes.** Liquid Light and Liquid Dark bring a glass card treatment
+  with Clear/Tinted and blur sliders, plus a Transparent window mode, an animated
+  Galaxy backdrop and an animated Sea backdrop.
+- **Session export.** The history actions grid writes a session as Markdown,
+  including tool names and a header with session id, model and export time.
+
+### Fixed
+
+- The export's redaction only covered `?token=` query parameters and the session
+  token header, so a provider key pasted into a chat was written to the file while
+  the header still claimed `Redacted: true`. Redaction now covers private-key
+  blocks, `sk-`/`rk-` provider keys, GitHub/Slack/Google tokens, JWTs, bearer
+  headers and `password`/`secret`/`token` assignments, with tests asserting both
+  that secrets disappear and that ordinary prose survives.
+
 ## v0.0.93
 
 ### Fixed
