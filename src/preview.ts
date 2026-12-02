@@ -522,6 +522,10 @@ export function installPreview(shot: string): void {
     setSessionPinned: () => Promise.resolve(),
     renameSession: () => Promise.resolve(),
     sessionInfo: () => Promise.resolve({ id: 's1', title: 'Say hello in one short sentence.', messages: 30, estimatedTokens: 24817 }),
+    exportSessionMarkdown: (id: string) => Promise.resolve({
+      filename: `preview-${id.slice(0, 8)}.md`,
+      markdown: `# Preview\n\n- Session ID: \`${id}\`\n- Redacted: true\n\n## User\n\nHello\n`
+    }),
     newChat: () => Promise.resolve(),
     sendMessage: () => Promise.resolve(),
     steer: () => Promise.resolve('Steered.'),

@@ -571,6 +571,7 @@ export async function installTauriHost(): Promise<void> {
     setSessionPinned: (id: string, pinned: boolean) => client.setSessionPinned(id, pinned),
     renameSession: (id: string, title: string) => client.renameSession(id, title),
     sessionInfo: (id: string): Promise<SessionInfo> => client.sessionInfo(id),
+    exportSessionMarkdown: (id: string): Promise<{ filename: string; markdown: string }> => client.exportSessionMarkdown(id),
     newChat: async () => {
       await client.newChat()
       void syncFeedSession()

@@ -2318,6 +2318,8 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     }
   }, [hidden, sessionInfo])
 
+  const [exportingSessionId, setExportingSessionId] = useState<string | null>(null)
+
   function openSessionInfo(session: SessionRow) {
     setSessionInfo({ session, loading: true })
     setSessionIdCopied(false)
@@ -2326,6 +2328,23 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
       .catch(error => setSessionInfo(current => current?.session.id === session.id
         ? { session, loading: false, error: error instanceof Error ? error.message : 'Could not read session info.' }
         : current))
+  }
+
+  function exportSession(session: SessionRow) {
+    if (exportingSessionId) return
+    setExportingSessionId(session.id)
+    void window.icyteru.exportSessionMarkdown(session.id)
+      .then(async ({ filename, markdown }) => {
+        const dataUrl = `data:text/markdown;charset=utf-8;base64,${btoa(unescape(encodeURIComponent(markdown)))}`
+        await window.icyteru.saveDownload(filename, dataUrl)
+        onNotice(`Exported ${filename}`)
+      })
+      .catch(error => {
+        onNotice(error instanceof Error ? error.message : 'Could not export session.')
+      })
+      .finally(() => {
+        setExportingSessionId(current => current === session.id ? null : current)
+      })
   }
   const needle = query.trim().toLowerCase()
   const activeSessionRunning = snapshot.transcript.streaming
@@ -2539,44 +2558,60 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                               {session.updatedAt ? <time>{ago(session.updatedAt)}</time> : null}
                             </span>
                           </button>
-                          <button
-                            className="session-rename-button"
-                            type="button"
-                            title={`Rename session: ${session.title}`}
-                            aria-label={`Rename ${session.title}`}
-                            onClick={() => startRename(session)}
-                          >
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M12 20h9" />
-                              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                            </svg>
-                          </button>
-                          <button
-                            className="session-info-button"
-                            type="button"
-                            title={`Session info: ${session.title}`}
-                            aria-label={`Session info for ${session.title}`}
-                            onClick={() => openSessionInfo(session)}
-                          >
-                            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                              <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
-                              <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
-                              <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
-                            </svg>
-                          </button>
-                          <button
-                            className={session.pinned ? 'session-pin on' : 'session-pin'}
-                            type="button"
-                            title={session.pinned ? 'Unpin session' : 'Pin session'}
-                            aria-label={session.pinned ? 'Unpin session' : 'Pin session'}
-                            onClick={() => {
-                              void window.icyteru.setSessionPinned(session.id, !session.pinned).catch(error => {
-                                onNotice(error instanceof Error ? error.message : 'Could not change the session pin.')
-                              })
-                            }}
-                          >
-                            <PinIcon filled={session.pinned} />
-                          </button>
+                          <div className="session-actions-grid">
+                            <button
+                              className="session-rename-button"
+                              type="button"
+                              title={`Rename session: ${session.title}`}
+                              aria-label={`Rename ${session.title}`}
+                              onClick={() => startRename(session)}
+                            >
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                            <button
+                              className={session.pinned ? 'session-pin on' : 'session-pin'}
+                              type="button"
+                              title={session.pinned ? 'Unpin session' : 'Pin session'}
+                              aria-label={session.pinned ? 'Unpin session' : 'Pin session'}
+                              onClick={() => {
+                                void window.icyteru.setSessionPinned(session.id, !session.pinned).catch(error => {
+                                  onNotice(error instanceof Error ? error.message : 'Could not change the session pin.')
+                                })
+                              }}
+                            >
+                              <PinIcon filled={session.pinned} />
+                            </button>
+                            <button
+                              className="session-info-button"
+                              type="button"
+                              title={`Session info: ${session.title}`}
+                              aria-label={`Session info for ${session.title}`}
+                              onClick={() => openSessionInfo(session)}
+                            >
+                              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                                <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
+                                <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
+                                <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
+                              </svg>
+                            </button>
+                            <button
+                              className="session-export-button"
+                              type="button"
+                              disabled={exportingSessionId === session.id}
+                              title={`Export redacted Markdown: ${session.title}`}
+                              aria-label={`Export ${session.title} as Markdown`}
+                              onClick={() => exportSession(session)}
+                            >
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 3v12" />
+                                <path d="m7 10 5 5 5-5" />
+                                <path d="M4 19h16" />
+                              </svg>
+                            </button>
+                          </div>
                         </>
                       )}
                     </div>

@@ -1199,6 +1199,70 @@ export class HermesClient {
     return { id, title: row?.title || '', messages, estimatedTokens }
   }
 
+  /** Export one session's transcript as redacted Markdown. */
+  async exportSessionMarkdown(id: string): Promise<{ filename: string; markdown: string }> {
+    const row = this.sessions.find(item => item.id === id)
+    const entries: Array<{ role: string; text: string; tools: string[] }> = []
+    try {
+      const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=500&order=oldest`))
+      const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
+      if (Array.isArray(rows)) {
+        for (const item of rows) {
+          const rec = asRecord(item)
+          const role = typeof rec.role === 'string' ? rec.role : 'assistant'
+          const content = typeof rec.content === 'string'
+            ? rec.content
+            : (typeof rec.text === 'string' ? rec.text : '')
+          const tools = Array.isArray(rec.tool_calls)
+            ? rec.tool_calls.map(t => String(asRecord(asRecord(t).function).name || asRecord(t).name || '')).filter(Boolean)
+            : []
+          if (content.trim() || tools.length) entries.push({ role, text: content, tools })
+        }
+      }
+    } catch {
+      // Fall back to the active in-memory transcript when exporting the live chat.
+    }
+    if (!entries.length && (this.live?.stored === id || this.live?.live === id)) {
+      for (const message of this.transcript.messages) {
+        entries.push({
+          role: message.role,
+          text: message.text || '',
+          tools: message.tools.map(t => t.name)
+        })
+      }
+    }
+    if (!entries.length) {
+      throw new Error('No messages found in that session yet.')
+    }
+    const title = row?.title?.trim() || 'Session'
+    const lines: string[] = [
+      `# ${title}`,
+      '',
+      `- Session ID: \`${id}\``,
+      ...(row?.model ? [`- Model: \`${row.model}\``] : []),
+      `- Exported: ${new Date().toISOString()}`,
+      '- Redacted: true',
+      ''
+    ]
+    for (const entry of entries) {
+      const role = entry.role === 'user' ? 'User' : 'Assistant'
+      lines.push(`## ${role}`, '')
+      const body = redactSecrets(entry.text).trim()
+      if (body) lines.push(body, '')
+      for (const tool of entry.tools) {
+        lines.push(`- Tool: \`${tool}\``)
+      }
+      if (entry.tools.length) lines.push('')
+    }
+    const slug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48)
+    const filename = `${slug || 'session'}-${id.slice(0, 8)}.md`
+    return { filename, markdown: lines.join('\n') }
+  }
+
   private async usageReport(): Promise<string> {
     if (!this.live?.live) await this.ensureLive()
     const sessionId = this.live!.live

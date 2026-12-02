@@ -25,6 +25,7 @@ declare global {
       setSessionPinned: (id: string, pinned: boolean) => Promise<void>
       renameSession: (id: string, title: string) => Promise<void>
       sessionInfo: (id: string) => Promise<SessionInfo>
+      exportSessionMarkdown: (id: string) => Promise<{ filename: string; markdown: string }>
       newChat: () => Promise<void>
       sendMessage: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>
       steer: (text: string) => Promise<string>
