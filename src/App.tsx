@@ -12,6 +12,8 @@ import { PinIcon } from './PinIcon'
 import { SakuraPetals } from './SakuraPetals'
 import { Starfield } from './Starfield'
 import { Snowflakes } from './Snowflakes'
+import { GalaxyBackdrop } from './GalaxyBackdrop'
+import { SeaBackdrop } from './SeaBackdrop'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { isRecent } from './time'
 
@@ -160,7 +162,11 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
       ? 'transparent'
       : image
         ? 'image'
-        : mode === 'liquid-light'
+        : mode === 'galaxy'
+          ? 'galaxy'
+          : mode === 'sea'
+            ? 'sea'
+            : mode === 'liquid-light'
         ? 'liquid-light'
         : mode === 'liquid-dark'
           ? 'liquid-dark'
@@ -276,6 +282,8 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         {mode === 'dark' && !image && <Starfield />}
         {mode === 'sakura' && !image && <SakuraPetals />}
         {mode === 'antartika' && !image && <Snowflakes />}
+        {mode === 'galaxy' && !image && <GalaxyBackdrop />}
+        {mode === 'sea' && !image && <SeaBackdrop />}
         {image && <div className="sky-photo" style={{ backgroundImage: `url("${image}")` }} />}
         <div className="sky-dim" />
       </div>
@@ -588,7 +596,7 @@ function useDark(theme: ThemePreference): boolean {
   return dark
 }
 
-const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent'])
+const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent', 'galaxy', 'sea'])
 
 function resolveDark(theme: ThemePreference): boolean {
   if (theme === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches

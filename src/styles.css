@@ -246,6 +246,52 @@
   --glass: rgba(15, 23, 42, calc(0.22 + var(--liquid-tint) * 0.55));
 }
 
+:root[data-theme="galaxy"] {
+  color-scheme: dark;
+  --liquid-tint: 0.15;
+  --bg: #040611;
+  --sidebar: rgba(12, 16, 36, calc(0.18 + var(--liquid-tint) * 0.58));
+  --panel: rgba(15, 20, 44, calc(0.20 + var(--liquid-tint) * 0.56));
+  --surface: rgba(24, 30, 62, calc(0.24 + var(--liquid-tint) * 0.54));
+  --ink: #f8fafc;
+  --muted: #cbd5e1;
+  --line: rgba(165, 180, 252, calc(0.18 + var(--liquid-tint) * 0.18));
+  --accent: #818cf8;
+  --accent-ink: #0f172a;
+  --user: rgba(129, 140, 248, calc(0.16 + var(--liquid-tint) * 0.28));
+  --bubble-user: rgba(99, 102, 241, calc(0.20 + var(--liquid-tint) * 0.34));
+  --bubble-assistant: rgba(15, 20, 44, calc(0.20 + var(--liquid-tint) * 0.54));
+  --bubble-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 0, 0, 0.34);
+  --danger: #fca5a5;
+  --ok: #86efac;
+  --ok-bg: rgba(20, 83, 45, 0.45);
+  --shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 18px 50px rgba(0, 0, 0, 0.48);
+  --glass: rgba(12, 16, 36, calc(0.18 + var(--liquid-tint) * 0.58));
+}
+
+:root[data-theme="sea"] {
+  color-scheme: dark;
+  --liquid-tint: 0.15;
+  --bg: #030b16;
+  --sidebar: rgba(8, 28, 44, calc(0.18 + var(--liquid-tint) * 0.58));
+  --panel: rgba(10, 34, 52, calc(0.20 + var(--liquid-tint) * 0.56));
+  --surface: rgba(14, 46, 68, calc(0.24 + var(--liquid-tint) * 0.54));
+  --ink: #f0fdfa;
+  --muted: #bae6fd;
+  --line: rgba(103, 232, 249, calc(0.18 + var(--liquid-tint) * 0.18));
+  --accent: #22d3ee;
+  --accent-ink: #042f2e;
+  --user: rgba(34, 211, 238, calc(0.16 + var(--liquid-tint) * 0.28));
+  --bubble-user: rgba(14, 165, 233, calc(0.20 + var(--liquid-tint) * 0.34));
+  --bubble-assistant: rgba(10, 34, 52, calc(0.20 + var(--liquid-tint) * 0.54));
+  --bubble-shadow: inset 0 1px 0.5px rgba(165, 243, 252, 0.24), 0 10px 28px rgba(0, 0, 0, 0.32);
+  --danger: #fca5a5;
+  --ok: #6ee7b7;
+  --ok-bg: rgba(6, 78, 59, 0.48);
+  --shadow: inset 0 1px 0.5px rgba(165, 243, 252, 0.24), 0 18px 50px rgba(0, 0, 0, 0.46);
+  --glass: rgba(8, 28, 44, calc(0.18 + var(--liquid-tint) * 0.58));
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 html, body { overscroll-behavior: none; }
@@ -280,6 +326,7 @@ html[data-theme="light"][data-backdrop="image"] .chat {
   background: rgba(243, 240, 232, 0.5);
 }
 .sky { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--bg); contain: strict; }
+.sky-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .sky-photo { position: absolute; inset: 0; background-size: cover; background-position: center; }
 .sky-dim { position: absolute; inset: 0; background: #100818; }
 html[data-backdrop="image"] .sky-dim { opacity: var(--bg-dim); }
@@ -2525,7 +2572,9 @@ html[data-backdrop="liquid-dark"] .sky {
     linear-gradient(145deg, #060b16 0%, #0f172a 50%, #090d1a 100%);
 }
 html[data-backdrop="liquid-light"] .sky-dim,
-html[data-backdrop="liquid-dark"] .sky-dim {
+html[data-backdrop="liquid-dark"] .sky-dim,
+html[data-backdrop="galaxy"] .sky-dim,
+html[data-backdrop="sea"] .sky-dim {
   opacity: 0;
 }
 
@@ -2540,7 +2589,9 @@ html[data-theme="transparent"] .sky {
 
 html[data-theme="liquid-light"] .chat,
 html[data-theme="liquid-dark"] .chat,
-html[data-theme="transparent"] .chat {
+html[data-theme="transparent"] .chat,
+html[data-theme="galaxy"] .chat,
+html[data-theme="sea"] .chat {
   background: transparent;
   backdrop-filter: none;
 }
@@ -2556,7 +2607,15 @@ html[data-theme="liquid-dark"] .connect-card,
 html[data-theme="transparent"] .sidebar,
 html[data-theme="transparent"] .details,
 html[data-theme="transparent"] .settings,
-html[data-theme="transparent"] .connect-card {
+html[data-theme="transparent"] .connect-card,
+html[data-theme="galaxy"] .sidebar,
+html[data-theme="galaxy"] .details,
+html[data-theme="galaxy"] .settings,
+html[data-theme="galaxy"] .connect-card,
+html[data-theme="sea"] .sidebar,
+html[data-theme="sea"] .details,
+html[data-theme="sea"] .settings,
+html[data-theme="sea"] .connect-card {
   background: var(--glass);
   backdrop-filter: blur(var(--panel-blur)) saturate(185%);
   -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(185%);
@@ -2576,7 +2635,17 @@ html[data-theme="transparent"] .chat-head,
 html[data-theme="transparent"] .composer,
 html[data-theme="transparent"] .bubble,
 html[data-theme="transparent"] .settings section,
-html[data-theme="transparent"] .phone-nav {
+html[data-theme="transparent"] .phone-nav,
+html[data-theme="galaxy"] .chat-head,
+html[data-theme="galaxy"] .composer,
+html[data-theme="galaxy"] .bubble,
+html[data-theme="galaxy"] .settings section,
+html[data-theme="galaxy"] .phone-nav,
+html[data-theme="sea"] .chat-head,
+html[data-theme="sea"] .composer,
+html[data-theme="sea"] .bubble,
+html[data-theme="sea"] .settings section,
+html[data-theme="sea"] .phone-nav {
   backdrop-filter: blur(var(--panel-blur)) saturate(185%);
   -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(185%);
 }
@@ -2593,33 +2662,46 @@ html[data-theme="liquid-dark"] .bubble,
 html[data-theme="liquid-dark"] .settings section,
 html[data-theme="transparent"] .composer,
 html[data-theme="transparent"] .bubble,
-html[data-theme="transparent"] .settings section {
+html[data-theme="transparent"] .settings section,
+html[data-theme="galaxy"] .composer,
+html[data-theme="galaxy"] .bubble,
+html[data-theme="galaxy"] .settings section,
+html[data-theme="sea"] .composer,
+html[data-theme="sea"] .bubble,
+html[data-theme="sea"] .settings section {
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.26), 0 10px 30px rgba(0, 0, 0, 0.32);
 }
 
 html[data-theme="liquid-light"] .ghost,
 html[data-theme="liquid-dark"] .ghost,
-html[data-theme="transparent"] .ghost {
+html[data-theme="transparent"] .ghost,
+html[data-theme="galaxy"] .ghost,
+html[data-theme="sea"] .ghost {
   backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
   -webkit-backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
 }
 
 html[data-theme="liquid-light"] .pane-switch,
 html[data-theme="liquid-dark"] .pane-switch,
+html[data-theme="galaxy"] .pane-switch,
+html[data-theme="sea"] .pane-switch,
 html[data-theme="liquid-light"] .pane-switch button,
 html[data-theme="liquid-dark"] .pane-switch button,
+html[data-theme="galaxy"] .pane-switch button,
+html[data-theme="sea"] .pane-switch button,
 html[data-theme="liquid-light"] .history-tools .ghost,
-html[data-theme="liquid-dark"] .history-tools .ghost {
+html[data-theme="liquid-dark"] .history-tools .ghost,
+html[data-theme="galaxy"] .history-tools .ghost,
+html[data-theme="sea"] .history-tools .ghost {
   background: transparent;
   box-shadow: none;
 }
 
-html[data-theme="liquid-light"] .history-tools .ghost {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-html[data-theme="liquid-dark"] .history-tools .ghost {
+html[data-theme="liquid-light"] .history-tools .ghost,
+html[data-theme="liquid-dark"] .history-tools .ghost,
+html[data-theme="galaxy"] .history-tools .ghost,
+html[data-theme="sea"] .history-tools .ghost {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -2636,7 +2718,15 @@ html[data-theme="liquid-light"] .history-tools .ghost:active {
 html[data-theme="liquid-dark"] .pane-switch button:hover,
 html[data-theme="liquid-dark"] .pane-switch button:active,
 html[data-theme="liquid-dark"] .history-tools .ghost:hover,
-html[data-theme="liquid-dark"] .history-tools .ghost:active {
+html[data-theme="liquid-dark"] .history-tools .ghost:active,
+html[data-theme="galaxy"] .pane-switch button:hover,
+html[data-theme="galaxy"] .pane-switch button:active,
+html[data-theme="galaxy"] .history-tools .ghost:hover,
+html[data-theme="galaxy"] .history-tools .ghost:active,
+html[data-theme="sea"] .pane-switch button:hover,
+html[data-theme="sea"] .pane-switch button:active,
+html[data-theme="sea"] .history-tools .ghost:hover,
+html[data-theme="sea"] .history-tools .ghost:active {
   background: rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
   -webkit-backdrop-filter: blur(calc(var(--panel-blur) * 0.6)) saturate(160%);
@@ -2645,7 +2735,9 @@ html[data-theme="liquid-dark"] .history-tools .ghost:active {
 @media (max-width: 900px) {
   html[data-theme="liquid-light"] .bubble,
   html[data-theme="liquid-dark"] .bubble,
-  html[data-theme="transparent"] .bubble {
+  html[data-theme="transparent"] .bubble,
+  html[data-theme="galaxy"] .bubble,
+  html[data-theme="sea"] .bubble {
     backdrop-filter: blur(min(var(--panel-blur), 14px)) saturate(150%);
     -webkit-backdrop-filter: blur(min(var(--panel-blur), 14px)) saturate(150%);
   }
