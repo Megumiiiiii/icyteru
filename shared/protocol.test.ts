@@ -28,6 +28,7 @@ import {
   questionFromControlEvent,
   questionFromRequest,
   readCreateContract,
+  redactSecrets,
   sourceLabel
 } from './protocol'
 import { HermesClient } from './hermes'
@@ -437,4 +438,34 @@ test('builds cards from approval and clarify control events', () => {
   assert.equal(clarify?.questions[0].multiSelect, true)
   assert.deepEqual(clarify?.questions[0].choices, ['staging', 'production'])
   assert.equal(questionFromControlEvent('approval.request', 'live-1', {}), null)
+})
+
+test('redactSecrets strips provider keys, tokens, bearer headers and passwords', () => {
+  const text = [
+    'my key is sk-proj-abcdef0123456789ABCDEF and anthropic sk-ant-api03-XYZ0123456789abcdef',
+    'github ghp_0123456789abcdefghijABCDEFGHIJ and slack xoxb-1234567890-abcdefghij',
+    'aws AKIAIOSFODNN7EXAMPLE google AIzaSyA1234567890abcdefghijklmnopqrstuv',
+    'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
+    'password: hunter2',
+    'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+    'x https://hermes.trademeg.xyz/api/ws?token=abc123secret&x=1'
+  ].join('\n')
+  const out = redactSecrets(text)
+  for (const fragment of ['sk-proj-abcdef0123456789ABCDEF', 'sk-ant-api03', 'ghp_0123456789', 'xoxb-1234567890', 'AKIAIOSFODNN7EXAMPLE', 'AIzaSyA1234567890', 'abcdefghijklmnopqrstuvwxyz012345', 'hunter2', 'eyJhbGciOiJIUzI1NiJ9', 'abc123secret']) {
+    assert.equal(out.includes(fragment), false, `leaked: ${fragment}`)
+  }
+  assert.ok(out.includes('[redacted key]'))
+  assert.ok(out.includes('Bearer [redacted]'))
+})
+
+test('redactSecrets keeps ordinary prose intact', () => {
+  const out = redactSecrets('The token budget is fine and the password reset flow works.')
+  assert.equal(out, 'The token budget is fine and the password reset flow works.')
+})
+
+test('redactSecrets removes PEM private keys whole', () => {
+  const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----'
+  const out = redactSecrets(`before\n${pem}\nafter`)
+  assert.equal(out.includes('MIIEowIBAAKCAQEA'), false)
+  assert.ok(out.includes('[redacted private key]'))
 })

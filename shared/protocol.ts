@@ -96,10 +96,34 @@ export function parseGatewayBase(baseUrl: string): URL {
   return parsed
 }
 
+/**
+ * Strip credentials from text that leaves the app (session export, logs).
+ *
+ * The first version only caught `?token=` query params and the session-token
+ * header, so an API key pasted into a chat was exported verbatim while the file
+ * still claimed `Redacted: true`. This covers the shapes that actually show up in
+ * transcripts: provider keys, GitHub/Slack/Google tokens, JWTs, bearer headers,
+ * `password = ...` lines and PEM private keys.
+ */
+const SECRET_PATTERNS: Array<[RegExp, string]> = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[redacted private key]'],
+  [/\b(?:sk|rk)-(?:ant-)?[A-Za-z0-9_-]{16,}\b/g, '[redacted key]'],
+  [/\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{16,}\b/g, '[redacted token]'],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[redacted token]'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '[redacted key]'],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/g, '[redacted key]'],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted jwt]'],
+  [/\bbearer\s+[A-Za-z0-9._-]{20,}/gi, 'Bearer [redacted]'],
+  [/\b(password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    '$1$2[redacted]']
+]
+
 export function redactSecrets(text: string): string {
-  return text
+  let out = text
     .replace(/([?&](?:token|ticket|api_key)=)[^&\s]+/gi, '$1…')
     .replace(/(X-Hermes-Session-Token[^\n]{0,40})/gi, 'X-Hermes-Session-Token')
+  for (const [pattern, replacement] of SECRET_PATTERNS) out = out.replace(pattern, replacement)
+  return out
 }
 
 export interface ToolCall {
