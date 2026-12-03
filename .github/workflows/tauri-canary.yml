@@ -19,6 +19,10 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # Fast-forwarding beta to a release commit used to build the same tree a second
+    # time. Release commits carry "release:" in the message; skip those pushes and
+    # keep manual dispatches available for a real test build.
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, 'release:')
     timeout-minutes: 60
     strategy:
       fail-fast: false
