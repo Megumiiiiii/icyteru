@@ -403,6 +403,24 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
         <span>{title.trim() || 'Agents'}</span>
         <span className="bots-tools">
           <button
+            className="icon-button"
+            type="button"
+            title="Profile insights"
+            aria-label="Profile insights"
+            onClick={() => {
+              const target = snapshot.profiles.find(p => p.gatewayId === snapshot.activeGatewayId && p.name === snapshot.activeProfile)
+                || visibleProfiles[0]
+                || snapshot.profiles[0]
+              if (target) openInsights(target, 30)
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
+              <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
+              <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
+            </svg>
+          </button>
+          <button
             className={muted ? 'icon-button' : 'icon-button on'}
             type="button"
             aria-pressed={!muted}
@@ -464,22 +482,6 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
                     {profile.label}
                   </span>
                 </span>
-              </button>
-              <button
-                className="bot-insights"
-                type="button"
-                title={`Insights: ${profile.label}`}
-                aria-label={`Insights for ${profile.label}`}
-                onClick={event => {
-                  event.stopPropagation()
-                  openInsights(profile)
-                }}
-              >
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                  <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
-                  <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
-                  <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
-                </svg>
               </button>
               <button
                 className="bot-hide"
@@ -558,6 +560,20 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
               <strong>Insights — {insightsModal.profile.label}</strong>
               <button className="ghost tiny" type="button" onClick={() => setInsightsModal(null)} aria-label="Close insights">×</button>
             </div>
+            {snapshot.profiles.length > 1 && (
+              <div className="insights-profiles">
+                {snapshot.profiles.map(p => (
+                  <button
+                    key={`${p.gatewayId}:${p.name}`}
+                    type="button"
+                    className={insightsModal.profile.gatewayId === p.gatewayId && insightsModal.profile.name === p.name ? 'solid tiny' : 'ghost tiny'}
+                    onClick={() => openInsights(p, insightsModal.days)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="insights-ranges">
               {[
                 { label: '7 days', days: 7 },

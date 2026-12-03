@@ -2761,21 +2761,6 @@ html[data-theme="sea"] .history-tools .ghost:active {
   flex: none;
 }
 
-.bot-insights {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  cursor: pointer;
-}
-.bot-insights:hover { background: var(--panel); color: var(--ink); }
-
 .insights-backdrop {
   position: fixed;
   inset: 0;
@@ -2805,6 +2790,7 @@ html[data-theme="sea"] .history-tools .ghost:active {
   justify-content: space-between;
   gap: 10px;
 }
+.insights-profiles,
 .insights-ranges {
   display: flex;
   flex-wrap: wrap;

@@ -1205,7 +1205,7 @@ export class HermesClient {
     const row = this.sessions.find(item => item.id === id)
     const entries: Array<{ role: string; text: string; tools: string[] }> = []
     try {
-      const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=500&order=oldest`))
+      const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`))
       const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
       if (Array.isArray(rows)) {
         for (const item of rows) {
@@ -1319,7 +1319,7 @@ export class HermesClient {
       // Gateway may not expose /api/insights yet; aggregate from /api/sessions below.
     }
 
-    const rawSessions = await this.getJson(scopeQuery('/api/sessions?limit=500'))
+    const rawSessions = await this.getJson(scopeQuery('/api/sessions?limit=200&order=recent'))
     const rawRows = Array.isArray(rawSessions) ? rawSessions : asRecord(rawSessions).sessions
     const rows = Array.isArray(rawRows) ? rawRows.map(asRecord) : []
     const cutoff = days >= 3650 ? 0 : Date.now() - days * 86_400_000
