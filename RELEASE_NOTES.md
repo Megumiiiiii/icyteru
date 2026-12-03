@@ -1,3 +1,24 @@
+## v0.0.96
+
+### Added
+
+- **Agent identity menu.** A shirt button beside the Hidden toggle opens a small
+  panel to rename the active agent and change its picture. Renaming writes the
+  display label only (`ui_meta.hermes-bots.title` + `display_name`) with a CAS
+  revision, so the profile directory, memory and skills never move; a conflict
+  with another client is reported instead of overwritten.
+- **Crop and zoom before upload.** Picking a picture opens a square frame with a
+  guide circle; drag to pan, slide to zoom (1–3x), and the 512x512 PNG that gets
+  stored is exactly what the avatar shows. PNG/JPEG/WebP up to 2 MB.
+
+### Changed
+
+- The identity buttons stay transparent until hover or focus, matching the
+  History/Profile switch instead of looking permanently pressed.
+- The identity menu closes on any outside click or Escape, and drops itself when
+  the active profile changes — before this it could keep showing the previous
+  agent's values after switching chats, so a save could land on the wrong one.
+
 ## v0.0.95
 
 ### Added
