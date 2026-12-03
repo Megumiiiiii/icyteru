@@ -1319,9 +1319,20 @@ export class HermesClient {
       // Gateway may not expose /api/insights yet; aggregate from /api/sessions below.
     }
 
-    const rawSessions = await this.getJson(scopeQuery('/api/sessions?limit=200&order=recent'))
-    const rawRows = Array.isArray(rawSessions) ? rawSessions : asRecord(rawSessions).sessions
-    const rows = Array.isArray(rawRows) ? rawRows.map(asRecord) : []
+    // The gateway validates `/api/sessions?limit=` with `le=100`, so a larger
+    // value is rejected with 422 (not clamped). Page in hundreds instead.
+    const pageSize = 100
+    const maxRows = 200
+    const rows: Array<Record<string, unknown>> = []
+    for (let offset = 0; offset < maxRows; offset += pageSize) {
+      const page = await this.getJson(
+        scopeQuery(`/api/sessions?limit=${pageSize}&offset=${offset}&order=recent`)
+      )
+      const pageRows = Array.isArray(page) ? page : asRecord(page).sessions
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break
+      rows.push(...pageRows.map(asRecord))
+      if (pageRows.length < pageSize) break
+    }
     const cutoff = days >= 3650 ? 0 : Date.now() - days * 86_400_000
     const filtered = rows.filter(row => {
       if (!cutoff) return true
