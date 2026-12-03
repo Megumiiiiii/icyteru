@@ -1,4 +1,4 @@
-import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, SessionInfo } from '../shared/protocol'
+import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../shared/protocol'
 import type { AppScreen, Snapshot, TestResult, ThemePreference } from '../shared/snapshot'
 
 export interface ConnectionInput {
@@ -25,6 +25,7 @@ declare global {
       setSessionPinned: (id: string, pinned: boolean) => Promise<void>
       renameSession: (id: string, title: string) => Promise<void>
       sessionInfo: (id: string) => Promise<SessionInfo>
+      profileInsights: (gatewayId: string, name: string, days: number) => Promise<ProfileInsights>
       exportSessionMarkdown: (id: string) => Promise<{ filename: string; markdown: string }>
       newChat: () => Promise<void>
       sendMessage: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>

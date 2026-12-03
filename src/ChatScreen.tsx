@@ -1070,6 +1070,29 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           <div className="attachments">
             {files.map((file, index) => (
               <span className="attachment-chip" key={`${file.name}-${index}`}>
+                {file.mime.startsWith('image/') && file.base64 ? (
+                  <img className="attachment-thumb" src={`data:${file.mime};base64,${file.base64}`} alt={file.name} />
+                ) : (
+                  <span className="attachment-badge" aria-hidden="true">
+                    {file.mime.startsWith('video/') ? (
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <rect x="3" y="5" width="14" height="14" rx="2.5" />
+                        <path d="m17 10 4-2.5v9L17 14Z" />
+                      </svg>
+                    ) : file.mime.startsWith('audio/') ? (
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <path d="M9 18V6l10-2v12" />
+                        <circle cx="6.5" cy="18" r="2.5" />
+                        <circle cx="16.5" cy="16" r="2.5" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                        <path d="M14 3v5h5" />
+                      </svg>
+                    )}
+                  </span>
+                )}
                 <span className="attachment-name" title={file.name}>{file.name}</span>
                 <button
                   type="button"

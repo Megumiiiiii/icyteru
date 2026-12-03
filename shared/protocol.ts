@@ -609,6 +609,18 @@ export interface SessionInfo {
   estimatedTokens: number
 }
 
+export interface ProfileInsights {
+  profile: string
+  days: number
+  sessions: number
+  messages: number
+  tokens?: number
+  costUsd?: number
+  byModel: Array<{ label: string; count: number }>
+  bySource: Array<{ label: string; count: number }>
+  rawText?: string
+}
+
 export function normalizeSessions(payload: unknown): SessionRow[] {
   const body = asRecord(payload)
   const list = Array.isArray(payload)

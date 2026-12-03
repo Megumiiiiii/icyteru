@@ -522,6 +522,15 @@ export function installPreview(shot: string): void {
     setSessionPinned: () => Promise.resolve(),
     renameSession: () => Promise.resolve(),
     sessionInfo: () => Promise.resolve({ id: 's1', title: 'Say hello in one short sentence.', messages: 30, estimatedTokens: 24817 }),
+    profileInsights: (_gatewayId: string, name: string, days: number) => Promise.resolve({
+      profile: name,
+      days,
+      sessions: 12,
+      messages: 184,
+      tokens: 248_000,
+      byModel: [{ label: 'deepseek-chat', count: 9 }, { label: 'claude-3.7-sonnet', count: 3 }],
+      bySource: [{ label: 'icyteru', count: 8 }, { label: 'telegram', count: 4 }]
+    }),
     exportSessionMarkdown: (id: string) => Promise.resolve({
       filename: `preview-${id.slice(0, 8)}.md`,
       markdown: `# Preview\n\n- Session ID: \`${id}\`\n- Redacted: true\n\n## User\n\nHello\n`

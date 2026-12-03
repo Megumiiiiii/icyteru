@@ -1,6 +1,8 @@
 import { useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
+import type { AgentProfile, ProfileInsights } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
 import { Avatar } from './Avatar'
@@ -329,6 +331,22 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [insightsModal, setInsightsModal] = useState<{
+    profile: AgentProfile
+    days: number
+    loading: boolean
+    data?: ProfileInsights
+    error?: string
+  } | null>(null)
+
+  function openInsights(profile: AgentProfile, days = 30) {
+    setInsightsModal({ profile, days, loading: true })
+    void window.icyteru.profileInsights(profile.gatewayId, profile.name, days)
+      .then(data => setInsightsModal(cur => cur && cur.profile.name === profile.name && cur.days === days ? { profile, days, loading: false, data } : cur))
+      .catch(err => setInsightsModal(cur => cur && cur.profile.name === profile.name && cur.days === days
+        ? { profile, days, loading: false, error: err instanceof Error ? err.message : 'Could not load insights.' }
+        : cur))
+  }
   const [hiddenOpen, setHiddenOpen] = useState(false)
   const footerRef = useRef<HTMLDivElement | null>(null)
   const visibleProfiles = snapshot.profiles.filter(profile => !profile.hidden)
@@ -448,6 +466,22 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
                 </span>
               </button>
               <button
+                className="bot-insights"
+                type="button"
+                title={`Insights: ${profile.label}`}
+                aria-label={`Insights for ${profile.label}`}
+                onClick={event => {
+                  event.stopPropagation()
+                  openInsights(profile)
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
+                  <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
+                  <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
+                </svg>
+              </button>
+              <button
                 className="bot-hide"
                 type="button"
                 title={`Hide ${profile.label}`}
@@ -517,6 +551,89 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
           <span className="settings-label">Settings</span>
         </button>
       </div>
+      {insightsModal && createPortal(
+        <div className="insights-backdrop" role="dialog" aria-modal="true" aria-label={`Insights for ${insightsModal.profile.label}`} onClick={() => setInsightsModal(null)}>
+          <div className="insights-modal" onClick={event => event.stopPropagation()}>
+            <div className="insights-head">
+              <strong>Insights — {insightsModal.profile.label}</strong>
+              <button className="ghost tiny" type="button" onClick={() => setInsightsModal(null)} aria-label="Close insights">×</button>
+            </div>
+            <div className="insights-ranges">
+              {[
+                { label: '7 days', days: 7 },
+                { label: '14 days', days: 14 },
+                { label: '30 days', days: 30 },
+                { label: '90 days', days: 90 },
+                { label: 'All (1y+)', days: 3650 }
+              ].map(opt => (
+                <button
+                  key={opt.days}
+                  type="button"
+                  className={insightsModal.days === opt.days ? 'solid tiny' : 'ghost tiny'}
+                  onClick={() => openInsights(insightsModal.profile, opt.days)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {insightsModal.loading && <p className="hint">Loading insights…</p>}
+            {insightsModal.error && <p className="inline-error">{insightsModal.error}</p>}
+            {insightsModal.data && !insightsModal.loading && (
+              <div className="insights-body">
+                {insightsModal.data.rawText ? (
+                  <pre className="insights-raw">{insightsModal.data.rawText}</pre>
+                ) : (
+                  <>
+                    <div className="insights-stats">
+                      <div className="insights-stat">
+                        <span>Sessions</span>
+                        <strong>{insightsModal.data.sessions.toLocaleString('en-US')}</strong>
+                      </div>
+                      <div className="insights-stat">
+                        <span>Messages</span>
+                        <strong>{insightsModal.data.messages.toLocaleString('en-US')}</strong>
+                      </div>
+                      {insightsModal.data.tokens != null && (
+                        <div className="insights-stat">
+                          <span>Tokens</span>
+                          <strong>{insightsModal.data.tokens.toLocaleString('en-US')}</strong>
+                        </div>
+                      )}
+                      {insightsModal.data.costUsd != null && (
+                        <div className="insights-stat">
+                          <span>Est. Cost</span>
+                          <strong>${insightsModal.data.costUsd.toFixed(2)}</strong>
+                        </div>
+                      )}
+                    </div>
+                    {insightsModal.data.byModel.length > 0 && (
+                      <div className="insights-section">
+                        <span className="insights-label">Models</span>
+                        <ul className="insights-list">
+                          {insightsModal.data.byModel.slice(0, 6).map(item => (
+                            <li key={item.label}><span>{item.label}</span><strong>{item.count}</strong></li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {insightsModal.data.bySource.length > 0 && (
+                      <div className="insights-section">
+                        <span className="insights-label">Platforms</span>
+                        <ul className="insights-list">
+                          {insightsModal.data.bySource.slice(0, 6).map(item => (
+                            <li key={item.label}><span>{item.label}</span><strong>{item.count}</strong></li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
     </aside>
   )
 }

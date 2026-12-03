@@ -41,6 +41,7 @@ import {
   type RemoteClarify,
   type SessionRow,
   type SessionInfo,
+  type ProfileInsights,
   type SubagentProgress,
   type Transcript
 } from '../shared/protocol'
@@ -1261,6 +1262,95 @@ export class HermesClient {
       .slice(0, 48)
     const filename = `${slug || 'session'}-${id.slice(0, 8)}.md`
     return { filename, markdown: lines.join('\n') }
+  }
+
+  /** Aggregate activity insights for one profile over the requested day window. */
+  async profileInsights(_gatewayId: string, profileName: string, days: number): Promise<ProfileInsights> {
+    const scopeQuery = (path: string) => {
+      if (!profileName || profileName === 'default') return path
+      const sep = path.includes('?') ? '&' : '?'
+      return `${path}${sep}profile=${encodeURIComponent(profileName)}`
+    }
+    try {
+      const raw = await this.getJson(scopeQuery(`/api/insights?days=${days}`))
+      if (typeof raw === 'string' && raw.trim()) {
+        return {
+          profile: profileName,
+          days,
+          sessions: 0,
+          messages: 0,
+          byModel: [],
+          bySource: [],
+          rawText: raw.trim()
+        }
+      }
+      const rec = asRecord(raw)
+      const text = typeof rec.report === 'string' ? rec.report : (typeof rec.text === 'string' ? rec.text : '')
+      const sessions = Number(rec.sessions ?? rec.total_sessions ?? 0)
+      const messages = Number(rec.messages ?? rec.total_messages ?? 0)
+      const tokens = Number(rec.tokens ?? rec.total_tokens ?? 0)
+      const costUsd = Number(rec.cost_usd ?? rec.costUsd ?? 0)
+      const mapCounts = (val: unknown): Array<{ label: string; count: number }> => {
+        if (Array.isArray(val)) {
+          return val.map(item => {
+            const r = asRecord(item)
+            return { label: String(r.label ?? r.name ?? r.model ?? r.source ?? 'unknown'), count: Number(r.count ?? r.sessions ?? r.messages ?? 0) }
+          }).filter(x => x.count > 0)
+        }
+        const obj = asRecord(val)
+        return Object.entries(obj).map(([label, count]) => ({ label, count: Number(count) || 0 })).filter(x => x.count > 0)
+      }
+      const byModel = mapCounts(rec.by_model ?? rec.byModel ?? rec.models).sort((a, b) => b.count - a.count)
+      const bySource = mapCounts(rec.by_source ?? rec.bySource ?? rec.sources ?? rec.platforms).sort((a, b) => b.count - a.count)
+      if (text || sessions > 0 || messages > 0 || byModel.length > 0 || bySource.length > 0) {
+        return {
+          profile: profileName,
+          days,
+          sessions: Number.isFinite(sessions) ? sessions : 0,
+          messages: Number.isFinite(messages) ? messages : 0,
+          ...(Number.isFinite(tokens) && tokens > 0 ? { tokens } : {}),
+          ...(Number.isFinite(costUsd) && costUsd > 0 ? { costUsd } : {}),
+          byModel,
+          bySource,
+          ...(text ? { rawText: text } : {})
+        }
+      }
+    } catch {
+      // Gateway may not expose /api/insights yet; aggregate from /api/sessions below.
+    }
+
+    const rawSessions = await this.getJson(scopeQuery('/api/sessions?limit=500'))
+    const rawRows = Array.isArray(rawSessions) ? rawSessions : asRecord(rawSessions).sessions
+    const rows = Array.isArray(rawRows) ? rawRows.map(asRecord) : []
+    const cutoff = days >= 3650 ? 0 : Date.now() - days * 86_400_000
+    const filtered = rows.filter(row => {
+      if (!cutoff) return true
+      const rawTs = row.updated_at ?? row.updatedAt ?? row.last_active ?? row.created_at
+      const ts = typeof rawTs === 'number'
+        ? (rawTs < 1e12 ? rawTs * 1000 : rawTs)
+        : (typeof rawTs === 'string' ? Date.parse(rawTs) : 0)
+      return !ts || !Number.isFinite(ts) || ts >= cutoff
+    })
+    const modelCounts = new Map<string, number>()
+    const sourceCounts = new Map<string, number>()
+    let totalMessages = 0
+    for (const row of filtered) {
+      totalMessages += Number(row.message_count ?? row.messageCount ?? 0) || 0
+      const model = (typeof row.model === 'string' && row.model.trim()) ? row.model.trim() : 'default'
+      modelCounts.set(model, (modelCounts.get(model) || 0) + 1)
+      const source = (typeof row.source === 'string' && row.source.trim()) ? row.source.trim() : 'local'
+      sourceCounts.set(source, (sourceCounts.get(source) || 0) + 1)
+    }
+    const toSorted = (map: Map<string, number>) =>
+      [...map.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count)
+    return {
+      profile: profileName,
+      days,
+      sessions: filtered.length,
+      messages: totalMessages,
+      byModel: toSorted(modelCounts),
+      bySource: toSorted(sourceCounts)
+    }
   }
 
   private async usageReport(): Promise<string> {

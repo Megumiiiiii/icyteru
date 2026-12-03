@@ -6,7 +6,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { HermesClient } from '../../shared/hermes'
 import { emptySnapshot, isThemePreference, type AppScreen, type Snapshot, type ThemePreference } from '../../shared/snapshot'
-import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, SessionInfo } from '../../shared/protocol'
+import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../../shared/protocol'
 import { enableNotifications, sendNotification } from '../notifications'
 import { APP_VERSION } from '../version'
 import type { ConnectionInput } from '../global'
@@ -509,6 +509,7 @@ export function installWebHost(): void {
     setSessionPinned: (id: string, pinned: boolean) => client.setSessionPinned(id, pinned),
     renameSession: (id: string, title: string) => client.renameSession(id, title),
     sessionInfo: (id: string): Promise<SessionInfo> => client.sessionInfo(id),
+    profileInsights: (gatewayId: string, name: string, days: number): Promise<ProfileInsights> => client.profileInsights(gatewayId, name, days),
     exportSessionMarkdown: (id: string): Promise<{ filename: string; markdown: string }> => client.exportSessionMarkdown(id),
     newChat: () => client.newChat(),
     sendMessage: async (text: string, attachments?: OutgoingAttachment[]) => client.send(text, attachments),
