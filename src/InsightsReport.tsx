@@ -51,7 +51,7 @@ function Bar({ label, value, max, suffix }: { label: string; value: number; max:
   )
 }
 
-export function InsightsReport({ report }: { report: Record<string, unknown> }) {
+export function InsightsReport({ report, firstSessionAt }: { report: Record<string, unknown>; firstSessionAt?: number }) {
   const overview = rec(report.overview)
   const models = arr(report.models).map(rec)
   const platforms = arr(report.platforms).map(rec)
@@ -64,6 +64,10 @@ export function InsightsReport({ report }: { report: Record<string, unknown> }) 
     return <p className="hint">No sessions recorded in this window yet.</p>
   }
 
+  const uptimeDays = firstSessionAt ? Math.max(1, Math.round((Date.now() - firstSessionAt) / 86_400_000)) : 0
+  const uptimeSince = firstSessionAt
+    ? `since ${new Date(firstSessionAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
+    : ''
   const totalTokens = num(overview.total_tokens)
   const maxModelTokens = Math.max(0, ...models.map(m => num(m.total_tokens)))
   const maxToolCount = Math.max(0, ...tools.map(t => num(t.count)))
@@ -85,6 +89,9 @@ export function InsightsReport({ report }: { report: Record<string, unknown> }) 
             <Stat label="Cache read" value={compact(num(overview.total_cache_read_tokens))} />
           )}
           <Stat label="Active time" value={duration(num(overview.total_hours))} />
+          {uptimeDays > 0 && (
+            <Stat label="Uptime" value={`${uptimeDays}d`} hint={uptimeSince} />
+          )}
           <Stat label="Avg msgs / session" value={num(overview.avg_messages_per_session).toFixed(1)} />
         </div>
         {(num(overview.estimated_cost) > 0 || num(overview.actual_cost) > 0) && (

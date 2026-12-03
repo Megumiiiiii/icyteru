@@ -634,7 +634,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
               <div className="insights-body">
                 {insightsModal.data.report ? (
                   <div ref={insightsShotRef} className="insights-shot">
-                    <InsightsReport report={insightsModal.data.report} />
+                    <InsightsReport report={insightsModal.data.report} firstSessionAt={insightsModal.data.firstSessionAt} />
                   </div>
                 ) : insightsModal.data.rawText ? (
                   <pre className="insights-raw">{insightsModal.data.rawText}</pre>

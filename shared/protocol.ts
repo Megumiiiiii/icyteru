@@ -614,6 +614,8 @@ export interface ProfileInsights {
   days: number
   /** Full `hermes insights` report when the gateway exposes it. */
   report?: Record<string, unknown>
+  /** Epoch ms of the oldest recorded session, for the "since we started" span. */
+  firstSessionAt?: number
   sessions: number
   messages: number
   tokens?: number

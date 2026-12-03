@@ -528,8 +528,10 @@ export function installPreview(shot: string): void {
       sessions: 755,
       messages: 37_041,
       tokens: 9_376_032_449,
+      firstSessionAt: Date.parse('2026-10-23T13:32:57'),
       report: {
         days,
+        first_session_at: Date.parse('2026-10-23T13:32:57'),
         empty: false,
         overview: {
           total_sessions: 755, total_messages: 37_041, total_tool_calls: 17_653,

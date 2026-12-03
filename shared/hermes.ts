@@ -1282,6 +1282,10 @@ export class HermesClient {
       const raw = await this.getJson(pluginQuery('/api/plugins/icyteru-push/insights'))
       const report = asRecord(raw)
       const overview = asRecord(report.overview)
+      // Uptime comes from the profile's oldest session, which the route reports
+      // (epoch seconds) so it does not shrink with the selected window.
+      const rawFirst = Number(report.first_session_at ?? 0)
+      const firstSessionAt = rawFirst > 0 ? (rawFirst < 1e12 ? rawFirst * 1000 : rawFirst) : 0
       if (Object.keys(report).length > 0 && !report.error) {
         const models = (Array.isArray(report.models) ? report.models : []).map(item => {
           const row = asRecord(item)
@@ -1305,7 +1309,8 @@ export class HermesClient {
             ...(cost > 0 ? { costUsd: cost } : {}),
             byModel: models.sort((a, b) => b.count - a.count),
             bySource: platforms.sort((a, b) => b.count - a.count),
-            report
+            report,
+            ...(firstSessionAt ? { firstSessionAt } : {})
           }
         }
       }
