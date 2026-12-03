@@ -2971,3 +2971,31 @@ html[data-theme="sea"] .history-tools .ghost:active {
 
 .insights-head-actions { display: flex; align-items: center; gap: 6px; }
 .insights-shot { background: var(--panel); padding: 4px; border-radius: 10px; }
+
+/* Agent identity menu (rename + picture) */
+.identity-menu {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 74px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.identity-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+.identity-field input {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.identity-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.identity-menu .hint { margin: 0; font-size: 11.5px; }

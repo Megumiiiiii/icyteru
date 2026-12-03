@@ -373,6 +373,54 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
         : cur))
   }
   const [hiddenOpen, setHiddenOpen] = useState(false)
+  const [identityOpen, setIdentityOpen] = useState(false)
+  const [identityName, setIdentityName] = useState('')
+  const [identityNote, setIdentityNote] = useState('')
+  const identityFile = useRef<HTMLInputElement | null>(null)
+  const activeProfile = snapshot.profiles.find(profile => profile.name === snapshot.activeProfile && profile.gatewayId === snapshot.activeGatewayId)
+
+  async function saveIdentityName() {
+    if (!activeProfile) return
+    setIdentityNote('Saving…')
+    const error = await window.icyteru.renameProfile(activeProfile.gatewayId, activeProfile.name, identityName)
+    setIdentityNote(error || 'Name saved.')
+  }
+
+  async function readPicture(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(new Error('Could not read that file.'))
+      reader.readAsDataURL(file)
+    })
+  }
+
+  async function pickPicture(file: File | null | undefined) {
+    if (!activeProfile || !file) return
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      setIdentityNote('Use a PNG, JPEG or WebP image.')
+      return
+    }
+    if (file.size > 2_000_000) {
+      setIdentityNote('That image is larger than 2 MB.')
+      return
+    }
+    setIdentityNote('Uploading…')
+    try {
+      const dataUrl = await readPicture(file)
+      const error = await window.icyteru.setProfileAvatar(activeProfile.gatewayId, activeProfile.name, dataUrl)
+      setIdentityNote(error || 'Picture updated.')
+    } catch (err) {
+      setIdentityNote(err instanceof Error ? err.message : 'Could not update the picture.')
+    }
+  }
+
+  async function clearPicture() {
+    if (!activeProfile) return
+    setIdentityNote('Removing…')
+    const error = await window.icyteru.setProfileAvatar(activeProfile.gatewayId, activeProfile.name, null)
+    setIdentityNote(error || 'Picture removed.')
+  }
   const footerRef = useRef<HTMLDivElement | null>(null)
   const visibleProfiles = snapshot.profiles.filter(profile => !profile.hidden)
   const hiddenProfiles = snapshot.profiles.filter(profile => profile.hidden)
@@ -564,6 +612,58 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
           </span>
           <span className="settings-label">Hidden</span>
         </button>
+        <button
+          className="settings-link"
+          type="button"
+          title="Agent name and picture"
+          aria-label="Agent name and picture"
+          aria-expanded={identityOpen}
+          onClick={() => {
+            setHiddenOpen(false)
+            setIdentityNote('')
+            setIdentityName(activeProfile?.label || '')
+            setIdentityOpen(open => !open)
+          }}
+        >
+          <Gear />
+          <span className="settings-label">Identity</span>
+        </button>
+        {identityOpen && activeProfile && (
+          <div className="identity-menu" role="dialog" aria-label={`Rename ${activeProfile.label}`}>
+            <label className="identity-field">
+              <span>Display name</span>
+              <input
+                value={identityName}
+                onChange={event => setIdentityName(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); void saveIdentityName() }
+                  if (event.key === 'Escape') setIdentityOpen(false)
+                }}
+                placeholder={activeProfile.label}
+              />
+            </label>
+            <div className="identity-row">
+              <button className="solid tiny" type="button" onClick={() => void saveIdentityName()}>Save name</button>
+              <button className="ghost tiny" type="button" onClick={() => identityFile.current?.click()}>Change picture</button>
+              {activeProfile.avatar && (
+                <button className="ghost tiny" type="button" onClick={() => void clearPicture()}>Remove</button>
+              )}
+            </div>
+            <input
+              ref={identityFile}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={event => {
+                void pickPicture(event.target.files?.[0])
+                event.target.value = ''
+              }}
+            />
+            <p className="hint">
+              {identityNote || `Only the label and picture change — the profile stays "${activeProfile.name}". PNG/JPEG/WebP up to 2 MB.`}
+            </p>
+          </div>
+        )}
         <button
           className="settings-link"
           onClick={() => { phone.setView('chat'); setHiddenOpen(false); void window.icyteru.showScreen('settings') }}

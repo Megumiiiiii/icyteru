@@ -2280,6 +2280,46 @@ export class HermesClient {
     this.avatar = profile.avatar
   }
 
+  /** Rename a profile's display label (presentation only: the directory never moves). */
+  async renameProfile(gatewayId: string, name: string, title: string): Promise<string> {
+    const profile = this.profiles.find(item => item.name === name && item.gatewayId === gatewayId)
+    if (!profile) return 'That profile is not loaded any more.'
+    const trimmed = title.trim()
+    if (!trimmed) return 'Give the profile a name first.'
+    const payload: Record<string, unknown> = {
+      name: profile.name,
+      ui_meta: { 'hermes-bots': { ...profile.botMeta, title: trimmed } }
+    }
+    if (typeof profile.metaRevision === 'number') {
+      payload.ui_meta_expected_revisions = { 'hermes-bots': profile.metaRevision }
+    }
+    try {
+      const result = asRecord(await this.rpc('profiles.configure', payload))
+      if (Object.keys(asRecord(result.ui_meta_conflicts)).length > 0) {
+        return 'The profile changed elsewhere. Reopen the app and try again.'
+      }
+      await this.refreshRoster()
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not rename that profile.'
+    }
+  }
+
+  /** Set or clear a profile picture. PNG/JPEG/WebP up to 2 MB, as a data URL. */
+  async setProfileAvatar(gatewayId: string, name: string, dataUrl: string | null): Promise<string> {
+    const profile = this.profiles.find(item => item.name === name && item.gatewayId === gatewayId)
+    if (!profile) return 'That profile is not loaded any more.'
+    try {
+      await this.rpc('profiles.set_asset', dataUrl
+        ? { name: profile.name, asset: 'avatar', data: dataUrl }
+        : { name: profile.name, asset: 'avatar', clear: true })
+      await this.refreshRoster()
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not update that picture.'
+    }
+  }
+
   private async refreshRoster(): Promise<void> {
     const profiles: AgentProfile[] = []
     for (const gateway of this.gateways) {

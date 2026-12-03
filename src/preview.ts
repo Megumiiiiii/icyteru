@@ -522,6 +522,8 @@ export function installPreview(shot: string): void {
     setSessionPinned: () => Promise.resolve(),
     renameSession: () => Promise.resolve(),
     sessionInfo: () => Promise.resolve({ id: 's1', title: 'Say hello in one short sentence.', messages: 30, estimatedTokens: 24817 }),
+    renameProfile: (_gatewayId: string, _name: string, title: string) => Promise.resolve(title.trim() ? '' : 'Give the profile a name first.'),
+    setProfileAvatar: (_gatewayId: string, _name: string, dataUrl: string | null) => Promise.resolve(dataUrl ? '' : ''),
     profileInsights: (_gatewayId: string, name: string, days: number) => Promise.resolve({
       profile: name,
       days,

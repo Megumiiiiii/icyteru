@@ -905,6 +905,8 @@ export interface AgentProfile {
   hidden: boolean
   /** The hermes-bots object from profile.yaml, kept so a pin write does not wipe the title. */
   botMeta: Record<string, unknown>
+  /** ``_ui_meta_revisions['hermes-bots']``: the CAS token for a title write. */
+  metaRevision?: number
 }
 
 export function normalizeProfiles(payload: unknown, gatewayId: string): AgentProfile[] {
@@ -921,6 +923,8 @@ export function normalizeProfiles(payload: unknown, gatewayId: string): AgentPro
     const display = typeof record.display_name === 'string' ? record.display_name.trim() : ''
     const botTitle = typeof record.bot_title === 'string' ? record.bot_title.trim() : ''
     const label = metaTitle || display || botTitle || (name === 'default' ? 'Hermes' : name)
+    const revisions = asRecord(record.ui_meta_revisions)
+    const revision = Number(revisions['hermes-bots'])
     const canonical = asRecord(record.canonical_session)
     const last = asRecord(record.last_session)
     const spoken = typeof canonical.preview === 'string' && canonical.preview.trim() ? canonical : last
@@ -939,7 +943,8 @@ export function normalizeProfiles(payload: unknown, gatewayId: string): AgentPro
       lastActive,
       pinned: bots.pinned === true,
       hidden: bots.hidden === true,
-      botMeta: bots
+      botMeta: bots,
+      ...(Number.isFinite(revision) ? { metaRevision: revision } : {})
     })
   }
   return sortProfiles(profiles)
