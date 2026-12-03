@@ -1,3 +1,29 @@
+## v0.0.95
+
+### Added
+
+- **Insights, in full.** The profile panel now renders the gateway's own
+  `hermes insights` report: overview (sessions, messages, tool calls, tokens in
+  and out, cache reads, active time), cost, per-model table and bars, tool usage
+  with percentages, platforms, skills with loads/edits, daily activity with the
+  streak, and the notable sessions. Without an insights route the panel falls back
+  to the session summary it had before.
+- **Uptime card** — days since the profile's oldest session, with its start date.
+  It comes from the profile itself, so the 7/30/90-day window never shrinks it.
+- **Share PNG** in the insights header: captures the whole panel (overview through
+  notable sessions) at 2x and saves it to Downloads.
+
+### Fixed
+
+- Insights no longer fails with `422` on profiles with many sessions: the gateway
+  validates `limit <= 100`, so the panel pages 100 rows at a time instead of 200.
+- Skill loads and edits were always `0`. The engine only reads `arguments.name`
+  while `skill_manage` sends an `operations` array, and the panel read
+  `loads`/`edits` instead of `view_count`/`manage_count`; both sides are fixed.
+- "Active time" no longer counts idle hours: it is measured from message
+  timestamps with a 15-minute idle gap instead of `ended_at - started_at`, which
+  reported weeks for a session left open overnight.
+
 ## v0.0.94
 
 ### Added
