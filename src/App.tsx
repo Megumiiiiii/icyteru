@@ -378,7 +378,31 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
   const [identityName, setIdentityName] = useState('')
   const [identityNote, setIdentityNote] = useState('')
   const identityFile = useRef<HTMLInputElement | null>(null)
+  const identityRef = useRef<HTMLDivElement | null>(null)
   const [cropSrc, setCropSrc] = useState('')
+
+  // Clicking anywhere else closes the identity menu, like the Hidden menu does.
+  // Without this the menu kept the previous profile's values while another chat
+  // became active, so a save could land on the wrong agent.
+  useEffect(() => {
+    if (!identityOpen) return
+    const close = (event: PointerEvent) => {
+      if (!identityRef.current?.contains(event.target as Node)) setIdentityOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIdentityOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [identityOpen])
+
+  useEffect(() => {
+    setIdentityOpen(false)
+  }, [snapshot.activeProfile, snapshot.activeGatewayId])
   const activeProfile = snapshot.profiles.find(profile => profile.name === snapshot.activeProfile && profile.gatewayId === snapshot.activeGatewayId)
 
   async function saveIdentityName() {
@@ -637,7 +661,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
           <span className="settings-label">Identity</span>
         </button>
         {identityOpen && activeProfile && (
-          <div className="identity-menu" role="dialog" aria-label={`Rename ${activeProfile.label}`}>
+          <div ref={identityRef} className="identity-menu" role="dialog" aria-label={`Rename ${activeProfile.label}`}>
             <label className="identity-field">
               <span>Display name</span>
               <input
@@ -651,10 +675,10 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
               />
             </label>
             <div className="identity-row">
-              <button className="solid tiny" type="button" onClick={() => void saveIdentityName()}>Save name</button>
-              <button className="ghost tiny" type="button" onClick={() => identityFile.current?.click()}>Change picture</button>
+              <button className="identity-action primary" type="button" onClick={() => void saveIdentityName()}>Save name</button>
+              <button className="identity-action" type="button" onClick={() => identityFile.current?.click()}>Change picture</button>
               {activeProfile.avatar && (
-                <button className="ghost tiny" type="button" onClick={() => void clearPicture()}>Remove</button>
+                <button className="identity-action danger" type="button" onClick={() => void clearPicture()}>Remove</button>
               )}
             </div>
             <input
