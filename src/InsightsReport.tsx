@@ -64,6 +64,16 @@ export function InsightsReport({ report, firstSessionAt }: { report: Record<stri
     return <p className="hint">No sessions recorded in this window yet.</p>
   }
 
+  // The engine may return a bare label or an object ({day, count} / {hour, count}).
+  const busiest = (key: 'busiest_day' | 'busiest_hour'): string => {
+    const value = activity[key]
+    if (typeof value === 'string') return value
+    const entry = rec(value)
+    const label = str(entry.day ?? entry.date ?? entry.hour ?? entry.label ?? entry.name)
+    const count = num(entry.count ?? entry.sessions ?? entry.messages)
+    if (!label) return ''
+    return count > 0 ? `${label} (${int(count)})` : label
+  }
   const uptimeDays = firstSessionAt ? Math.max(1, Math.round((Date.now() - firstSessionAt) / 86_400_000)) : 0
   const uptimeSince = firstSessionAt
     ? `since ${new Date(firstSessionAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
@@ -200,8 +210,8 @@ export function InsightsReport({ report, firstSessionAt }: { report: Record<stri
           <p className="insights-hint">
             {int(num(activity.active_days))} active days
             {num(activity.max_streak) > 0 ? ` · ${int(num(activity.max_streak))} day streak` : ''}
-            {str(activity.busiest_day) ? ` · busiest ${str(activity.busiest_day)}` : ''}
-            {str(activity.busiest_hour) ? ` · peak ${str(activity.busiest_hour)}` : ''}
+            {busiest('busiest_day') ? ` · busiest ${busiest('busiest_day')}` : ''}
+            {busiest('busiest_hour') ? ` · peak ${busiest('busiest_hour')}` : ''}
           </p>
         </section>
       )}

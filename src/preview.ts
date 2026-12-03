@@ -564,7 +564,7 @@ export function installPreview(shot: string): void {
           ]
         },
         activity: {
-          active_days: 31, max_streak: 31, busiest_day: 'Wed', busiest_hour: '2AM',
+          active_days: 41, max_streak: 38, busiest_day: { day: 'Wed', count: 301 }, busiest_hour: { hour: '2AM', count: 93 },
           by_day: [
             { day: 'Mon', count: 212 }, { day: 'Tue', count: 293 }, { day: 'Wed', count: 301 },
             { day: 'Thu', count: 188 }, { day: 'Fri', count: 240 }, { day: 'Sat', count: 96 },
