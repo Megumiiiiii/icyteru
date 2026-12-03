@@ -26,6 +26,7 @@
     "dist": "tauri build"
   },
   "dependencies": {
+    "html-to-image": "^1.11.13",
     "ws": "^8.18.2"
   },
   "devDependencies": {

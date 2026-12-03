@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import type { AgentProfile, ProfileInsights } from '../shared/protocol'
 import { InsightsReport } from './InsightsReport'
+import { toPng } from 'html-to-image'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
 import { Avatar } from './Avatar'
@@ -332,6 +333,8 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const insightsShotRef = useRef<HTMLDivElement | null>(null)
+  const [insightsShot, setInsightsShot] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [insightsModal, setInsightsModal] = useState<{
     profile: AgentProfile
     days: number
@@ -339,6 +342,27 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
     data?: ProfileInsights
     error?: string
   } | null>(null)
+
+  async function shareInsights() {
+    const node = insightsShotRef.current
+    if (!node || insightsShot === 'saving') return
+    setInsightsShot('saving')
+    try {
+      const dataUrl = await toPng(node, {
+        pixelRatio: 2,
+        cacheBust: true,
+        backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--panel').trim() || '#fff'
+      })
+      const profile = insightsModal?.profile.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'profile'
+      const name = `insights-${profile}-${insightsModal?.days ?? 30}d.png`
+      await window.icyteru.saveDownload(name, dataUrl)
+      setInsightsShot('saved')
+      window.setTimeout(() => setInsightsShot('idle'), 2500)
+    } catch {
+      setInsightsShot('failed')
+      window.setTimeout(() => setInsightsShot('idle'), 3000)
+    }
+  }
 
   function openInsights(profile: AgentProfile, days = 30) {
     setInsightsModal({ profile, days, loading: true })
@@ -559,7 +583,18 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
           <div className="insights-modal" onClick={event => event.stopPropagation()}>
             <div className="insights-head">
               <strong>Insights — {insightsModal.profile.label}</strong>
-              <button className="ghost tiny" type="button" onClick={() => setInsightsModal(null)} aria-label="Close insights">×</button>
+              <div className="insights-head-actions">
+                <button
+                  className="ghost tiny"
+                  type="button"
+                  onClick={() => void shareInsights()}
+                  disabled={insightsShot === 'saving' || !insightsModal.data?.report}
+                  aria-label="Share insights as a PNG"
+                >
+                  {insightsShot === 'saving' ? 'Saving…' : insightsShot === 'saved' ? 'Saved ✓' : insightsShot === 'failed' ? 'Failed' : 'Share PNG'}
+                </button>
+                <button className="ghost tiny" type="button" onClick={() => setInsightsModal(null)} aria-label="Close insights">×</button>
+              </div>
             </div>
             {snapshot.profiles.length > 1 && (
               <div className="insights-profiles">
@@ -598,7 +633,9 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
             {insightsModal.data && !insightsModal.loading && (
               <div className="insights-body">
                 {insightsModal.data.report ? (
-                  <InsightsReport report={insightsModal.data.report} />
+                  <div ref={insightsShotRef} className="insights-shot">
+                    <InsightsReport report={insightsModal.data.report} />
+                  </div>
                 ) : insightsModal.data.rawText ? (
                   <pre className="insights-raw">{insightsModal.data.rawText}</pre>
                 ) : (

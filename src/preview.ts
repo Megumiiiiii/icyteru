@@ -554,11 +554,11 @@ export function installPreview(shot: string): void {
           { tool: 'search_files', count: 1_406, percentage: 2.8 }
         ],
         skills: {
-          summary: { total_skills: 70, total_loads: 321, total_edits: 9 },
+          summary: { distinct_skills_used: 70, total_skill_loads: 321, total_skill_edits: 9 },
           top_skills: [
-            { name: 'hermes-agent', loads: 41, edits: 2 },
-            { name: 'icyteru-app', loads: 37, edits: 5 },
-            { name: 'pm2-service-lifecycle', loads: 22, edits: 0 }
+            { skill: 'hermes-agent', view_count: 41, manage_count: 2, total_count: 43 },
+            { skill: 'icyteru-app', view_count: 37, manage_count: 5, total_count: 42 },
+            { skill: 'pm2-service-lifecycle', view_count: 22, manage_count: 0, total_count: 22 }
           ]
         },
         activity: {

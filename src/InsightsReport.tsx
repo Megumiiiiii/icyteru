@@ -154,12 +154,12 @@ export function InsightsReport({ report }: { report: Record<string, unknown> }) 
         </section>
       )}
 
-      {(topSkills.length > 0 || num(skillSummary.total_skills) > 0) && (
+      {(topSkills.length > 0 || num(skillSummary.distinct_skills_used ?? skillSummary.total_skills) > 0) && (
         <section>
           <h4>Skills</h4>
-          {num(skillSummary.total_skills) > 0 && (
+          {num(skillSummary.distinct_skills_used ?? skillSummary.total_skills) > 0 && (
             <p className="insights-hint">
-              {int(num(skillSummary.total_skills))} skills · {int(num(skillSummary.total_loads))} loads · {int(num(skillSummary.total_edits))} edits
+              {int(num(skillSummary.distinct_skills_used ?? skillSummary.total_skills))} skills · {int(num(skillSummary.total_skill_loads ?? skillSummary.total_loads))} loads · {int(num(skillSummary.total_skill_edits ?? skillSummary.total_edits))} edits
             </p>
           )}
           {topSkills.length > 0 && (
@@ -168,8 +168,8 @@ export function InsightsReport({ report }: { report: Record<string, unknown> }) 
               {topSkills.slice(0, 8).map((skill, index) => (
                 <div className="insights-table-row" key={`${str(skill.name ?? skill.skill)}:${index}`}>
                   <span title={str(skill.name ?? skill.skill)}>{str(skill.name ?? skill.skill) || 'unknown'}</span>
-                  <span>{int(num(skill.loads ?? skill.count))}</span>
-                  <span>{int(num(skill.edits))}</span>
+                  <span>{int(num(skill.view_count ?? skill.loads ?? skill.count))}</span>
+                  <span>{int(num(skill.manage_count ?? skill.edits))}</span>
                 </div>
               ))}
             </div>
