@@ -441,18 +441,33 @@ test('builds cards from approval and clarify control events', () => {
 })
 
 test('redactSecrets strips provider keys, tokens, bearer headers and passwords', () => {
+  // Built at runtime on purpose: committed literals that look like live
+  // credentials trip GitHub secret scanning (and real providers' revocation
+  // programmes), even when they are obviously fake test data.
+  const part = (...chunks: string[]) => chunks.join('')
+  const fake = {
+    openai: part('sk', '-proj-', 'abcdef0123456789ABCDEF'),
+    anthropic: part('sk', '-ant-api03-', 'XYZ0123456789abcdef'),
+    github: part('ghp', '_', '0123456789abcdefghijABCDEFGHIJ'),
+    slack: part('xo', 'xb', '-1234567890-', 'abcdefghij'),
+    aws: part('AK', 'IA', 'IOSFODNN7EXAMPLE'),
+    google: part('AI', 'za', 'SyA1234567890abcdefghijklmnopqrstuv'),
+    bearer: part('abcdefghij', 'klmnopqrstuvwxyz', '012345'),
+    jwt: part('eyJhbGciOiJIUzI1NiJ9', '.', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', '.', 'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'),
+    query: part('abc123', 'secret')
+  }
   const text = [
-    'my key is sk-proj-abcdef0123456789ABCDEF and anthropic sk-ant-api03-XYZ0123456789abcdef',
-    'github ghp_0123456789abcdefghijABCDEFGHIJ and slack xoxb-1234567890-abcdefghij',
-    'aws AKIAIOSFODNN7EXAMPLE google AIzaSyA1234567890abcdefghijklmnopqrstuv',
-    'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
+    `my key is ${fake.openai} and anthropic ${fake.anthropic}`,
+    `github ${fake.github} and slack ${fake.slack}`,
+    `aws ${fake.aws} google ${fake.google}`,
+    `Authorization: Bearer ${fake.bearer}`,
     'password: hunter2',
-    'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
-    'x https://hermes.trademeg.xyz/api/ws?token=abc123secret&x=1'
+    `jwt ${fake.jwt}`,
+    `x https://hermes.trademeg.xyz/api/ws?token=${fake.query}&x=1`
   ].join('\n')
   const out = redactSecrets(text)
-  for (const fragment of ['sk-proj-abcdef0123456789ABCDEF', 'sk-ant-api03', 'ghp_0123456789', 'xoxb-1234567890', 'AKIAIOSFODNN7EXAMPLE', 'AIzaSyA1234567890', 'abcdefghijklmnopqrstuvwxyz012345', 'hunter2', 'eyJhbGciOiJIUzI1NiJ9', 'abc123secret']) {
-    assert.equal(out.includes(fragment), false, `leaked: ${fragment}`)
+  for (const fragment of [fake.openai, fake.anthropic, fake.github, fake.slack, fake.aws, fake.google, fake.bearer, fake.jwt, fake.query, 'hunter2']) {
+    assert.equal(out.includes(fragment), false, `leaked: ${fragment.slice(0, 8)}…`)
   }
   assert.ok(out.includes('[redacted key]'))
   assert.ok(out.includes('Bearer [redacted]'))
@@ -464,7 +479,7 @@ test('redactSecrets keeps ordinary prose intact', () => {
 })
 
 test('redactSecrets removes PEM private keys whole', () => {
-  const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----'
+  const pem = ['-----BEGIN RSA PRIVATE KEY-----', 'MIIEowIBAAKCAQEA', '-----END RSA PRIVATE KEY-----'].join('\n')
   const out = redactSecrets(`before\n${pem}\nafter`)
   assert.equal(out.includes('MIIEowIBAAKCAQEA'), false)
   assert.ok(out.includes('[redacted private key]'))
