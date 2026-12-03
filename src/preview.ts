@@ -525,9 +525,57 @@ export function installPreview(shot: string): void {
     profileInsights: (_gatewayId: string, name: string, days: number) => Promise.resolve({
       profile: name,
       days,
-      sessions: 12,
-      messages: 184,
-      tokens: 248_000,
+      sessions: 755,
+      messages: 37_041,
+      tokens: 9_376_032_449,
+      report: {
+        days,
+        empty: false,
+        overview: {
+          total_sessions: 755, total_messages: 37_041, total_tool_calls: 17_653,
+          total_input_tokens: 299_494_348, total_output_tokens: 27_665_654,
+          total_cache_read_tokens: 9_043_249_244, total_tokens: 9_376_032_449,
+          estimated_cost: 6.43, actual_cost: 0, total_hours: 4839.6, avg_messages_per_session: 49.1
+        },
+        models: [
+          { model: 'deepseek-v4.1-flash', sessions: 333, total_tokens: 5_576_093_389 },
+          { model: 'gpt-6.1-sol-900k', sessions: 118, total_tokens: 1_918_240_112 },
+          { model: 'kimi-k3.1-pro', sessions: 64, total_tokens: 902_113_004 }
+        ],
+        platforms: [
+          { platform: 'cron', sessions: 705 }, { platform: 'local', sessions: 35 },
+          { platform: 'cli', sessions: 8 }, { platform: 'subagent', sessions: 7 }
+        ],
+        tools: [
+          { tool: 'terminal', count: 24_796, percentage: 49.9 },
+          { tool: 'execute_code', count: 11_284, percentage: 22.7 },
+          { tool: 'write_file', count: 4_207, percentage: 8.5 },
+          { tool: 'read_file', count: 2_812, percentage: 5.7 },
+          { tool: 'search_files', count: 1_406, percentage: 2.8 }
+        ],
+        skills: {
+          summary: { total_skills: 70, total_loads: 321, total_edits: 9 },
+          top_skills: [
+            { name: 'hermes-agent', loads: 41, edits: 2 },
+            { name: 'icyteru-app', loads: 37, edits: 5 },
+            { name: 'pm2-service-lifecycle', loads: 22, edits: 0 }
+          ]
+        },
+        activity: {
+          active_days: 31, max_streak: 31, busiest_day: 'Wed', busiest_hour: '2AM',
+          by_day: [
+            { day: 'Mon', count: 212 }, { day: 'Tue', count: 293 }, { day: 'Wed', count: 301 },
+            { day: 'Thu', count: 188 }, { day: 'Fri', count: 240 }, { day: 'Sat', count: 96 },
+            { day: 'Sun', count: 74 }
+          ]
+        },
+        top_sessions: [
+          { label: 'Longest session', value: '15.4d', session_id: 'x1' },
+          { label: 'Most messages', value: '468', session_id: 'x2' },
+          { label: 'Most tokens', value: '11.4M', session_id: 'x3' },
+          { label: 'Most tool calls', value: '180', session_id: 'x4' }
+        ]
+      },
       byModel: [{ label: 'deepseek-chat', count: 9 }, { label: 'claude-3.7-sonnet', count: 3 }],
       bySource: [{ label: 'icyteru', count: 8 }, { label: 'telegram', count: 4 }]
     }),

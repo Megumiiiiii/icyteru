@@ -612,6 +612,8 @@ export interface SessionInfo {
 export interface ProfileInsights {
   profile: string
   days: number
+  /** Full `hermes insights` report when the gateway exposes it. */
+  report?: Record<string, unknown>
   sessions: number
   messages: number
   tokens?: number

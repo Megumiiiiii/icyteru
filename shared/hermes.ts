@@ -1271,6 +1271,47 @@ export class HermesClient {
       const sep = path.includes('?') ? '&' : '?'
       return `${path}${sep}profile=${encodeURIComponent(profileName)}`
     }
+    const pluginQuery = (path: string) => {
+      const sep = path.includes('?') ? '&' : '?'
+      const scope = profileName && profileName !== 'default' ? `&profile=${encodeURIComponent(profileName)}` : ''
+      return `${path}${sep}days=${days}${scope}`
+    }
+    try {
+      // The gateway has no /api/insights; the icyteru-push plugin runs the same
+      // engine `hermes insights` uses and returns its whole report.
+      const raw = await this.getJson(pluginQuery('/api/plugins/icyteru-push/insights'))
+      const report = asRecord(raw)
+      const overview = asRecord(report.overview)
+      if (Object.keys(report).length > 0 && !report.error) {
+        const models = (Array.isArray(report.models) ? report.models : []).map(item => {
+          const row = asRecord(item)
+          return { label: String(row.model ?? 'unknown'), count: Number(row.sessions ?? 0) }
+        }).filter(row => row.count > 0)
+        const platforms = (Array.isArray(report.platforms) ? report.platforms : []).map(item => {
+          const row = asRecord(item)
+          return { label: String(row.platform ?? row.source ?? 'unknown'), count: Number(row.sessions ?? row.count ?? 0) }
+        }).filter(row => row.count > 0)
+        const sessions = Number(overview.total_sessions ?? 0)
+        const messages = Number(overview.total_messages ?? 0)
+        const tokens = Number(overview.total_tokens ?? 0)
+        const cost = Number(overview.actual_cost ?? 0) || Number(overview.estimated_cost ?? 0)
+        if (report.empty !== true && (sessions > 0 || messages > 0)) {
+          return {
+            profile: profileName,
+            days,
+            sessions,
+            messages,
+            ...(tokens > 0 ? { tokens } : {}),
+            ...(cost > 0 ? { costUsd: cost } : {}),
+            byModel: models.sort((a, b) => b.count - a.count),
+            bySource: platforms.sort((a, b) => b.count - a.count),
+            report
+          }
+        }
+      }
+    } catch {
+      // Gateway without the plugin route: fall through to the summary API.
+    }
     try {
       const raw = await this.getJson(scopeQuery(`/api/insights?days=${days}`))
       if (typeof raw === 'string' && raw.trim()) {

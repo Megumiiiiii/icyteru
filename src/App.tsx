@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import type { AgentProfile, ProfileInsights } from '../shared/protocol'
+import { InsightsReport } from './InsightsReport'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
 import { Avatar } from './Avatar'
@@ -596,7 +597,9 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
             {insightsModal.error && <p className="inline-error">{insightsModal.error}</p>}
             {insightsModal.data && !insightsModal.loading && (
               <div className="insights-body">
-                {insightsModal.data.rawText ? (
+                {insightsModal.data.report ? (
+                  <InsightsReport report={insightsModal.data.report} />
+                ) : insightsModal.data.rawText ? (
                   <pre className="insights-raw">{insightsModal.data.rawText}</pre>
                 ) : (
                   <>
