@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import type { AgentProfile, ProfileInsights } from '../shared/protocol'
 import { InsightsReport } from './InsightsReport'
+import { AvatarCrop } from './AvatarCrop'
 import { toPng } from 'html-to-image'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
@@ -377,6 +378,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
   const [identityName, setIdentityName] = useState('')
   const [identityNote, setIdentityNote] = useState('')
   const identityFile = useRef<HTMLInputElement | null>(null)
+  const [cropSrc, setCropSrc] = useState('')
   const activeProfile = snapshot.profiles.find(profile => profile.name === snapshot.activeProfile && profile.gatewayId === snapshot.activeGatewayId)
 
   async function saveIdentityName() {
@@ -405,14 +407,20 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
       setIdentityNote('That image is larger than 2 MB.')
       return
     }
-    setIdentityNote('Uploading…')
     try {
-      const dataUrl = await readPicture(file)
-      const error = await window.icyteru.setProfileAvatar(activeProfile.gatewayId, activeProfile.name, dataUrl)
-      setIdentityNote(error || 'Picture updated.')
+      setCropSrc(await readPicture(file))
+      setIdentityNote('')
     } catch (err) {
-      setIdentityNote(err instanceof Error ? err.message : 'Could not update the picture.')
+      setIdentityNote(err instanceof Error ? err.message : 'Could not read that file.')
     }
+  }
+
+  async function saveCroppedPicture(dataUrl: string) {
+    if (!activeProfile) return
+    setCropSrc('')
+    setIdentityNote('Uploading…')
+    const error = await window.icyteru.setProfileAvatar(activeProfile.gatewayId, activeProfile.name, dataUrl)
+    setIdentityNote(error || 'Picture updated.')
   }
 
   async function clearPicture() {
@@ -625,7 +633,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
             setIdentityOpen(open => !open)
           }}
         >
-          <Gear />
+          <Shirt />
           <span className="settings-label">Identity</span>
         </button>
         {identityOpen && activeProfile && (
@@ -663,6 +671,10 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
               {identityNote || `Only the label and picture change — the profile stays "${activeProfile.name}". PNG/JPEG/WebP up to 2 MB.`}
             </p>
           </div>
+        )}
+        {cropSrc && createPortal(
+          <AvatarCrop src={cropSrc} onCancel={() => setCropSrc('')} onDone={dataUrl => void saveCroppedPicture(dataUrl)} />,
+          document.body
         )}
         <button
           className="settings-link"
@@ -841,6 +853,17 @@ function EyeOff() {
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M3 3l18 18M10.6 6.2A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.1 6.6C3.9 8.3 2.5 12 2.5 12s3.5 6 9.5 6c1.4 0 2.7-.3 3.8-.8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function Shirt() {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+      <path
+        d="M9 3.5 4.2 5.9a1 1 0 0 0-.5.9l.3 3.4a1 1 0 0 0 1 .9h1.4V19a1.5 1.5 0 0 0 1.5 1.5h8.2A1.5 1.5 0 0 0 17.6 19v-7.9H19a1 1 0 0 0 1-.9l.3-3.4a1 1 0 0 0-.5-.9L15 3.5a3 3 0 0 1-6 0Z"
+        fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"
+      />
     </svg>
   )
 }
