@@ -1,5 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import type { Snapshot } from '../shared/snapshot'
+import {
+  loadWorkspaceSettings,
+  normalizeWorkspaceUrl,
+  withVncSocketPath,
+  withWorkspaceCredentials,
+  type WorkspaceSettings
+} from './workspace-config'
 
 export type WorkspaceTab = 'screen' | 'terminal' | 'browser'
 
@@ -40,9 +47,10 @@ export function WorkspacePane({
   snapshot: Snapshot
   onGiveToAgent: (url: string) => void
 }) {
-  const [novncUrl, setNovncUrl] = useState(() => readStored(NOVNC_KEY, ''))
+  const [settings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings())
+  const [novncUrl, setNovncUrl] = useState(() => readStored(NOVNC_KEY, settings.screenUrl))
   const [novncDraft, setNovncDraft] = useState(novncUrl)
-  const [ttydUrl, setTtydUrl] = useState(() => readStored(TTYD_KEY, ''))
+  const [ttydUrl, setTtydUrl] = useState(() => readStored(TTYD_KEY, settings.terminalUrl))
   const [ttydDraft, setTtydDraft] = useState(ttydUrl)
   const [browserUrl, setBrowserUrl] = useState(() => readStored(BROWSER_KEY, 'https://example.com'))
   const [browserDraft, setBrowserDraft] = useState(browserUrl)
@@ -55,7 +63,7 @@ export function WorkspacePane({
 
   function applyNovnc(event: FormEvent) {
     event.preventDefault()
-    const next = normalizeUrl(novncDraft)
+    const next = normalizeWorkspaceUrl(novncDraft)
     setNovncUrl(next)
     setNovncDraft(next)
     saveStored(NOVNC_KEY, next)
@@ -64,7 +72,7 @@ export function WorkspacePane({
 
   function applyTtyd(event: FormEvent) {
     event.preventDefault()
-    const next = normalizeUrl(ttydDraft)
+    const next = normalizeWorkspaceUrl(ttydDraft)
     setTtydUrl(next)
     setTtydDraft(next)
     saveStored(TTYD_KEY, next)
@@ -110,7 +118,7 @@ export function WorkspacePane({
           <iframe
             key={`screen-${reloadKey}`}
             className="workspace-frame"
-            src={novncUrl}
+            src={withVncSocketPath(withWorkspaceCredentials(novncUrl, settings.username, settings.password))}
             title="Bot screen"
             allow="clipboard-read; clipboard-write"
           />
@@ -155,7 +163,7 @@ export function WorkspacePane({
           <iframe
             key={`term-${reloadKey}`}
             className="workspace-frame"
-            src={ttydUrl}
+            src={withWorkspaceCredentials(ttydUrl, settings.username, settings.password)}
             title="Terminal"
             allow="clipboard-read; clipboard-write"
           />

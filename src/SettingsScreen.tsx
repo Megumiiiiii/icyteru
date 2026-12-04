@@ -4,6 +4,7 @@ import { PhoneNav } from './phone'
 import { SakugaField } from './SakugaField'
 import { isSakugaEnabled, setSakugaEnabled } from './sakuga'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
+import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
 import { APP_VERSION } from './version'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
@@ -449,6 +450,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </div>
           {approvalNote && <p className="hint">{approvalNote}</p>}
         </section>
+        <WorkspaceCard />
         <UpdateCard />
         <BackgroundConnectionCard />
         <section>
@@ -471,6 +473,62 @@ type UpdateView =
   | { kind: 'downloading'; version: string; percent: number }
   | { kind: 'installing'; version: string }
   | { kind: 'error'; message: string }
+
+
+function WorkspaceCard() {
+  const [form, setForm] = useState(() => loadWorkspaceSettings())
+  const [note, setNote] = useState('')
+
+  const update = (key: 'terminalUrl' | 'screenUrl' | 'username' | 'password') =>
+    (event: { target: { value: string } }) => {
+      setForm(current => ({ ...current, [key]: event.target.value }))
+      setNote('')
+    }
+
+  const save = () => {
+    const next = {
+      terminalUrl: normalizeWorkspaceUrl(form.terminalUrl),
+      screenUrl: withVncSocketPath(form.screenUrl),
+      username: form.username.trim(),
+      password: form.password
+    }
+    saveWorkspaceSettings(next)
+    setForm(next)
+    setNote('Saved. Reopen the Workspace tab to use it.')
+  }
+
+  return (
+    <section>
+      <h2>Workspace</h2>
+      <p className="hint">
+        Terminal (ttyd) and bot screen (noVNC) endpoints, with the sign-in the browser cannot prompt for inside an
+        embedded frame. Stored on this computer only; clear a field to drop it.
+      </p>
+      <label className="field">
+        <span>Terminal URL</span>
+        <input value={form.terminalUrl} onChange={update('terminalUrl')} placeholder="https://hermes.example.com/ttyd/" spellCheck={false} />
+      </label>
+      <label className="field">
+        <span>Bot screen URL</span>
+        <input value={form.screenUrl} onChange={update('screenUrl')} placeholder="https://hermes.example.com/vnc/vnc.html" spellCheck={false} />
+      </label>
+      <div className="row">
+        <label className="field">
+          <span>Username</span>
+          <input value={form.username} onChange={update('username')} autoComplete="off" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span>Password</span>
+          <input type="password" value={form.password} onChange={update('password')} autoComplete="off" />
+        </label>
+      </div>
+      <div className="row">
+        <button className="solid" type="button" onClick={save}>Save workspace</button>
+        {note && <span className="hint">{note}</span>}
+      </div>
+    </section>
+  )
+}
 
 function UpdateCard() {
   const desktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
