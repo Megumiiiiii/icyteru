@@ -489,8 +489,8 @@ function WorkspaceCard() {
     const next = {
       terminalUrl: normalizeWorkspaceUrl(form.terminalUrl),
       screenUrl: withVncSocketPath(form.screenUrl),
-      username: form.username.trim(),
-      password: form.password,
+      username: '',
+      password: '',
       accessToken: form.accessToken.trim()
     }
     saveWorkspaceSettings(next)
@@ -504,8 +504,9 @@ function WorkspaceCard() {
     <section>
       <h2>Workspace</h2>
       <p className="hint">
-        Terminal (ttyd) and bot screen (noVNC) endpoints, with the sign-in the browser cannot prompt for inside an
-        embedded frame. Stored on this computer only; clear a field to drop it.
+        Terminal (ttyd) and bot screen (noVNC) endpoints. An embedded frame cannot answer a sign-in prompt, so the
+        access token from <code>~/.config/icyteru/workspace.env</code> authenticates it instead. Stored on this
+        computer only.
       </p>
       <label className="field">
         <span>Terminal URL</span>
@@ -515,18 +516,8 @@ function WorkspaceCard() {
         <span>Bot screen URL</span>
         <input value={form.screenUrl} onChange={update('screenUrl')} placeholder="https://hermes.example.com/vnc/vnc.html" spellCheck={false} />
       </label>
-      <div className="row">
-        <label className="field">
-          <span>Username</span>
-          <input value={form.username} onChange={update('username')} autoComplete="off" spellCheck={false} />
-        </label>
-        <label className="field">
-          <span>Password</span>
-          <input type="password" value={form.password} onChange={update('password')} autoComplete="off" />
-        </label>
-      </div>
       <label className="field">
-        <span>Access token (recommended for embedded panes)</span>
+        <span>Access token</span>
         <input value={form.accessToken} onChange={update('accessToken')} placeholder="from ~/.config/icyteru/workspace.env" autoComplete="off" spellCheck={false} />
       </label>
       <div className="row">
