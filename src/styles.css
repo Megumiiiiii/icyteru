@@ -2842,6 +2842,89 @@ html[data-theme="sea"] .history-tools .ghost:active {
   word-break: break-word;
 }
 
+.pane-switch {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.pane-switch button {
+  padding: 6px 4px;
+  font-size: 12px;
+  border-radius: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.workspace-url {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+.workspace-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 360px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.workspace-empty {
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.workspace-empty code {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 11px;
+  word-break: break-all;
+}
+.workspace-log {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.workspace-log li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
 @media (max-width: 900px) {
   html[data-theme="liquid-light"] .bubble,
   html[data-theme="liquid-dark"] .bubble,

@@ -11,6 +11,7 @@ import { autoFocusSearch } from '../shared/model-choice'
 import { Avatar } from './Avatar'
 import { Markdown, copyText } from './Markdown'
 import { PinIcon } from './PinIcon'
+import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { SakugaField } from './SakugaField'
 import { MessageActions } from './MessageActions'
@@ -398,7 +399,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (['history', 'profile', 'dark-history'].includes(shot)) return true
     return !window.matchMedia('(max-width: 980px)').matches
   })
-  const [pane, setPane] = useState<'history' | 'profile'>(() => {
+  const [pane, setPane] = useState<'history' | 'profile' | WorkspaceTab>(() => {
     const shot = new URLSearchParams(location.search).get('shot') || ''
     return shot === 'profile' ? 'profile' : 'history'
   })
@@ -2237,8 +2238,8 @@ function ReasoningMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (
 const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setPane, query, setQuery, onNotice }: {
   snapshot: Snapshot
   hidden?: boolean
-  pane: 'history' | 'profile'
-  setPane: (pane: 'history' | 'profile') => void
+  pane: 'history' | 'profile' | WorkspaceTab
+  setPane: (pane: 'history' | 'profile' | WorkspaceTab) => void
   query: string
   setQuery: (query: string) => void
   onNotice: (text: string) => void
@@ -2459,8 +2460,21 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
       <div className="pane-switch">
         <button className={pane === 'history' ? 'on' : ''} type="button" onClick={() => setPane('history')}>History</button>
         <button className={pane === 'profile' ? 'on' : ''} type="button" onClick={() => setPane('profile')}>Profile</button>
+        <button className={pane === 'screen' ? 'on' : ''} type="button" onClick={() => setPane('screen')}>Screen</button>
+        <button className={pane === 'terminal' ? 'on' : ''} type="button" onClick={() => setPane('terminal')}>Terminal</button>
+        <button className={pane === 'browser' ? 'on' : ''} type="button" onClick={() => setPane('browser')}>Browser</button>
       </div>
-      {pane === 'history' ? (
+      {pane === 'screen' || pane === 'terminal' || pane === 'browser' ? (
+        <WorkspacePane
+          tab={pane}
+          snapshot={snapshot}
+          onGiveToAgent={url => {
+            phone.setView('chat')
+            void window.icyteru.sendMessage(`Check this page: ${url}`)
+            onNotice(`Sent ${url} to ${snapshot.profileName}`)
+          }}
+        />
+      ) : pane === 'history' ? (
         <>
           <div className="history-tools">
             <label className="search">
