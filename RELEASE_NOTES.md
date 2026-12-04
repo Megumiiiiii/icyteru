@@ -1,3 +1,26 @@
+## v0.0.97
+
+### Changed
+
+- The right panel keeps four tabs: **History · Profile · Screen · Terminal**. The
+  Browser tab duplicated what the bot screen already shows and could not display
+  most sites anyway (they refuse to be framed), so it is gone along with its URL
+  state; the switch now sizes to the tab count instead of leaving an empty cell.
+- Screen and Terminal lost their URL fields and Connect buttons. Endpoints and the
+  access token live in **Settings → Workspace**; each pane keeps only reload and
+  close, and points there when it has no endpoint yet.
+- The bot screen now relays the gateway's own Bot Desktop (`rfb.sock`), so the pane
+  shows the desktop the agent actually uses instead of a private Xvfb, and it
+  scales to the panel width (`resize=scale`).
+- Workspace settings survive reinstalls: they are written to the app config
+  directory through a new `workspace_load` / `workspace_save` bridge, not only to
+  the WebView's localStorage.
+
+### Added
+
+- An **Open ↗** link next to each pane endpoint that hands the URL to the system
+  browser, where the sign-in prompt and WebSocket both work.
+
 ## v0.0.96
 
 ### Added
