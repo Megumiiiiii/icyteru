@@ -122,6 +122,9 @@ export function withVncSocketPath(url: string): string {
     // must stay literal — URLSearchParams would send %2F and break the handshake.
     params.delete('path')
     if (!params.has('autoconnect')) params.set('autoconnect', 'true')
+    // Scale the remote desktop down to the pane instead of clipping it: a 1440×900
+    // bot screen inside a narrow panel used to show only the top-left corner.
+    if (!params.has('resize')) params.set('resize', 'scale')
     const rest = params.toString()
     parsed.search = `?${rest ? `${rest}&` : ''}path=${socketPath}`
     return parsed.toString()

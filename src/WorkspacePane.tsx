@@ -78,6 +78,8 @@ export function WorkspacePane({
     }
   }, [settings, novncUrl, ttydUrl])
 
+  const externalLink = (url: string): string => withWorkspaceAccess(url, settings.username, settings.password, settings.accessToken)
+
   const recentTools = snapshot.transcript.messages
     .flatMap(message => message.tools)
     .slice(-12)
@@ -123,6 +125,15 @@ export function WorkspacePane({
           />
           <button className="ghost tiny" type="submit">Connect</button>
           {novncUrl && (
+            <a
+              className="ghost tiny"
+              href={externalLink(withVncSocketPath(novncUrl))}
+              title="Open in your browser (a frame cannot answer the sign-in prompt)"
+            >
+              Open ↗
+            </a>
+          )}
+          {novncUrl && (
             <>
               <button className="ghost tiny" type="button" onClick={() => setReloadKey(k => k + 1)} title="Reload">↻</button>
               <button
@@ -167,6 +178,15 @@ export function WorkspacePane({
             spellCheck={false}
           />
           <button className="ghost tiny" type="submit">Connect</button>
+          {ttydUrl && (
+            <a
+              className="ghost tiny"
+              href={externalLink(ttydUrl)}
+              title="Open in your browser (a frame cannot answer the sign-in prompt)"
+            >
+              Open ↗
+            </a>
+          )}
           {ttydUrl && (
             <>
               <button className="ghost tiny" type="button" onClick={() => setReloadKey(k => k + 1)} title="Reload">↻</button>
