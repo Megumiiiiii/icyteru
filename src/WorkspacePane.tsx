@@ -49,9 +49,7 @@ export function WorkspacePane({
 }) {
   const [settings, setSettings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings())
   const [novncUrl, setNovncUrl] = useState(() => readStored(NOVNC_KEY, settings.screenUrl))
-  const [novncDraft, setNovncDraft] = useState(novncUrl)
   const [ttydUrl, setTtydUrl] = useState(() => readStored(TTYD_KEY, settings.terminalUrl))
-  const [ttydDraft, setTtydDraft] = useState(ttydUrl)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
@@ -67,11 +65,11 @@ export function WorkspacePane({
   useEffect(() => {
     if (!novncUrl && settings.screenUrl) {
       setNovncUrl(settings.screenUrl)
-      setNovncDraft(settings.screenUrl)
+      
     }
     if (!ttydUrl && settings.terminalUrl) {
       setTtydUrl(settings.terminalUrl)
-      setTtydDraft(settings.terminalUrl)
+      
     }
   }, [settings, novncUrl, ttydUrl])
 
@@ -82,60 +80,28 @@ export function WorkspacePane({
     .slice(-12)
     .reverse()
 
-  function applyNovnc(event: FormEvent) {
-    event.preventDefault()
-    const next = normalizeWorkspaceUrl(novncDraft)
-    setNovncUrl(next)
-    setNovncDraft(next)
-    saveStored(NOVNC_KEY, next)
-    setReloadKey(k => k + 1)
-  }
 
-  function applyTtyd(event: FormEvent) {
-    event.preventDefault()
-    const next = normalizeWorkspaceUrl(ttydDraft)
-    setTtydUrl(next)
-    setTtydDraft(next)
-    saveStored(TTYD_KEY, next)
-    setReloadKey(k => k + 1)
-  }
 
 
   if (tab === 'screen') {
     return (
       <div className="workspace-pane">
-        <form className="workspace-bar" onSubmit={applyNovnc}>
-          <input
-            className="workspace-url"
-            value={novncDraft}
-            onChange={event => setNovncDraft(event.target.value)}
-            placeholder="http://VPS-IP:6080/vnc.html?autoconnect=true"
-            spellCheck={false}
-          />
-          <button className="ghost tiny" type="submit">Connect</button>
-          {novncUrl && (
-            <a
-              className="ghost tiny"
-              href={externalLink(withVncSocketPath(novncUrl))}
-              title="Open in your browser (a frame cannot answer the sign-in prompt)"
-            >
-              Open ↗
-            </a>
-          )}
+        <div className="workspace-bar">
+          <span className="workspace-caption">Bot screen</span>
           {novncUrl && (
             <>
               <button className="ghost tiny" type="button" onClick={() => setReloadKey(k => k + 1)} title="Reload">↻</button>
               <button
                 className="ghost tiny"
                 type="button"
-                onClick={() => { setNovncUrl(''); setNovncDraft(''); saveStored(NOVNC_KEY, '') }}
+                onClick={() => { setNovncUrl(''); ; saveStored(NOVNC_KEY, '') }}
                 title="Disconnect"
               >
                 ×
               </button>
             </>
           )}
-        </form>
+        </div>
         {novncUrl ? (
           <iframe
             key={`screen-${reloadKey}`}
@@ -146,9 +112,8 @@ export function WorkspacePane({
           />
         ) : (
           <div className="workspace-empty">
-            <strong>Bot screen (noVNC)</strong>
-            <p className="hint">Paste your VPS noVNC URL above to stream the agent&apos;s live display right here.</p>
-            <code>Xvfb :99 -screen 0 1280x800x24 &amp; x11vnc -display :99 -nopw -forever -shared &amp; websockify --web=/usr/share/novnc 6080 localhost:5900</code>
+            <strong>Bot screen</strong>
+            <p className="hint">Set the screen URL and access token in Settings → Workspace.</p>
           </div>
         )}
       </div>
@@ -158,38 +123,22 @@ export function WorkspacePane({
   if (tab === 'terminal') {
     return (
       <div className="workspace-pane">
-        <form className="workspace-bar" onSubmit={applyTtyd}>
-          <input
-            className="workspace-url"
-            value={ttydDraft}
-            onChange={event => setTtydDraft(event.target.value)}
-            placeholder="http://VPS-IP:7681"
-            spellCheck={false}
-          />
-          <button className="ghost tiny" type="submit">Connect</button>
-          {ttydUrl && (
-            <a
-              className="ghost tiny"
-              href={externalLink(ttydUrl)}
-              title="Open in your browser (a frame cannot answer the sign-in prompt)"
-            >
-              Open ↗
-            </a>
-          )}
+        <div className="workspace-bar">
+          <span className="workspace-caption">Terminal</span>
           {ttydUrl && (
             <>
               <button className="ghost tiny" type="button" onClick={() => setReloadKey(k => k + 1)} title="Reload">↻</button>
               <button
                 className="ghost tiny"
                 type="button"
-                onClick={() => { setTtydUrl(''); setTtydDraft(''); saveStored(TTYD_KEY, '') }}
+                onClick={() => { setTtydUrl(''); ; saveStored(TTYD_KEY, '') }}
                 title="Disconnect"
               >
                 ×
               </button>
             </>
           )}
-        </form>
+        </div>
         {ttydUrl ? (
           <iframe
             key={`term-${reloadKey}`}
@@ -200,7 +149,7 @@ export function WorkspacePane({
           />
         ) : (
           <div className="workspace-empty">
-            <strong>Terminal (ttyd)</strong>
+            <strong>Terminal</strong>
             <p className="hint">Paste your VPS ttyd URL above for an interactive shell, or watch live agent tool activity below.</p>
             <code>ttyd -W -p 7681 bash</code>
             {recentTools.length > 0 && (
