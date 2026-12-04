@@ -493,6 +493,8 @@ function WorkspaceCard() {
       password: form.password
     }
     saveWorkspaceSettings(next)
+    // An already-mounted Workspace pane re-reads this instead of waiting for a remount.
+    window.dispatchEvent(new Event('icyteru-workspace-settings-changed'))
     setForm(next)
     setNote('Saved. Reopen the Workspace tab to use it.')
   }

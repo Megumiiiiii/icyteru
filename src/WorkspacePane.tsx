@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { Snapshot } from '../shared/snapshot'
 import {
   loadWorkspaceSettings,
@@ -47,7 +47,7 @@ export function WorkspacePane({
   snapshot: Snapshot
   onGiveToAgent: (url: string) => void
 }) {
-  const [settings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings())
+  const [settings, setSettings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings())
   const [novncUrl, setNovncUrl] = useState(() => readStored(NOVNC_KEY, settings.screenUrl))
   const [novncDraft, setNovncDraft] = useState(novncUrl)
   const [ttydUrl, setTtydUrl] = useState(() => readStored(TTYD_KEY, settings.terminalUrl))
@@ -55,6 +55,27 @@ export function WorkspacePane({
   const [browserUrl, setBrowserUrl] = useState(() => readStored(BROWSER_KEY, 'https://example.com'))
   const [browserDraft, setBrowserDraft] = useState(browserUrl)
   const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    setSettings(loadWorkspaceSettings())
+  }, [tab])
+
+  useEffect(() => {
+    const sync = () => setSettings(loadWorkspaceSettings())
+    window.addEventListener('icyteru-workspace-settings-changed', sync)
+    return () => window.removeEventListener('icyteru-workspace-settings-changed', sync)
+  }, [])
+
+  useEffect(() => {
+    if (!novncUrl && settings.screenUrl) {
+      setNovncUrl(settings.screenUrl)
+      setNovncDraft(settings.screenUrl)
+    }
+    if (!ttydUrl && settings.terminalUrl) {
+      setTtydUrl(settings.terminalUrl)
+      setTtydDraft(settings.terminalUrl)
+    }
+  }, [settings, novncUrl, ttydUrl])
 
   const recentTools = snapshot.transcript.messages
     .flatMap(message => message.tools)
