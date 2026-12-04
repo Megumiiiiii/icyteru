@@ -2844,7 +2844,9 @@ html[data-theme="sea"] .history-tools .ghost:active {
 
 .pane-switch {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* auto-fit: the switch has four tabs now; a hard-coded five left a blank cell
+     at the right edge. */
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
   border-radius: 12px;
