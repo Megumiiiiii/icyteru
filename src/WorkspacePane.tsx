@@ -9,11 +9,10 @@ import {
   type WorkspaceSettings
 } from './workspace-config'
 
-export type WorkspaceTab = 'screen' | 'terminal' | 'browser'
+export type WorkspaceTab = 'screen' | 'terminal'
 
 const NOVNC_KEY = 'icyteru-workspace-novnc'
 const TTYD_KEY = 'icyteru-workspace-ttyd'
-const BROWSER_KEY = 'icyteru-workspace-browser'
 
 function readStored(key: string, fallback: string): string {
   try {
@@ -53,8 +52,6 @@ export function WorkspacePane({
   const [novncDraft, setNovncDraft] = useState(novncUrl)
   const [ttydUrl, setTtydUrl] = useState(() => readStored(TTYD_KEY, settings.terminalUrl))
   const [ttydDraft, setTtydDraft] = useState(ttydUrl)
-  const [browserUrl, setBrowserUrl] = useState(() => readStored(BROWSER_KEY, 'https://example.com'))
-  const [browserDraft, setBrowserDraft] = useState(browserUrl)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
@@ -103,14 +100,6 @@ export function WorkspacePane({
     setReloadKey(k => k + 1)
   }
 
-  function applyBrowser(event: FormEvent) {
-    event.preventDefault()
-    const next = normalizeUrl(browserDraft) || 'https://example.com'
-    setBrowserUrl(next)
-    setBrowserDraft(next)
-    saveStored(BROWSER_KEY, next)
-    setReloadKey(k => k + 1)
-  }
 
   if (tab === 'screen') {
     return (
@@ -229,28 +218,4 @@ export function WorkspacePane({
       </div>
     )
   }
-
-  return (
-    <div className="workspace-pane">
-      <form className="workspace-bar" onSubmit={applyBrowser}>
-        <button className="ghost tiny" type="button" onClick={() => setReloadKey(k => k + 1)} title="Reload">↻</button>
-        <input
-          className="workspace-url"
-          value={browserDraft}
-          onChange={event => setBrowserDraft(event.target.value)}
-          placeholder="https://example.com"
-          spellCheck={false}
-        />
-        <button className="solid tiny" type="button" onClick={() => onGiveToAgent(browserUrl)}>
-          Give to {snapshot.profileName}
-        </button>
-      </form>
-      <iframe
-        key={`browser-${reloadKey}`}
-        className="workspace-frame"
-        src={browserUrl}
-        title="Browser"
-      />
-    </div>
-  )
 }

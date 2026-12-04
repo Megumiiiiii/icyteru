@@ -2462,9 +2462,8 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
         <button className={pane === 'profile' ? 'on' : ''} type="button" onClick={() => setPane('profile')}>Profile</button>
         <button className={pane === 'screen' ? 'on' : ''} type="button" onClick={() => setPane('screen')}>Screen</button>
         <button className={pane === 'terminal' ? 'on' : ''} type="button" onClick={() => setPane('terminal')}>Terminal</button>
-        <button className={pane === 'browser' ? 'on' : ''} type="button" onClick={() => setPane('browser')}>Browser</button>
       </div>
-      {pane === 'screen' || pane === 'terminal' || pane === 'browser' ? (
+      {pane === 'screen' || pane === 'terminal' ? (
         <WorkspacePane
           tab={pane}
           snapshot={snapshot}
