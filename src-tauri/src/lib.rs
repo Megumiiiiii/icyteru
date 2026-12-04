@@ -4,6 +4,7 @@ mod files;
 mod notify;
 mod vault;
 mod window;
+mod workspace;
 
 use tauri::Manager;
 
@@ -54,6 +55,8 @@ pub fn run() {
             feed::feed_stop,
             feed::feed_set_active_session,
             notify::notify_send,
+            workspace::workspace_load,
+            workspace::workspace_save,
             window::get_close_behavior,
             window::set_close_behavior,
         ])

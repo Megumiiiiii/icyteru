@@ -44,12 +44,42 @@ export function loadWorkspaceSettings(): WorkspaceSettings {
   }
 }
 
+/**
+ * Pull the copy kept in the app config dir (desktop) into localStorage.
+ *
+ * localStorage lives inside the WebView profile and is lost on a fresh install or
+ * when a canary build sits beside the release, which made the user retype the
+ * endpoints after every update. The file wins when it exists.
+ */
+export async function hydrateWorkspaceSettings(): Promise<boolean> {
+  const bridge = typeof window !== 'undefined' ? window.icyteru : undefined
+  if (!bridge?.workspaceLoad) return false
+  try {
+    const raw = await bridge.workspaceLoad()
+    if (!raw.trim()) return false
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSettings>
+    const next: WorkspaceSettings = {
+      terminalUrl: typeof parsed.terminalUrl === 'string' ? parsed.terminalUrl : '',
+      screenUrl: typeof parsed.screenUrl === 'string' ? parsed.screenUrl : '',
+      username: '',
+      password: '',
+      accessToken: typeof parsed.accessToken === 'string' ? parsed.accessToken : ''
+    }
+    localStorage.setItem(KEY, JSON.stringify(next))
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function saveWorkspaceSettings(settings: WorkspaceSettings): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(settings))
   } catch {
     // Private mode / quota: the session still works with what is in memory.
   }
+  const bridge = typeof window !== 'undefined' ? window.icyteru : undefined
+  void bridge?.workspaceSave?.(JSON.stringify(settings))
 }
 
 export function normalizeWorkspaceUrl(raw: string): string {
@@ -118,9 +148,14 @@ export function withWorkspaceAccess(
     const parsed = new URL(target)
     // Rebuild by hand: URLSearchParams would re-encode an existing noVNC `path`
     // (vnc/websockify -> vnc%2Fwebsockify) and break the socket URL.
-    const query = parsed.search.startsWith('?') ? parsed.search.slice(1) : parsed.search
-    const withToken = query ? `${query}&k=${encodeURIComponent(token)}` : `k=${encodeURIComponent(token)}`
-    return `${parsed.origin}${parsed.pathname}?${withToken}`
+    // Drop any pre-existing `k` (a saved URL may carry an empty one); nginx reads the
+    // FIRST occurrence, so a leftover `?k=&k=real` authenticated as empty and 401'd.
+    const kept = parsed.search
+      .replace(/^\?/, '')
+      .split('&')
+      .filter(part => part && !/^k=/.test(part))
+    kept.push(`k=${encodeURIComponent(token)}`)
+    return `${parsed.origin}${parsed.pathname}?${kept.join('&')}`
   } catch {
     return target
   }

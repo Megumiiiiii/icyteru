@@ -5,6 +5,7 @@ import { App as CapacitorApp } from '@capacitor/app'
 import type { AgentProfile, ProfileInsights } from '../shared/protocol'
 import { InsightsReport } from './InsightsReport'
 import { AvatarCrop } from './AvatarCrop'
+import { hydrateWorkspaceSettings } from './workspace-config'
 import { toPng } from 'html-to-image'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
@@ -74,6 +75,12 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   useEffect(() => {
     syncSakugaPalette(mode)
   }, [mode])
+  useEffect(() => {
+    void hydrateWorkspaceSettings().then(restored => {
+      if (restored) window.dispatchEvent(new Event('icyteru-workspace-settings-changed'))
+    })
+  }, [])
+
   useEffect(() => {
     if (!('__TAURI_INTERNALS__' in window)) return
     let cancelled = false
