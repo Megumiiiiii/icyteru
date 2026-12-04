@@ -4,6 +4,7 @@ import {
   loadWorkspaceSettings,
   normalizeWorkspaceUrl,
   withVncSocketPath,
+  withWorkspaceAccess,
   withWorkspaceCredentials,
   type WorkspaceSettings
 } from './workspace-config'
@@ -139,7 +140,7 @@ export function WorkspacePane({
           <iframe
             key={`screen-${reloadKey}`}
             className="workspace-frame"
-            src={withVncSocketPath(withWorkspaceCredentials(novncUrl, settings.username, settings.password))}
+            src={withWorkspaceAccess(withVncSocketPath(novncUrl), settings.username, settings.password, settings.accessToken)}
             title="Bot screen"
             allow="clipboard-read; clipboard-write"
           />
@@ -184,7 +185,7 @@ export function WorkspacePane({
           <iframe
             key={`term-${reloadKey}`}
             className="workspace-frame"
-            src={withWorkspaceCredentials(ttydUrl, settings.username, settings.password)}
+            src={withWorkspaceAccess(ttydUrl, settings.username, settings.password, settings.accessToken)}
             title="Terminal"
             allow="clipboard-read; clipboard-write"
           />

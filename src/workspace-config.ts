@@ -13,6 +13,8 @@ export interface WorkspaceSettings {
   screenUrl: string
   username: string
   password: string
+  /** Prefer this over browser credentials: an embedded frame cannot answer a prompt. */
+  accessToken: string
 }
 
 const KEY = 'icyteru-workspace-settings'
@@ -21,7 +23,8 @@ export const EMPTY_WORKSPACE: WorkspaceSettings = {
   terminalUrl: '',
   screenUrl: '',
   username: '',
-  password: ''
+  password: '',
+  accessToken: ''
 }
 
 export function loadWorkspaceSettings(): WorkspaceSettings {
@@ -33,7 +36,8 @@ export function loadWorkspaceSettings(): WorkspaceSettings {
       terminalUrl: typeof parsed.terminalUrl === 'string' ? parsed.terminalUrl : '',
       screenUrl: typeof parsed.screenUrl === 'string' ? parsed.screenUrl : '',
       username: typeof parsed.username === 'string' ? parsed.username : '',
-      password: typeof parsed.password === 'string' ? parsed.password : ''
+      password: typeof parsed.password === 'string' ? parsed.password : '',
+      accessToken: typeof parsed.accessToken === 'string' ? parsed.accessToken : ''
     }
   } catch {
     return { ...EMPTY_WORKSPACE }
@@ -95,3 +99,30 @@ export function withVncSocketPath(url: string): string {
     return target
   }
 }
+
+/**
+ * Authenticate an embedded frame. A token in `?k=` is preferred: Chromium ignores
+ * credentials embedded in a subframe URL, so that path renders a blank 401 page.
+ */
+export function withWorkspaceAccess(
+  url: string,
+  username: string,
+  password: string,
+  accessToken: string
+): string {
+  const target = normalizeWorkspaceUrl(url)
+  if (!target) return target
+  const token = accessToken.trim()
+  if (!token) return withWorkspaceCredentials(target, username, password)
+  try {
+    const parsed = new URL(target)
+    // Rebuild by hand: URLSearchParams would re-encode an existing noVNC `path`
+    // (vnc/websockify -> vnc%2Fwebsockify) and break the socket URL.
+    const query = parsed.search.startsWith('?') ? parsed.search.slice(1) : parsed.search
+    const withToken = query ? `${query}&k=${encodeURIComponent(token)}` : `k=${encodeURIComponent(token)}`
+    return `${parsed.origin}${parsed.pathname}?${withToken}`
+  } catch {
+    return target
+  }
+}
+

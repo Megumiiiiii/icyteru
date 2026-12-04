@@ -479,7 +479,7 @@ function WorkspaceCard() {
   const [form, setForm] = useState(() => loadWorkspaceSettings())
   const [note, setNote] = useState('')
 
-  const update = (key: 'terminalUrl' | 'screenUrl' | 'username' | 'password') =>
+  const update = (key: 'terminalUrl' | 'screenUrl' | 'username' | 'password' | 'accessToken') =>
     (event: { target: { value: string } }) => {
       setForm(current => ({ ...current, [key]: event.target.value }))
       setNote('')
@@ -490,7 +490,8 @@ function WorkspaceCard() {
       terminalUrl: normalizeWorkspaceUrl(form.terminalUrl),
       screenUrl: withVncSocketPath(form.screenUrl),
       username: form.username.trim(),
-      password: form.password
+      password: form.password,
+      accessToken: form.accessToken.trim()
     }
     saveWorkspaceSettings(next)
     // An already-mounted Workspace pane re-reads this instead of waiting for a remount.
@@ -524,6 +525,10 @@ function WorkspaceCard() {
           <input type="password" value={form.password} onChange={update('password')} autoComplete="off" />
         </label>
       </div>
+      <label className="field">
+        <span>Access token (recommended for embedded panes)</span>
+        <input value={form.accessToken} onChange={update('accessToken')} placeholder="from ~/.config/icyteru/workspace.env" autoComplete="off" spellCheck={false} />
+      </label>
       <div className="row">
         <button className="solid" type="button" onClick={save}>Save workspace</button>
         {note && <span className="hint">{note}</span>}
