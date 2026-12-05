@@ -420,20 +420,23 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const [contextPct, setContextPct] = useState(0)
 
-  const contextPct = useMemo(() => {
-    const messages = snapshot.transcript.messages
-    if (!messages.length) return 0
-    let chars = 0
-    for (const message of messages) {
-      chars += (message.text || '').length
-      for (const tool of message.tools) {
-        chars += JSON.stringify(tool).length
-      }
+  useEffect(() => {
+    const id = snapshot.activeSessionId
+    if (!id || !snapshot.transcript.messages.length) {
+      setContextPct(0)
+      return
     }
-    const tokens = Math.round(chars / 4)
-    return Math.min(100, Math.round((tokens / 128000) * 100))
-  }, [snapshot.transcript.messages])
+    if (snapshot.transcript.streaming) return
+    let cancelled = false
+    void window.icyteru.sessionInfo(id).then(info => {
+      if (!cancelled) setContextPct(info.contextPercent ?? 0)
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [snapshot.activeSessionId, snapshot.transcript.messages.length, snapshot.transcript.streaming, compress?.status])
   const queueWrap = useRef<HTMLDivElement>(null)
   const sendMenuRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)

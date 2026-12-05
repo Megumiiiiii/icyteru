@@ -607,6 +607,8 @@ export interface SessionInfo {
   title: string
   messages: number
   estimatedTokens: number
+  contextLimit?: number
+  contextPercent?: number
 }
 
 export interface ProfileInsights {

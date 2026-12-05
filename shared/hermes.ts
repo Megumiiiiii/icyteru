@@ -1177,12 +1177,21 @@ export class HermesClient {
     const row = this.sessions.find(item => item.id === id)
     let messages = row?.messageCount || 0
     let estimatedTokens = 0
+    let contextLimit = 0
+    let contextPercent: number | undefined
     if (this.socket?.isOpen) {
       try {
         const stats = asRecord(await this.rpc('session.stats', this.scope({ session_id: id })))
         const usage = asRecord(stats.usage)
         const used = Number(stats.context_tokens ?? stats.last_prompt_tokens ?? usage.context_used)
         if (Number.isFinite(used) && used > 0) estimatedTokens = Math.round(used)
+        const limit = Number(
+          stats.context_window ?? stats.context_limit ?? stats.max_context_tokens ?? stats.context_length
+          ?? usage.context_window ?? usage.context_limit ?? usage.max_context_tokens ?? usage.context_length
+        )
+        if (Number.isFinite(limit) && limit > 0) contextLimit = Math.round(limit)
+        const pct = Number(stats.context_percent ?? usage.context_percent)
+        if (Number.isFinite(pct) && pct >= 0) contextPercent = Math.min(100, Math.round(pct))
       } catch {
         // History mounts have no live agent; the message estimate below still answers.
       }
@@ -1197,7 +1206,17 @@ export class HermesClient {
     } catch {
       // A missing transcript still leaves the session row count.
     }
-    return { id, title: row?.title || '', messages, estimatedTokens }
+    if (contextPercent == null && estimatedTokens > 0 && contextLimit > 0) {
+      contextPercent = Math.min(100, Math.round((estimatedTokens / contextLimit) * 100))
+    }
+    return {
+      id,
+      title: row?.title || '',
+      messages,
+      estimatedTokens,
+      ...(contextLimit > 0 ? { contextLimit } : {}),
+      ...(contextPercent != null ? { contextPercent } : {})
+    }
   }
 
   /** Export one session's transcript as redacted Markdown. */
