@@ -19,6 +19,12 @@ class SakugaTextarea extends fx.Base {
       outline: none; caret-color: var(--sk-ink); box-shadow: var(--sk-sh);
       will-change: transform;
     }
+    /* When the composer shows a context fill, the card must not paint over it. */
+    :host([data-liquid]) textarea {
+      /* The card stays mostly opaque: the fill shows as a tint behind it, and the
+         dark ink keeps its contrast on a near-white surface in every theme. */
+      background: color-mix(in srgb, var(--sk-card) 62%, transparent);
+    }
     textarea::placeholder { color: var(--sk-ink); opacity: .42; }
     textarea:disabled { opacity: .5; }`;
 

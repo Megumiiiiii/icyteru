@@ -420,6 +420,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const sakugaComposerRef = useRef<HTMLElement & { value: string } | null>(null)
+  const [sakugaComposer, setSakugaComposer] = useState(false)
   const [contextPct, setContextPct] = useState(0)
 
   useEffect(() => {
@@ -584,7 +586,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     draftRef.current = next
     const nonEmpty = next.trim().length > 0
     setHasDraft(current => (current === nonEmpty ? current : nonEmpty))
-    scheduleComposerGrow()
+    if (!sakugaComposer) scheduleComposerGrow()
   }
 
   function setDraftValue(next: string): void {
@@ -595,7 +597,37 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       composer.current.value = next
       measureComposer(true)
     }
+    if (sakugaComposerRef.current && sakugaComposerRef.current.value !== next) {
+      sakugaComposerRef.current.value = next
+    }
   }
+
+  // Mirror the draft when switching between the native textarea and sakuga-textarea.
+  useEffect(() => {
+    const current = draftRef.current
+    if (sakugaComposer) {
+      const node = sakugaComposerRef.current
+      if (node && node.value !== current) node.value = current
+    } else if (composer.current) {
+      if (composer.current.value !== current) composer.current.value = current
+      measureComposer(true)
+    }
+  }, [sakugaComposer])
+
+  // The custom element lives in the vendor bundle: mount it once it is defined.
+  useEffect(() => {
+    if (!sakugaOn) {
+      setSakugaComposer(false)
+      return
+    }
+    let cancelled = false
+    void ensureSakugaElement('sakuga-textarea').then(ready => {
+      if (!cancelled) setSakugaComposer(ready)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [sakugaOn])
 
   function composerKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Enter' || event.shiftKey || isAndroid) return
@@ -1211,7 +1243,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               </span>
             )}
           </div>
-          <div className="composer-field">
+          <div className={sakugaComposer ? "composer-field sakuga" : "composer-field"}>
             {contextPct > 0 && (
               <div
                 className={`composer-liquid${contextPct >= 82 ? ' hot' : ''}`}
@@ -1223,16 +1255,34 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 </svg>
               </div>
             )}
-            <textarea
-              ref={composer}
-              defaultValue=""
-              placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
-              disabled={snapshot.phase !== 'ready'}
-              rows={1}
-              onInput={event => syncDraftFromDom(event.currentTarget.value)}
-              onPaste={composerPaste}
-              onKeyDown={composerKeyDown}
-            />
+            {sakugaComposer ? (
+              <sakuga-textarea
+                ref={node => {
+                  sakugaComposerRef.current = node as unknown as (HTMLElement & { value: string }) | null
+                }}
+                // The vendored card paints its own opaque background; this attribute lets
+                // the liquid fill show through it instead of hiding behind it.
+                data-liquid={contextPct > 0 ? '' : undefined}
+                placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
+                disabled={snapshot.phase !== 'ready'}
+                rows={1}
+                label={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Message'}
+                onInput={event => syncDraftFromDom((event.target as unknown as { value: string }).value)}
+                onPaste={composerPaste}
+                onKeyDown={composerKeyDown}
+              />
+            ) : (
+              <textarea
+                ref={composer}
+                defaultValue=""
+                placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
+                disabled={snapshot.phase !== 'ready'}
+                rows={1}
+                onInput={event => syncDraftFromDom(event.currentTarget.value)}
+                onPaste={composerPaste}
+                onKeyDown={composerKeyDown}
+              />
+            )}
           </div>
           {streaming && !hasDraft && files.length === 0
             ? <button className="solid" onClick={() => void window.icyteru.interrupt()} type="button">Stop</button>

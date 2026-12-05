@@ -1418,6 +1418,11 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   background: var(--surface);
   border: 1px solid var(--line);
 }
+.composer-field.sakuga {
+  background: transparent;
+  border-color: transparent;
+}
+.composer-field.sakuga:focus-within { border-color: transparent; }
 .composer-field:focus-within {
   border-color: var(--accent);
 }
