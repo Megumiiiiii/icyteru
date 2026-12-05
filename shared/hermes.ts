@@ -874,7 +874,7 @@ export class HermesClient {
         const [jobs, live, rest] = await Promise.all([
           jobsPromise,
           this.listSessions({ limit: 200, picker: true }),
-          this.getJson(this.profileApiPath('/api/sessions?limit=200&order=recent')).catch(() => null)
+          this.getJson(this.profileApiPath('/api/sessions?limit=100&order=recent')).catch(() => null)
         ])
         if (!current()) return
         const liveRows = live.ok ? sortSessions(normalizeSessions(live.value)) : []
@@ -902,7 +902,7 @@ export class HermesClient {
       this.emit()
       return
     }
-    const rest = await this.getJson(this.profileApiPath('/api/sessions?limit=200&order=recent')).catch(() => null)
+    const rest = await this.getJson(this.profileApiPath('/api/sessions?limit=100&order=recent')).catch(() => null)
     if (!current()) return
     if (rest) {
       const next = sortSessions(normalizeSessions(rest))
@@ -1722,12 +1722,24 @@ export class HermesClient {
   /** Run the gateway's dedicated compression RPC, then show its new history. */
   async compress(): Promise<string> {
     await this.ensureLive()
+    const sessionId = this.live?.live
+    if (!sessionId) throw new Error('This chat is not attached to a session yet — send a message first, then compress.')
+    // `session.mutate operation:'compress'` is fenced by expected_generation: the
+    // authority refuses the write with `invalid_params` when the field is missing
+    // (persistence/sqlite/authority/_mutation.py requires it for compress). Read the
+    // live generation the same way steer does instead of defaulting to 0.
+    const resumed = await this.rpc('session.resume', { session_id: sessionId }).catch(() => null)
+    const resumedBody = asRecord(resumed)
+    const generation = typeof resumedBody.execution_generation === 'number'
+      ? resumedBody.execution_generation
+      : (Number.isFinite(this.executionGeneration) ? this.executionGeneration : 0)
     let revision = this.revision
     if (!Number.isFinite(revision)) revision = 0
     const result = await this.rpc('session.mutate', {
-      session_id: this.live!.live,
+      session_id: sessionId,
       request_id: `compress:${crypto.randomUUID()}`,
       expected_revision: revision,
+      expected_generation: generation,
       operation: 'compress',
       payload: {}
     }, 300_000)

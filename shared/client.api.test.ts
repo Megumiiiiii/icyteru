@@ -915,6 +915,60 @@ test('compress applies returned messages and summary', async () => {
   assert.match(c.transcript.messages[0].text, /after compress/)
 })
 
+test('compress fences the mutation with the live generation', async () => {
+  const c = client()
+  c.live = live()
+  c.revision = 3
+  const calls: { method: string; params: Record<string, unknown> }[] = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params })
+    if (method === 'session.resume') return { running: true, execution_generation: 9 }
+    return { status: 'ok', messages: [] }
+  }
+  c.refreshSessions = async () => undefined
+  await c.compress()
+  const mutate = calls.find(call => call.method === 'session.mutate')
+  assert.ok(mutate, 'compress must call session.mutate')
+  assert.equal(mutate.params.operation, 'compress')
+  // The authority refuses compress without this field (`invalid_params`), so a
+  // regression here shows up as a failed compression in the app, not in a type error.
+  assert.equal(mutate.params.expected_generation, 9)
+})
+
+test('compress falls back to the cached generation when resume fails', async () => {
+  const c = client()
+  c.live = live()
+  c.revision = 1
+  c.executionGeneration = 4
+  const seen: Record<string, unknown>[] = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    if (method === 'session.resume') throw new Error('boom')
+    seen.push(params)
+    return { status: 'ok', messages: [] }
+  }
+  c.refreshSessions = async () => undefined
+  await c.compress()
+  assert.equal(seen[0].expected_generation, 4)
+})
+
+test('session list REST call stays inside the gateway limit', async () => {
+  const c = client()
+  c.live = live()
+  const paths: string[] = []
+  c.getJson = async (path: string) => {
+    paths.push(path)
+    return { sessions: [] }
+  }
+  c.rpc = async () => ({ sessions: [] })
+  await c.refreshSessions().catch(() => undefined)
+  // `/api/sessions` caps `limit` at 100; asking for 200 returns 422 and the history
+  // list silently loses every stored row.
+  for (const path of paths.filter(p => p.includes('/api/sessions?'))) {
+    assert.ok(!/limit=200/.test(path), `REST call asked for 200: ${path}`)
+    assert.match(path, /limit=100/)
+  }
+})
+
 test('openSocket falls back to the token attempt when the cookie attempt fails', async () => {
   const c = client()
   c.token = 't'
