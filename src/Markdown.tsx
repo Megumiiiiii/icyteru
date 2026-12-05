@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { tokenizeMarkdownInline, type InlineToken } from '../shared/markdown-inline'
 
@@ -143,7 +143,13 @@ function startsBlock(line: string): boolean {
 }
 
 function Block({ block }: { block: Block }) {
-  if (block.kind === 'code') return <CodeBlock lang={block.lang} text={block.text} />
+  if (block.kind === 'code') {
+    const kind = block.lang.toLowerCase()
+    if (kind === 'html-preview' || kind === 'widget') {
+      return <HtmlPreviewBlock text={block.text} />
+    }
+    return <CodeBlock lang={block.lang} text={block.text} />
+  }
   if (block.kind === 'heading') {
     const tags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
     const Tag = tags[Math.min(Math.max(block.level, 1), 6) - 1]
@@ -316,6 +322,126 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
               </div>
             </header>
             <div className="code-modal-body">{code}</div>
+          </section>
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
+function HtmlPreviewBlock({ text }: { text: string }) {
+  const previewId = useId()
+  const [mode, setMode] = useState<'preview' | 'code'>('preview')
+  const [expanded, setExpanded] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [height, setHeight] = useState(280)
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1600)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  useEffect(() => {
+    if (!expanded) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [expanded])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; id?: string; height?: number } | null
+      if (!data || data.type !== 'icyteru-preview-height' || data.id !== previewId) return
+      const next = Number(data.height)
+      if (Number.isFinite(next) && next > 0) {
+        setHeight(Math.min(520, Math.max(120, Math.ceil(next))))
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [previewId])
+
+  const srcDoc = useMemo(() => {
+    const vars = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null
+    const readVar = (name: string, fallback: string) => vars?.getPropertyValue(name).trim() || fallback
+    const themeCss = `:root{--bg:${readVar('--bg', '#0f172a')};--panel:${readVar('--panel', '#1e293b')};--surface:${readVar('--surface', '#1e293b')};--ink:${readVar('--ink', '#f8fafc')};--muted:${readVar('--muted', '#94a3b8')};--line:${readVar('--line', 'rgba(255,255,255,0.16)')};--accent:${readVar('--accent', '#38bdf8')};--accent-ink:${readVar('--accent-ink', '#082f49')};}*{box-sizing:border-box;}html,body{margin:0;padding:10px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;color:var(--ink);background:transparent;}`
+    const resizeScript = `<script>(function(){var id=${JSON.stringify(previewId)};function send(){var h=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);parent.postMessage({type:'icyteru-preview-height',id:id,height:h},'*');}if(typeof ResizeObserver!=='undefined'){new ResizeObserver(send).observe(document.documentElement);}window.addEventListener('load',send);setTimeout(send,60);})();</script>`
+    if (/<html[\s>]/i.test(text) || /<!doctype/i.test(text)) {
+      return text.replace(/<\/head>/i, `<style>${themeCss}</style></head>`).replace(/<\/body>/i, `${resizeScript}</body>`)
+    }
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${themeCss}</style></head><body>${text}${resizeScript}</body></html>`
+  }, [text, previewId])
+
+  async function copy() {
+    if (await copyText(text)) setCopied(true)
+  }
+
+  return (
+    <>
+      <div className="md-code">
+        <div className="md-code-head">
+          <span className="md-code-label">PREVIEW</span>
+          <div className="md-code-actions">
+            <button
+              type="button"
+              className={mode === 'preview' ? 'md-code-action copied' : 'md-code-action'}
+              onClick={() => setMode('preview')}
+            >
+              Preview
+            </button>
+            <button
+              type="button"
+              className={mode === 'code' ? 'md-code-action copied' : 'md-code-action'}
+              onClick={() => setMode('code')}
+            >
+              Code
+            </button>
+            <button type="button" className="md-code-action" title="Expand preview" aria-label="Expand preview" onClick={() => setExpanded(true)}>
+              <ExpandIcon />
+            </button>
+            <button type="button" className={copied ? 'md-code-action copied' : 'md-code-action'} title={copied ? 'Copied' : 'Copy HTML'} aria-label={copied ? 'Copied' : 'Copy HTML'} onClick={() => void copy()}>
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </button>
+          </div>
+        </div>
+        {mode === 'preview' ? (
+          <iframe
+            className="md-preview-frame"
+            sandbox="allow-scripts"
+            srcDoc={srcDoc}
+            style={{ height: `${height}px` }}
+            title="Interactive UI preview"
+          />
+        ) : (
+          <pre><code className="language-html">{text}</code></pre>
+        )}
+      </div>
+      {expanded && typeof document !== 'undefined' && createPortal(
+        <div className="code-modal" role="dialog" aria-modal="true" aria-label="Expanded preview" onPointerDown={() => setExpanded(false)}>
+          <section className="code-modal-card" onPointerDown={event => event.stopPropagation()}>
+            <header className="code-modal-head">
+              <span className="md-code-label">PREVIEW</span>
+              <div className="md-code-actions">
+                <button type="button" className={copied ? 'md-code-action copied' : 'md-code-action'} title={copied ? 'Copied' : 'Copy HTML'} aria-label={copied ? 'Copied' : 'Copy HTML'} onClick={() => void copy()}>
+                  {copied ? <CheckIcon /> : <CopyIcon />}
+                </button>
+                <button type="button" className="md-code-action" title="Close expanded preview" aria-label="Close expanded preview" onClick={() => setExpanded(false)}>
+                  <span aria-hidden="true">×</span>
+                </button>
+              </div>
+            </header>
+            <div className="code-modal-body">
+              <iframe
+                className="md-preview-modal-frame"
+                sandbox="allow-scripts"
+                srcDoc={srcDoc}
+                title="Expanded interactive UI preview"
+              />
+            </div>
           </section>
         </div>,
         document.body
