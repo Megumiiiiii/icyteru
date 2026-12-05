@@ -1191,17 +1191,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               event.target.value = ''
             }}
           />
-          {contextPct > 0 && (
-            <div
-              className={`composer-liquid${contextPct >= 82 ? ' hot' : ''}`}
-              style={{ height: `${Math.min(100, Math.max(6, contextPct))}%` }}
-              aria-hidden="true"
-            >
-              <svg className="composer-liquid-wave" viewBox="0 0 1200 28" preserveAspectRatio="none">
-                <path d="M0,14 C150,28 300,0 450,14 C600,28 750,0 900,14 C1050,28 1200,0 1200,14 L1200,28 L0,28 Z" />
-              </svg>
-            </div>
-          )}
           <div className="composer-tools">
             <button
               className="attach"
@@ -1219,16 +1208,29 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               </span>
             )}
           </div>
-          <textarea
-            ref={composer}
-            defaultValue=""
-            placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
-            disabled={snapshot.phase !== 'ready'}
-            rows={1}
-            onInput={event => syncDraftFromDom(event.currentTarget.value)}
-            onPaste={composerPaste}
-            onKeyDown={composerKeyDown}
-          />
+          <div className="composer-field">
+            {contextPct > 0 && (
+              <div
+                className={`composer-liquid${contextPct >= 82 ? ' hot' : ''}`}
+                style={{ height: `${Math.min(100, Math.max(6, contextPct))}%` }}
+                aria-hidden="true"
+              >
+                <svg className="composer-liquid-wave" viewBox="0 0 1200 28" preserveAspectRatio="none">
+                  <path d="M0,14 C150,28 300,0 450,14 C600,28 750,0 900,14 C1050,28 1200,0 1200,14 L1200,28 L0,28 Z" />
+                </svg>
+              </div>
+            )}
+            <textarea
+              ref={composer}
+              defaultValue=""
+              placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
+              disabled={snapshot.phase !== 'ready'}
+              rows={1}
+              onInput={event => syncDraftFromDom(event.currentTarget.value)}
+              onPaste={composerPaste}
+              onKeyDown={composerKeyDown}
+            />
+          </div>
           {streaming && !hasDraft && files.length === 0
             ? <button className="solid" onClick={() => void window.icyteru.interrupt()} type="button">Stop</button>
             : <button className="solid" disabled={snapshot.phase !== 'ready' || sending || (!hasDraft && files.length === 0)} type="submit">Send</button>}

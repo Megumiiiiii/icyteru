@@ -1376,16 +1376,31 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 
 .composer {
   position: relative;
-  overflow: hidden;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   padding: 8px 22px 18px;
   align-items: end;
 }
-.composer > *:not(.composer-liquid) {
+.composer-field {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  min-width: 0;
+  display: flex;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.composer-field:focus-within {
+  border-color: var(--accent);
+}
+.composer-field textarea {
   position: relative;
   z-index: 1;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  outline: none;
 }
 .composer-liquid {
   position: absolute;
@@ -1394,11 +1409,11 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   bottom: 0;
   z-index: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   transition: height 550ms ease, background 300ms ease;
 }
 .composer-liquid.hot {
-  background: rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.26);
 }
 .composer-liquid-wave {
   position: absolute;
@@ -1406,11 +1421,11 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   left: 0;
   width: 200%;
   height: 11px;
-  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
   animation: composer-wave 5s linear infinite;
 }
 .composer-liquid.hot .composer-liquid-wave {
-  fill: rgba(245, 158, 11, 0.24);
+  fill: rgba(245, 158, 11, 0.26);
 }
 @keyframes composer-wave {
   from { transform: translate3d(0, 0, 0); }
