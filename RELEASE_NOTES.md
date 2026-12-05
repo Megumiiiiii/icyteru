@@ -1,3 +1,40 @@
+## v0.0.98
+
+### Added
+
+- **Inline previews are interactive.** An `html-preview` (or `widget`) fenced block now
+  runs its own scripts: theme variables are injected as resolved colours, the frame
+  reports its height back and follows the content, and Preview/Code, expand and copy
+  live in the header. The app CSP is off (`csp: null`) because Tauri's injected hashes
+  made `'unsafe-inline'` a no-op for sandboxed frames; the iframe stays
+  `sandbox="allow-scripts"` without `allow-same-origin`, so preview code cannot reach
+  the app.
+- Previews render **standalone** next to the message instead of inside a bubble, so a
+  wide widget gets the chat column's width.
+- A preview rebuilds when the theme changes and its header keeps Preview/Code on one
+  line at narrow widths.
+
+### Fixed
+
+- **`/compress` works again.** `session.mutate` with `operation:'compress'` needs
+  `expected_generation`; without it the gateway answered `invalid_params` and the app
+  showed "Compression failed". The client now reads the live generation from
+  `session.resume` (falling back to the cached one) and sends it.
+- The session list no longer trips the gateway's `/api/sessions` cap: REST calls ask for
+  `limit=100`, so the history list stops answering 422 and losing stored rows.
+- The composer's context estimate works for a **stored** session: when `session.stats`
+  has no live agent it falls back to the model's `effective_context_length`
+  (`/api/model/info`), so the liquid fill shows on an old chat instead of staying hidden.
+
+### Changed
+
+- **Sakuga keeps only its typing dust.** The composer goes back to the app's own field
+  (1px border, 16px radius, transparent textarea) with the Sakuga element mounted in
+  `data-plain` mode for its particles, so the theme's own look wins.
+- The context fill reads through the composer: `--liquid-strength` and
+  `--sakuga-liquid-alpha` tune it per theme (glass themes 42%, others 18%/62%), and the
+  Send button is a transparent accent outline instead of a solid block.
+
 ## v0.0.97
 
 ### Changed
