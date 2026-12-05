@@ -1722,31 +1722,15 @@ export class HermesClient {
   /** Run the gateway's dedicated compression RPC, then show its new history. */
   async compress(): Promise<string> {
     await this.ensureLive()
-    const sessionId = this.live?.live
-    // A chat opened from history can carry a handle the gateway no longer mounts;
-    // sending it anyway comes back as a bare `invalid_params`, which reads like a
-    // client bug instead of "reconnect".
-    if (!sessionId) throw new Error('This chat has no live session yet — send a message first, then compress.')
     let revision = this.revision
     if (!Number.isFinite(revision)) revision = 0
-    const mutate = () => this.rpc('session.mutate', {
-      session_id: sessionId,
+    const result = await this.rpc('session.mutate', {
+      session_id: this.live!.live,
       request_id: `compress:${crypto.randomUUID()}`,
       expected_revision: revision,
       operation: 'compress',
       payload: {}
     }, 300_000)
-    let result: unknown
-    try {
-      result = await mutate()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (!/invalid_params|not_found|permission_denied/i.test(message)) throw error
-      // Re-attach the SAME session id (never create one — that would compress a
-      // different chat) and retry once through the refreshed subscription.
-      await this.resumeSubscription(sessionId)
-      result = await mutate()
-    }
     const record = asRecord(result)
     const rows = Array.isArray(record.messages) ? record.messages : null
     if (rows) {
