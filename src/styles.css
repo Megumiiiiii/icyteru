@@ -177,6 +177,16 @@
   --glass: rgba(230, 207, 168, 0.86);
 }
 
+:root {
+  /* How strongly the context fill tints the composer, and how opaque the Sakuga
+     card stays over it. Glass themes need more colour and less white. */
+  --liquid-strength: 18%;
+  --sakuga-liquid-alpha: 62%;
+}
+:root[data-theme="liquid-light"], :root[data-theme="liquid-dark"] {
+  --liquid-strength: 42%;
+  --sakuga-liquid-alpha: 42%;
+}
 :root[data-theme="liquid-light"] {
   color-scheme: light;
   --liquid-tint: 0.15;
@@ -1418,11 +1428,6 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.composer-field.sakuga {
-  background: transparent;
-  border-color: transparent;
-}
-.composer-field.sakuga:focus-within { border-color: transparent; }
 .composer-field:focus-within {
   border-color: var(--accent);
 }
@@ -1441,7 +1446,7 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   bottom: 0;
   z-index: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) var(--liquid-strength, 18%), transparent);
   transition: height 550ms ease, background 300ms ease;
 }
 .composer-liquid.hot {
@@ -1453,7 +1458,7 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   left: 0;
   width: 200%;
   height: 11px;
-  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+  fill: color-mix(in srgb, var(--accent) var(--liquid-strength, 18%), transparent);
   animation: composer-wave 5s linear infinite;
 }
 .composer-liquid.hot .composer-liquid-wave {
@@ -1785,6 +1790,16 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 .composer textarea::-webkit-scrollbar { display: none; }
 
 .solid { background: var(--accent); color: var(--accent-ink); }
+/* The composer's primary button rides on glass: keep it transparent with an accent
+   outline instead of a solid block of colour. */
+.composer > .solid {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.composer > .solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .ghost { background: transparent; border-color: var(--line); }
 .ghost.danger { color: var(--danger); }
 .tiny { padding: 6px 10px; }

@@ -1243,7 +1243,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               </span>
             )}
           </div>
-          <div className={sakugaComposer ? "composer-field sakuga" : "composer-field"}>
+          <div className="composer-field">
             {contextPct > 0 && (
               <div
                 className={`composer-liquid${contextPct >= 82 ? ' hot' : ''}`}
@@ -1260,8 +1260,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 ref={node => {
                   sakugaComposerRef.current = node as unknown as (HTMLElement & { value: string }) | null
                 }}
-                // The vendored card paints its own opaque background; this attribute lets
-                // the liquid fill show through it instead of hiding behind it.
+                // Sakuga is here for its typing dust only: the composer keeps its own
+                // field chrome, so the element must not draw a card of its own.
+                data-plain=""
                 data-liquid={contextPct > 0 ? '' : undefined}
                 placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
                 disabled={snapshot.phase !== 'ready'}

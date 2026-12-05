@@ -19,11 +19,29 @@ class SakugaTextarea extends fx.Base {
       outline: none; caret-color: var(--sk-ink); box-shadow: var(--sk-sh);
       will-change: transform;
     }
+    /* Plain mode: the element is only here for its typing dust — the composer keeps
+       the app's own field chrome, so the card draws nothing of its own. */
+    :host([data-plain]) textarea {
+      border: 0;
+      box-shadow: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 16px;
+      line-height: 1.45;
+      color: var(--ink);
+      min-height: 0;
+      max-height: none;
+      caret-color: var(--ink);
+    }
+    :host([data-plain]) textarea::placeholder { color: var(--muted); opacity: 1; }
     /* When the composer shows a context fill, the card must not paint over it. */
+    :host([data-plain][data-liquid]) textarea { background: transparent; }
     :host([data-liquid]) textarea {
       /* The card stays mostly opaque: the fill shows as a tint behind it, and the
          dark ink keeps its contrast on a near-white surface in every theme. */
-      background: color-mix(in srgb, var(--sk-card) 62%, transparent);
+      background: color-mix(in srgb, var(--sk-card) var(--sakuga-liquid-alpha, 62%), transparent);
     }
     textarea::placeholder { color: var(--sk-ink); opacity: .42; }
     textarea:disabled { opacity: .5; }`;
