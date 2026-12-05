@@ -3003,6 +3003,16 @@ html[data-theme="sea"] .history-tools .ghost:active {
   font-size: 12px;
 }
 
+.preview-standalone {
+  width: 100%;
+  max-width: min(860px, 100%);
+  align-self: flex-start;
+  margin: 2px 0;
+}
+.preview-standalone .md-code {
+  margin: 0;
+}
+
 .md-preview-frame {
   display: block;
   width: 100%;

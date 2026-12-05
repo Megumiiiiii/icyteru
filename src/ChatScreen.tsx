@@ -9,7 +9,7 @@ import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
 
 import { Avatar } from './Avatar'
-import { Markdown, copyText } from './Markdown'
+import { HtmlPreviewBlock, Markdown, copyText, splitPreviewSegments } from './Markdown'
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
@@ -1270,13 +1270,53 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
         <Fragment key={message.id}>
           {orderedParts(message).map((part, i) => {
             const media = splitMedia(part.text)
+            const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
+            const segments = message.role === 'assistant'
+              ? splitPreviewSegments(media.text)
+              : (media.text.trim() ? [{ kind: 'text' as const, text: media.text }] : [])
+            const lastTextIdx = segments.reduce((acc, s, idx) => (s.kind === 'text' ? idx : acc), -1)
             return (
               <Fragment key={i}>
                 {part.tools.length > 0 && <div className="tool-standalone"><ToolGroup tools={part.tools} /></div>}
-                {(media.text.trim() || media.attachments.length > 0) && (
+                {segments.map((seg, segIdx) => {
+                  if (seg.kind === 'preview') {
+                    return (
+                      <div className="preview-standalone" key={`p-${segIdx}`}>
+                        <HtmlPreviewBlock text={seg.text} />
+                      </div>
+                    )
+                  }
+                  const showAttach = hasMediaAttachments && segIdx === lastTextIdx
+                  return (
+                    <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
+                      <MessageActions id={`${message.id}:${i}:${segIdx}`} role={message.role === 'user' ? 'user' : 'assistant'} text={seg.text} />
+                      {seg.text.trim() && <Markdown text={seg.text} />}
+                      {showAttach && media.attachments.length > 0 && (
+                        <div className="incoming-attachments">
+                          {media.attachments.map(attachment => (
+                            <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
+                          ))}
+                        </div>
+                      )}
+                      {showAttach && message.attachments && message.attachments.length > 0 && (
+                        <div className="incoming-attachments outgoing-attachments">
+                          {message.attachments.map(attachment => (
+                            <MediaAttachment
+                              key={`${message.id}:${attachment.name}`}
+                              path=""
+                              name={attachment.name}
+                              image={attachment.image}
+                              src={attachment.dataUrl}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  )
+                })}
+                {lastTextIdx === -1 && hasMediaAttachments && (
                   <article className={`bubble ${message.role}`}>
-                    <MessageActions id={`${message.id}:${i}`} role={message.role === 'user' ? 'user' : 'assistant'} text={media.text} />
-                    {media.text.trim() && <Markdown text={media.text} />}
+                    <MessageActions id={`${message.id}:${i}:att`} role={message.role === 'user' ? 'user' : 'assistant'} text="" />
                     {media.attachments.length > 0 && (
                       <div className="incoming-attachments">
                         {media.attachments.map(attachment => (

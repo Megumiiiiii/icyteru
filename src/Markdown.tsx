@@ -12,6 +12,50 @@ type Block =
   | { kind: 'hr' }
   | { kind: 'para'; lines: string[] }
 
+export function splitPreviewSegments(source: string): Array<{ kind: 'text' | 'preview'; text: string }> {
+  const lines = source.replace(/\r\n/g, '\n').split('\n')
+  const segments: Array<{ kind: 'text' | 'preview'; text: string }> = []
+  const textBuf: string[] = []
+  let i = 0
+  while (i < lines.length) {
+    const fence = lines[i].match(/^\s*(`{3,}|~{3,})\s*([a-zA-Z0-9_-]*)(?:\s+.*)?$/)
+    const lang = fence?.[2]?.toLowerCase() || ''
+    if (fence && (lang === 'html-preview' || lang === 'widget')) {
+      const marker = fence[1]
+      const char = marker[0]
+      const closeRe = new RegExp(`^\\s*${char}{${marker.length},}\\s*$`)
+      const body: string[] = []
+      let j = i + 1
+      let closed = false
+      while (j < lines.length) {
+        if (closeRe.test(lines[j])) {
+          closed = true
+          break
+        }
+        body.push(lines[j])
+        j += 1
+      }
+      if (closed) {
+        if (textBuf.length) {
+          const joined = textBuf.join('\n')
+          if (joined.trim()) segments.push({ kind: 'text', text: joined })
+          textBuf.length = 0
+        }
+        segments.push({ kind: 'preview', text: body.join('\n') })
+        i = j + 1
+        continue
+      }
+    }
+    textBuf.push(lines[i])
+    i += 1
+  }
+  if (textBuf.length) {
+    const joined = textBuf.join('\n')
+    if (joined.trim()) segments.push({ kind: 'text', text: joined })
+  }
+  return segments
+}
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
@@ -362,7 +406,7 @@ function usePreviewThemeTick(): number {
   return tick
 }
 
-function HtmlPreviewBlock({ text }: { text: string }) {
+export function HtmlPreviewBlock({ text }: { text: string }) {
   const previewId = useId()
   const themeTick = usePreviewThemeTick()
   const [mode, setMode] = useState<'preview' | 'code'>('preview')
