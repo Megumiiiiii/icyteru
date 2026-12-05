@@ -1286,6 +1286,27 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   white-space: nowrap;
 }
 .md-code-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+/* Mode tabs keep their word: the 32px square action size wrapped "Preview" onto two
+   lines inside a narrow bubble. The PREVIEW label yields first when space is tight. */
+.md-code { container-type: inline-size; }
+.md-code-tab {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11px/1 inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.md-code-tab:hover, .md-code-tab:focus-visible { background: var(--glass); color: var(--ink); }
+.md-code-tab.on { background: var(--glass); color: var(--ink); }
+@container (max-width: 330px) {
+  .md-code-head > .md-code-label { display: none; }
+  .md-code-tab { padding: 0 6px; }
+}
+
 .md-code-action {
   display: grid;
   width: 32px;

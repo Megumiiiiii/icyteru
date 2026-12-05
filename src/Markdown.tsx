@@ -330,8 +330,41 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
   )
 }
 
+// A preview's srcdoc bakes the theme variables once. When the user switches theme,
+// every mounted preview has to rebuild it, otherwise the widget keeps the old palette
+// while the rest of the app repaints.
+let previewThemeTick = 0
+let previewThemeObserver: MutationObserver | null = null
+const previewThemeListeners = new Set<() => void>()
+
+function watchPreviewTheme(): void {
+  if (previewThemeObserver || typeof window === 'undefined') return
+  previewThemeObserver = new MutationObserver(() => {
+    previewThemeTick += 1
+    for (const listener of previewThemeListeners) listener()
+  })
+  previewThemeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'class', 'style', 'data-mode']
+  })
+}
+
+function usePreviewThemeTick(): number {
+  const [tick, setTick] = useState(previewThemeTick)
+  useEffect(() => {
+    watchPreviewTheme()
+    const listener = () => setTick(previewThemeTick)
+    previewThemeListeners.add(listener)
+    return () => {
+      previewThemeListeners.delete(listener)
+    }
+  }, [])
+  return tick
+}
+
 function HtmlPreviewBlock({ text }: { text: string }) {
   const previewId = useId()
+  const themeTick = usePreviewThemeTick()
   const [mode, setMode] = useState<'preview' | 'code'>('preview')
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -366,15 +399,35 @@ function HtmlPreviewBlock({ text }: { text: string }) {
   }, [previewId])
 
   const srcDoc = useMemo(() => {
-    const vars = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null
-    const readVar = (name: string, fallback: string) => vars?.getPropertyValue(name).trim() || fallback
-    const themeCss = `:root{--bg:${readVar('--bg', '#0f172a')};--panel:${readVar('--panel', '#1e293b')};--surface:${readVar('--surface', '#1e293b')};--ink:${readVar('--ink', '#f8fafc')};--muted:${readVar('--muted', '#94a3b8')};--line:${readVar('--line', 'rgba(255,255,255,0.16)')};--accent:${readVar('--accent', '#38bdf8')};--accent-ink:${readVar('--accent-ink', '#082f49')};}*{box-sizing:border-box;}html,body{margin:0;padding:10px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;color:var(--ink);background:transparent;}`
+    // Custom properties are copied as *resolved colours*: the authored value can be
+    // `rgba(24, 30, 62, calc(0.24 + var(--liquid-tint) * 0.54))`, and a var() whose
+    // dependency is missing inside the iframe makes the declaration invalid — the card
+    // then fell back to white while the text stayed near-white.
+    const readColor = (name: string, fallback: string) => {
+      if (typeof document === 'undefined') return fallback
+      const probe = document.createElement('span')
+      probe.style.cssText = 'position:absolute;left:-9999px;top:0;width:0;height:0'
+      probe.style.color = `var(${name})`
+      document.body.appendChild(probe)
+      const value = getComputedStyle(probe).color
+      probe.remove()
+      return value && value !== 'rgba(0, 0, 0, 0)' ? value : fallback
+    }
+    const bg = readColor('--bg', '#0f172a')
+    const panel = readColor('--panel', '#1e293b')
+    const surface = readColor('--surface', '#1e293b')
+    const ink = readColor('--ink', '#f8fafc')
+    const muted = readColor('--muted', '#94a3b8')
+    const line = readColor('--line', 'rgba(255,255,255,0.16)')
+    const accent = readColor('--accent', '#38bdf8')
+    const accentInk = readColor('--accent-ink', '#082f49')
+    const themeCss = `:root{--bg:${bg};--panel:${panel};--surface:${surface};--ink:${ink};--muted:${muted};--line:${line};--accent:${accent};--accent-ink:${accentInk};}*{box-sizing:border-box;}html,body{margin:0;padding:10px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;color:${ink};background:${bg};}`
     const resizeScript = `<script>(function(){var id=${JSON.stringify(previewId)};function send(){var h=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);parent.postMessage({type:'icyteru-preview-height',id:id,height:h},'*');}if(typeof ResizeObserver!=='undefined'){new ResizeObserver(send).observe(document.documentElement);}window.addEventListener('load',send);setTimeout(send,60);})();</script>`
     if (/<html[\s>]/i.test(text) || /<!doctype/i.test(text)) {
       return text.replace(/<\/head>/i, `<style>${themeCss}</style></head>`).replace(/<\/body>/i, `${resizeScript}</body>`)
     }
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${themeCss}</style></head><body>${text}${resizeScript}</body></html>`
-  }, [text, previewId])
+  }, [text, previewId, themeTick])
 
   async function copy() {
     if (await copyText(text)) setCopied(true)
@@ -388,14 +441,16 @@ function HtmlPreviewBlock({ text }: { text: string }) {
           <div className="md-code-actions">
             <button
               type="button"
-              className={mode === 'preview' ? 'md-code-action copied' : 'md-code-action'}
+              className={mode === 'preview' ? 'md-code-tab on' : 'md-code-tab'}
+              aria-pressed={mode === 'preview'}
               onClick={() => setMode('preview')}
             >
               Preview
             </button>
             <button
               type="button"
-              className={mode === 'code' ? 'md-code-action copied' : 'md-code-action'}
+              className={mode === 'code' ? 'md-code-tab on' : 'md-code-tab'}
+              aria-pressed={mode === 'code'}
               onClick={() => setMode('code')}
             >
               Code
