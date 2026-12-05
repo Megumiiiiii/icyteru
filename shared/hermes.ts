@@ -155,6 +155,7 @@ export class HermesClient {
   private listStyle: 'picker' | 'plain' = 'picker'
   private reconnecting = false
   private reconnectMerge = false
+  private contextLimitCache = 0
   private readonly transcriptCache = new Map<string, { transcript: Transcript; live: string; stored: string; executionGeneration: number; revision: number }>()
   private readonly profileSessionsCache = new Map<string, SessionRow[]>()
   private readonly profileSideCache = new Map<string, typeof HermesClient.prototype.side>()
@@ -1172,6 +1173,22 @@ export class HermesClient {
     }
   }
 
+  /** The model's effective context window, cached; a stored session has no live stats. */
+  private async modelContextLimit(): Promise<number> {
+    if (this.contextLimitCache > 0) return this.contextLimitCache
+    try {
+      const info = asRecord(await this.getJson(this.profileApiPath('/api/model/info')))
+      const capabilities = asRecord(info.capabilities)
+      const limit = Number(
+        info.effective_context_length ?? info.auto_context_length ?? capabilities.context_window
+      )
+      if (Number.isFinite(limit) && limit > 0) this.contextLimitCache = Math.round(limit)
+    } catch {
+      // No model info (old gateway, offline): leave the estimate unset instead of guessing.
+    }
+    return this.contextLimitCache
+  }
+
   /** Read one row's message count and context estimate without opening it. */
   async sessionInfo(id: string): Promise<SessionInfo> {
     const row = this.sessions.find(item => item.id === id)
@@ -1206,6 +1223,7 @@ export class HermesClient {
     } catch {
       // A missing transcript still leaves the session row count.
     }
+    if (!contextLimit) contextLimit = await this.modelContextLimit()
     if (contextPercent == null && estimatedTokens > 0 && contextLimit > 0) {
       contextPercent = Math.min(100, Math.round((estimatedTokens / contextLimit) * 100))
     }

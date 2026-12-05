@@ -915,6 +915,25 @@ test('compress applies returned messages and summary', async () => {
   assert.match(c.transcript.messages[0].text, /after compress/)
 })
 
+test('sessionInfo estimates context for a stored session from the model window', async () => {
+  const c = client()
+  c.live = live()
+  c.socket = { isOpen: true }
+  // A history mount has no live agent: session.stats refuses, the messages REST call answers.
+  c.rpc = async (method: string) => {
+    if (method === 'session.stats') throw new Error('not_found')
+    return {}
+  }
+  c.getJson = async (path: string) => {
+    if (path.includes('/api/model/info')) return { effective_context_length: 200000 }
+    if (path.includes('/messages')) return [{ role: 'user', content: 'x'.repeat(40000) }]
+    return {}
+  }
+  const info = await c.sessionInfo('s1')
+  assert.equal(info.contextLimit, 200000)
+  assert.ok(info.contextPercent && info.contextPercent > 0, 'percent must be filled for stored sessions')
+})
+
 test('compress fences the mutation with the live generation', async () => {
   const c = client()
   c.live = live()
