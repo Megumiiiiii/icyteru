@@ -996,6 +996,12 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   padding: 12px 15px;
   box-shadow: var(--bubble-shadow);
 }
+/* A preview is a page, not a sentence: `width: fit-content` sized these bubbles by
+   the one-line intro text, so the iframe inherited ~190px and every row inside it
+   had to ellipsize. Only bubbles that actually contain a preview grow. */
+.bubble:has(.md-preview-frame) {
+  width: min(760px, 92%);
+}
 .bubble.user {
   margin-left: auto;
   margin-right: 0;
