@@ -2732,17 +2732,25 @@ export class HermesClient {
   private async refreshTranscriptFromRows(): Promise<void> {
     const live = this.live
     if (!live) return
-    const path = this.profileApiPath(`/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200&order=oldest`)
+    const path = this.profileApiPath(`/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200&order=newest`)
     const payload = await this.getJson(path).catch(() => null)
     if (!payload || this.live !== live) return
-    const rows = Array.isArray(payload) ? payload : asRecord(payload).messages
-    if (!Array.isArray(rows) || rows.length === 0) return
+    const rawRows = Array.isArray(payload) ? payload : asRecord(payload).messages
+    if (!Array.isArray(rawRows) || rawRows.length === 0) return
+    const firstTs = Number(asRecord(rawRows[0]).timestamp ?? asRecord(rawRows[0]).created_at ?? 0)
+    const lastTs = Number(asRecord(rawRows[rawRows.length - 1]).timestamp ?? asRecord(rawRows[rawRows.length - 1]).created_at ?? 0)
+    const rows = (Number.isFinite(firstTs) && Number.isFinite(lastTs) && firstTs > lastTs) || rawRows.length > 1 && firstTs === 0 && lastTs === 0
+      ? [...rawRows].reverse()
+      : rawRows
     const rebuilt = historyFromRows(rows)
     if (!rebuilt.messages.length) return
-    // Keep the local tail (a message the server has not stored yet) and the
-    // streaming flag; everything else comes from the authoritative rows.
-    const stored = new Set(rebuilt.messages.map(message => message.text.slice(0, 80)))
-    const tail = this.transcript.messages.filter(message => message.role === 'user' && !stored.has(message.text.slice(0, 80)))
+    // Keep any unpersisted tail (user message or live streaming assistant reply)
+    // and the streaming flag; everything else comes from the authoritative rows.
+    const stored = new Set(rebuilt.messages.map(message => `${message.role}:${message.text.slice(0, 80)}`))
+    const tail = this.transcript.messages.filter(message => {
+      if (message.role === 'user') return !stored.has(`user:${message.text.slice(0, 80)}`)
+      return this.transcript.streaming && message.role === 'assistant' && Boolean(message.text.trim()) && !stored.has(`assistant:${message.text.slice(0, 80)}`)
+    })
     this.transcript = {
       messages: [...rebuilt.messages, ...tail],
       streaming: this.transcript.streaming
