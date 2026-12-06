@@ -743,20 +743,40 @@ code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consol
   border-radius: 9px;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   flex: none;
   align-self: center;
 }
-.session-actions-grid {
-  /* One row of five: pin, reasoning, rename, info, export. A two-column grid
-     left an empty cell beside the last button. */
-  display: flex;
-  gap: 0;
-  align-items: center;
-  justify-items: center;
+.session-actions-pentagon {
+  /* Five vertices of a regular pentagon, apex on top: pin, reasoning, rename,
+     info, export clockwise. Geometry is fixed so the shape never reflows. */
+  position: relative;
   flex: none;
+  width: 60px;
+  height: 56px;
 }
+.session-actions-pentagon > * {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+}
+.session-actions-pentagon > *:hover { background: var(--panel); color: var(--ink); }
+.session-actions-pentagon > *:nth-child(1) { left: 20px; top: 0; }
+.session-actions-pentagon > *:nth-child(2) { left: 39px; top: 13px; }
+.session-actions-pentagon > *:nth-child(3) { left: 32px; top: 36px; }
+.session-actions-pentagon > *:nth-child(4) { left: 8px; top: 36px; }
+.session-actions-pentagon > *:nth-child(5) { left: 1px; top: 13px; }
 .session-info-button,
 .session-rename-button,
 .session-export-button {
@@ -2282,10 +2302,13 @@ button:disabled { opacity: 0.45; cursor: default; }
   .settings-body { padding: 0 14px max(28px, env(safe-area-inset-bottom)); gap: 12px; }
   .settings-body > section { padding: 14px; border-radius: 14px; }
   .settings .chat-bar { max-width: none; padding-bottom: 10px; }
-  .session-pin { min-width: 44px; min-height: 44px; padding: 0 4px; touch-action: manipulation; }
-  .session-info-button, .session-export-button, .session-rename-button { min-width: 44px; min-height: 44px; padding: 0 4px; touch-action: manipulation; }
-  .session-reasoning { width: 44px; height: 44px; touch-action: manipulation; }
-  .session-actions-grid { gap: 0; flex-wrap: nowrap; }
+  .session-actions-pentagon { width: 78px; height: 72px; }
+  .session-actions-pentagon > * { width: 26px; height: 26px; touch-action: manipulation; }
+  .session-actions-pentagon > *:nth-child(1) { left: 26px; top: 0; }
+  .session-actions-pentagon > *:nth-child(2) { left: 51px; top: 17px; }
+  .session-actions-pentagon > *:nth-child(3) { left: 42px; top: 46px; }
+  .session-actions-pentagon > *:nth-child(4) { left: 10px; top: 46px; }
+  .session-actions-pentagon > *:nth-child(5) { left: 1px; top: 17px; }
   .session-info-close { width: 44px; height: 44px; }
   .pin-button { min-width: 44px; min-height: 44px; touch-action: manipulation; }
   .connect-card h1 { font-size: 24px; }
@@ -3279,7 +3302,6 @@ html[data-theme="sea"] .history-tools .ghost:active {
 /* Per-session reasoning menu: the button lives in the row's action grid, the
    popover opens above the sidebar edge so it never covers the running dot. */
 .session-reasoning-slot {
-  position: relative;
   display: inline-flex;
   align-items: center;
 }
@@ -3290,8 +3312,8 @@ html[data-theme="sea"] .history-tools .ghost:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 100%;
+  height: 100%;
   border-radius: 8px;
   cursor: pointer;
 }

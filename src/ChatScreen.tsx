@@ -2771,7 +2771,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                               {session.updatedAt ? <time>{ago(session.updatedAt)}</time> : null}
                             </span>
                           </button>
-                          <div className="session-actions-grid">
+                          <div className="session-actions-pentagon">
                             <button
                               className={session.pinned ? 'session-pin on' : 'session-pin'}
                               type="button"
