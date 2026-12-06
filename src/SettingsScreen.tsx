@@ -15,14 +15,12 @@ import { THEME_PREFERENCES } from '../shared/snapshot'
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 type Method = 'password' | 'token'
 
-export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, onLeftTitle, showReasoning, onShowReasoning }: {
+export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, onLeftTitle }: {
   snapshot: Snapshot
   appearance: Appearance | null
   onAppearance: (appearance: Appearance) => void
   leftTitle: string
   onLeftTitle: (value: string) => void
-  showReasoning: boolean
-  onShowReasoning: (value: boolean) => void
 }) {
   const phone = useContext(PhoneNav)
   const [url, setUrl] = useState(snapshot.connection.url)
@@ -286,15 +284,6 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               ))}
             </select>
           </label>
-          <button
-            className={`ghost reasoning-visibility${showReasoning ? ' active' : ''}`}
-            type="button"
-            aria-pressed={showReasoning}
-            onClick={() => onShowReasoning(!showReasoning)}
-          >
-            {showReasoning ? '✓ ' : ''}Show reasoning
-          </button>
-          <p className="hint">Prints the model's reasoning above each reply. The gateway only streams it when reasoning display is enabled for the session.</p>
           <FallbackModelsField
             models={snapshot.models}
             rows={fallbackRows}

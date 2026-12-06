@@ -382,13 +382,46 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
   return <span className="incoming-file">{name}</span>
 }
 
-export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onToggleLeft, showReasoning = false }: {
+const REASONING_SESSIONS_KEY = 'icyteru-reasoning-sessions'
+
+/** Per-session Show reasoning choice; the gateway's flag is per session too. */
+function readReasoningSessions(): Record<string, boolean> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(REASONING_SESSIONS_KEY) || '{}') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>)
+        .filter(([, value]) => typeof value === 'boolean')
+        .map(([key, value]) => [key, value as boolean])
+    )
+  } catch {
+    return {}
+  }
+}
+
+export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onToggleLeft }: {
   snapshot: Snapshot
   hidden?: boolean
   leftHidden?: boolean
   onToggleLeft?: () => void
-  showReasoning?: boolean
 }) {
+  const [reasoningSessions, setReasoningSessions] = useState<Record<string, boolean>>(() => readReasoningSessions())
+  const showReasoning = Boolean(snapshot.activeSessionId && reasoningSessions[snapshot.activeSessionId])
+  const reasonFor = (sessionId: string) => Boolean(reasoningSessions[sessionId])
+  function setReasoningFor(sessionId: string, enabled: boolean) {
+    setReasoningSessions(current => {
+      const next = { ...current, [sessionId]: enabled }
+      localStorage.setItem(REASONING_SESSIONS_KEY, JSON.stringify(next))
+      return next
+    })
+    if (sessionId === snapshot.activeSessionId) void window.icyteru.setReasoningVisible?.(enabled)
+  }
+  // Opening another session hands the gateway that session's own choice.
+  useEffect(() => {
+    if (!snapshot.activeSessionId) return
+    void window.icyteru.setReasoningVisible?.(reasonFor(snapshot.activeSessionId))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot.activeSessionId])
   const phone = useContext(PhoneNav)
   const draftRef = useRef('')
   const [hasDraft, setHasDraft] = useState(false)
@@ -1306,7 +1339,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           <DesktopPreviewPanel target={desktopPreview} onClose={() => setDismissedPreview(desktopPreview.id)} />
         )}
       </section>
-      {panel && <SidePanel snapshot={snapshot} hidden={hidden} pane={pane} setPane={setPane} query={query} setQuery={setQuery} onNotice={setNotice} />}
+      {panel && (
+        <SidePanel
+          snapshot={snapshot}
+          hidden={hidden}
+          pane={pane}
+          setPane={setPane}
+          query={query}
+          setQuery={setQuery}
+          onNotice={setNotice}
+          reasoning={reasoningSessions}
+          onReasoning={setReasoningFor}
+        />
+      )}
     </>
   )
 }
@@ -2364,7 +2409,7 @@ function ReasoningMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (
   )
 }
 
-const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setPane, query, setQuery, onNotice }: {
+const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setPane, query, setQuery, onNotice, reasoning, onReasoning }: {
   snapshot: Snapshot
   hidden?: boolean
   pane: 'history' | 'profile' | WorkspaceTab
@@ -2372,8 +2417,11 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
   query: string
   setQuery: (query: string) => void
   onNotice: (text: string) => void
+  reasoning: Record<string, boolean>
+  onReasoning: (sessionId: string, enabled: boolean) => void
 }) {
   const phone = useContext(PhoneNav)
+  const [reasoningMenu, setReasoningMenu] = useState<{ id: string; top: number; left: number } | null>(null)
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
   const [groupOrder, setGroupOrder] = useState<string[]>(() => {
     try {
@@ -2736,6 +2784,56 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
                               </svg>
                             </button>
+                            <span className="session-reasoning-slot">
+                              <button
+                                className={reasoning[session.id] ? 'session-reasoning on' : 'session-reasoning'}
+                                type="button"
+                                title={`Reasoning: ${reasoning[session.id] ? 'shown' : 'hidden'}`}
+                                aria-label={`Reasoning for ${session.title}`}
+                                aria-expanded={reasoningMenu?.id === session.id}
+                                onClick={event => {
+                                  const rect = event.currentTarget.getBoundingClientRect()
+                                  const width = 176
+                                  // Sit beside the button, never on top of it or the running dot.
+                                  const left = rect.left - width - 8 >= 8
+                                    ? rect.left - width - 8
+                                    : Math.min(window.innerWidth - width - 8, rect.right + 8)
+                                  const top = Math.min(window.innerHeight - 92, Math.max(8, rect.top - 6))
+                                  setReasoningMenu(current => (current?.id === session.id ? null : { id: session.id, top, left }))
+                                }}
+                              >
+                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 3a5 5 0 0 0-5 5c0 1.6.8 2.6 1.4 3.4.5.7.6 1.2.6 1.9V15h6v-1.7c0-.7.1-1.2.6-1.9C16.2 10.6 17 9.6 17 8a5 5 0 0 0-5-5Z" />
+                                  <path d="M9.5 18.5h5M10.5 21h3" />
+                                </svg>
+                              </button>
+                              {reasoningMenu?.id === session.id && (
+                                <div
+                                  className="session-reasoning-menu"
+                                  role="menu"
+                                  style={{ top: `${reasoningMenu.top}px`, left: `${reasoningMenu.left}px` }}
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={Boolean(reasoning[session.id])}
+                                    className={reasoning[session.id] ? 'on' : ''}
+                                    onClick={() => { onReasoning(session.id, true); setReasoningMenu(null) }}
+                                  >
+                                    Show reasoning
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={!reasoning[session.id]}
+                                    className={!reasoning[session.id] ? 'on' : ''}
+                                    onClick={() => { onReasoning(session.id, false); setReasoningMenu(null) }}
+                                  >
+                                    Hide reasoning
+                                  </button>
+                                </div>
+                              )}
+                            </span>
                             <button
                               className={session.pinned ? 'session-pin on' : 'session-pin'}
                               type="button"

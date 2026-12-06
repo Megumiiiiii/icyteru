@@ -1029,8 +1029,6 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 
 /* Reasoning rows ride inside the tool activity group (see ReasoningRow), so
    they inherit the tool-row styling; only the Settings toggle needs its own. */
-.reasoning-visibility { margin-top: 8px; }
-.reasoning-visibility.active { border-color: currentColor; }
 
 /* Copy / react rail: assistant bubbles own the right edge, the user's copy the
    left edge, always vertically centred and out of the text flow. */
@@ -3274,3 +3272,50 @@ html[data-theme="sea"] .history-tools .ghost:active {
 .avatar-crop-card .hint { margin: 0; font-size: 11.5px; max-width: 240px; }
 
 .workspace-caption { flex: 1; font-size: 12px; color: var(--muted); letter-spacing: 0.02em; }
+
+/* Per-session reasoning menu: the button lives in the row's action grid, the
+   popover opens above the sidebar edge so it never covers the running dot. */
+.session-reasoning-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.session-reasoning {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.session-reasoning:hover { background: var(--panel); color: var(--ink); }
+.session-reasoning.on { color: var(--accent); }
+.session-reasoning-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 168px;
+  width: 176px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+  display: grid;
+  gap: 2px;
+}
+.session-reasoning-menu button {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.session-reasoning-menu button:hover { background: var(--panel); }
+.session-reasoning-menu button.on { color: var(--accent); font-weight: 600; }
