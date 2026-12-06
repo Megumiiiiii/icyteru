@@ -1351,3 +1351,25 @@ test('the live refresh asks /messages for order=latest, the only newest-first or
   const withReasoning = c.transcript.messages.filter((message: { reasoning?: string }) => message.reasoning)
   assert.deepEqual(withReasoning.map((message: { reasoning?: string }) => message.reasoning), ['step one', 'step two'])
 })
+
+test('a short refresh page never shrinks the transcript', async () => {
+  const c = client()
+  c.live = live('s1')
+  const before = [
+    { id: 'a1', role: 'user' as const, text: 'one', tools: [], pending: false },
+    { id: 'a2', role: 'assistant' as const, text: 'two', tools: [], pending: false },
+    { id: 'a3', role: 'user' as const, text: 'three', tools: [], pending: false },
+    { id: 'a4', role: 'assistant' as const, text: 'four', tools: [], pending: false },
+    { id: 'a5', role: 'user' as const, text: 'five', tools: [], pending: false }
+  ]
+  c.transcript = { messages: before, streaming: false }
+  // The newest page covers only the last two messages.
+  c.getJson = (async () => [
+    { row_id: 5, role: 'user', content: 'five', timestamp: 50 },
+    { row_id: 4, role: 'assistant', content: 'four', reasoning_content: 'why four', timestamp: 40 }
+  ]) as any
+  await (c as unknown as { refreshTranscriptFromRows: () => Promise<void> }).refreshTranscriptFromRows()
+  assert.equal(c.transcript.messages.length, 5)
+  assert.deepEqual(c.transcript.messages.map((message: { text: string }) => message.text), ['one', 'two', 'three', 'four', 'five'])
+  assert.equal((c.transcript.messages[3] as { reasoning?: string }).reasoning, 'why four')
+})

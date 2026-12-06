@@ -2748,17 +2748,28 @@ export class HermesClient {
       : rawRows
     const rebuilt = historyFromRows(rows)
     if (!rebuilt.messages.length) return
-    // Keep any unpersisted tail (user message or live streaming assistant reply)
-    // and the streaming flag; everything else comes from the authoritative rows.
-    const stored = new Set(rebuilt.messages.map(message => `${message.role}:${message.text.slice(0, 80)}`))
-    const tail = this.transcript.messages.filter(message => {
-      if (message.role === 'user') return !stored.has(`user:${message.text.slice(0, 80)}`)
-      return this.transcript.streaming && message.role === 'assistant' && Boolean(message.text.trim()) && !stored.has(`assistant:${message.text.slice(0, 80)}`)
-    })
-    this.transcript = {
-      messages: [...rebuilt.messages, ...tail],
-      streaming: this.transcript.streaming
+    // The page holds only the newest 200 rows, so it may be SHORTER than what is
+    // on screen: replacing the transcript with it dropped everything older (the
+    // build-106 regression). Keep the head and refresh only the tail the page
+    // actually covers, then re-append an unpersisted local tail.
+    const current = this.transcript.messages
+    const head = rebuilt.messages.length < current.length
+      ? current.slice(0, current.length - rebuilt.messages.length)
+      : []
+    // Anything the page did not cover and the server has not stored yet (the
+    // user's newest message, a streaming reply) is whatever follows the last row
+    // the page did return.
+    const last = rebuilt.messages[rebuilt.messages.length - 1]
+    let cut = current.length
+    for (let index = current.length - 1; index >= 0; index -= 1) {
+      if (current[index].role === last.role && current[index].text === last.text) {
+        cut = index + 1
+        break
+      }
     }
+    const tail = current.slice(cut)
+    const merged = [...head, ...rebuilt.messages, ...tail]
+    this.transcript = { messages: merged, streaming: this.transcript.streaming }
     this.emit()
   }
 
