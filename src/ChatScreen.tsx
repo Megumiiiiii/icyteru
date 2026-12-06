@@ -1096,7 +1096,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           </div>
         )}
         <div className="transcript" ref={scroller}>
-          <TranscriptMessages messages={snapshot.transcript.messages} profileName={snapshot.profileName} showReasoning={showReasoning} />
+          <TranscriptMessages messages={snapshot.transcript.messages} profileName={snapshot.profileName} showReasoning={showReasoning} streaming={streaming} />
           <SubagentGroup subagents={snapshot.subagents} />
           {streaming && (
             thinking || toolRunning
@@ -1385,10 +1385,11 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   )
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
+  streaming: boolean
 }) {
   if (messages.length === 0) {
     return (
@@ -1398,103 +1399,167 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
       </div>
     )
   }
+
+  // Group consecutive assistant messages (between user messages) into one turn
+  // so all tools + reasoning steps sit in ONE "Worked for X · N tools" group above the reply.
+  const turns: Array<{ kind: 'user'; message: Snapshot['transcript']['messages'][number] } | { kind: 'assistant'; messages: Snapshot['transcript']['messages'] }> = []
+  for (const message of messages) {
+    if (message.role === 'user') {
+      turns.push({ kind: 'user', message })
+    } else {
+      const last = turns[turns.length - 1]
+      if (last && last.kind === 'assistant') last.messages.push(message)
+      else turns.push({ kind: 'assistant', messages: [message] })
+    }
+  }
+
   return (
     <>
-      {messages.map(message => {
-        const parts = orderedParts(message)
-        const reasoning = !showReasoning
-          ? []
-          : message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
-        const firstToolPart = parts.findIndex(part => part.tools.length > 0)
+      {turns.map((turn, turnIdx) => {
+        if (turn.kind === 'user') {
+          const message = turn.message
+          const media = splitMedia(message.text)
+          const hasAttach = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
+          if (!media.text.trim() && !hasAttach && !message.error) return null
+          return (
+            <Fragment key={message.id}>
+              {(media.text.trim() || hasAttach) && (
+                <article className="bubble user">
+                  <MessageActions id={`${message.id}:0`} role="user" text={media.text} />
+                  {media.text.trim() && <Markdown text={media.text} />}
+                  {media.attachments.length > 0 && (
+                    <div className="incoming-attachments">
+                      {media.attachments.map(attachment => (
+                        <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
+                      ))}
+                    </div>
+                  )}
+                  {message.attachments && message.attachments.length > 0 && (
+                    <div className="incoming-attachments outgoing-attachments">
+                      {message.attachments.map(attachment => (
+                        <MediaAttachment
+                          key={`${message.id}:${attachment.name}`}
+                          path=""
+                          name={attachment.name}
+                          image={attachment.image}
+                          src={attachment.dataUrl}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </article>
+              )}
+              {message.error && <p className="inline-error standalone-error">{message.error}</p>}
+            </Fragment>
+          )
+        }
+
+        const isLiveTurn = streaming && turnIdx === turns.length - 1
+        const turnTools: ToolCall[] = []
+        const turnReasoning: ReasoningStep[] = []
+        for (const msg of turn.messages) {
+          const toolOffset = turnTools.length
+          for (const part of orderedParts(msg)) {
+            if (part.tools.length) turnTools.push(...part.tools)
+          }
+          if (showReasoning) {
+            const steps = msg.reasoningSteps ?? (msg.reasoning ? [{ text: msg.reasoning, afterTools: 0 }] : [])
+            for (const step of steps) {
+              if (step.text.trim()) {
+                turnReasoning.push({ text: step.text, afterTools: toolOffset + step.afterTools })
+              }
+            }
+          }
+        }
+        const firstMsgId = turn.messages[0]?.id || `turn-${turnIdx}`
+
         return (
-        <Fragment key={message.id}>
-          {parts.map((part, i) => {
-            const media = splitMedia(part.text)
-            const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
-            const segments = message.role === 'assistant'
-              ? splitPreviewSegments(media.text)
-              : (media.text.trim() ? [{ kind: 'text' as const, text: media.text }] : [])
-            const lastTextIdx = segments.reduce((acc, s, idx) => (s.kind === 'text' ? idx : acc), -1)
-            return (
-              <Fragment key={i}>
-                {part.tools.length > 0 && (
-                  <div className="tool-standalone">
-                    <ToolGroup tools={part.tools} reasoning={i === firstToolPart ? reasoning : []} showReasoning={showReasoning} />
-                  </div>
-                )}
-                {segments.map((seg, segIdx) => {
-                  if (seg.kind === 'preview') {
+          <Fragment key={firstMsgId}>
+            {(turnTools.length > 0 || turnReasoning.length > 0) && (
+              <div className="tool-standalone">
+                <ToolGroup tools={turnTools} reasoning={turnReasoning} showReasoning={showReasoning} live={isLiveTurn} />
+              </div>
+            )}
+            {turn.messages.map(message => {
+              const parts = orderedParts(message)
+              return (
+                <Fragment key={message.id}>
+                  {parts.map((part, i) => {
+                    const media = splitMedia(part.text)
+                    const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
+                    const segments = splitPreviewSegments(media.text)
+                    const lastTextIdx = segments.reduce((acc, s, idx) => (s.kind === 'text' ? idx : acc), -1)
                     return (
-                      <div className="preview-standalone" key={`p-${segIdx}`}>
-                        <HtmlPreviewBlock text={seg.text} />
-                      </div>
+                      <Fragment key={i}>
+                        {segments.map((seg, segIdx) => {
+                          if (seg.kind === 'preview') {
+                            return (
+                              <div className="preview-standalone" key={`p-${segIdx}`}>
+                                <HtmlPreviewBlock text={seg.text} />
+                              </div>
+                            )
+                          }
+                          const showAttach = hasMediaAttachments && segIdx === lastTextIdx
+                          return (
+                            <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
+                              <MessageActions id={`${message.id}:${i}:${segIdx}`} role="assistant" text={seg.text} />
+                              {seg.text.trim() && <Markdown text={seg.text} />}
+                              {showAttach && media.attachments.length > 0 && (
+                                <div className="incoming-attachments">
+                                  {media.attachments.map(attachment => (
+                                    <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
+                                  ))}
+                                </div>
+                              )}
+                              {showAttach && message.attachments && message.attachments.length > 0 && (
+                                <div className="incoming-attachments outgoing-attachments">
+                                  {message.attachments.map(attachment => (
+                                    <MediaAttachment
+                                      key={`${message.id}:${attachment.name}`}
+                                      path=""
+                                      name={attachment.name}
+                                      image={attachment.image}
+                                      src={attachment.dataUrl}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </article>
+                          )
+                        })}
+                        {lastTextIdx === -1 && hasMediaAttachments && (
+                          <article className={`bubble ${message.role}`}>
+                            <MessageActions id={`${message.id}:${i}:att`} role="assistant" text="" />
+                            {media.attachments.length > 0 && (
+                              <div className="incoming-attachments">
+                                {media.attachments.map(attachment => (
+                                  <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
+                                ))}
+                              </div>
+                            )}
+                            {message.attachments && message.attachments.length > 0 && (
+                              <div className="incoming-attachments outgoing-attachments">
+                                {message.attachments.map(attachment => (
+                                  <MediaAttachment
+                                    key={`${message.id}:${attachment.name}`}
+                                    path=""
+                                    name={attachment.name}
+                                    image={attachment.image}
+                                    src={attachment.dataUrl}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </article>
+                        )}
+                      </Fragment>
                     )
-                  }
-                  const showAttach = hasMediaAttachments && segIdx === lastTextIdx
-                  return (
-                    <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
-                      <MessageActions id={`${message.id}:${i}:${segIdx}`} role={message.role === 'user' ? 'user' : 'assistant'} text={seg.text} />
-                      {seg.text.trim() && <Markdown text={seg.text} />}
-                      {showAttach && media.attachments.length > 0 && (
-                        <div className="incoming-attachments">
-                          {media.attachments.map(attachment => (
-                            <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
-                          ))}
-                        </div>
-                      )}
-                      {showAttach && message.attachments && message.attachments.length > 0 && (
-                        <div className="incoming-attachments outgoing-attachments">
-                          {message.attachments.map(attachment => (
-                            <MediaAttachment
-                              key={`${message.id}:${attachment.name}`}
-                              path=""
-                              name={attachment.name}
-                              image={attachment.image}
-                              src={attachment.dataUrl}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </article>
-                  )
-                })}
-                {lastTextIdx === -1 && hasMediaAttachments && (
-                  <article className={`bubble ${message.role}`}>
-                    <MessageActions id={`${message.id}:${i}:att`} role={message.role === 'user' ? 'user' : 'assistant'} text="" />
-                    {media.attachments.length > 0 && (
-                      <div className="incoming-attachments">
-                        {media.attachments.map(attachment => (
-                          <MediaAttachment key={attachment.path} path={attachment.path} name={attachment.name} image={attachment.image} />
-                        ))}
-                      </div>
-                    )}
-                    {message.attachments && message.attachments.length > 0 && (
-                      <div className="incoming-attachments outgoing-attachments">
-                        {message.attachments.map(attachment => (
-                          <MediaAttachment
-                            key={`${message.id}:${attachment.name}`}
-                            path=""
-                            name={attachment.name}
-                            image={attachment.image}
-                            src={attachment.dataUrl}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </article>
-                )}
-              </Fragment>
-            )
-          })}
-          {message.error && (
-            <p className="inline-error standalone-error">{message.error}</p>
-          )}
-          {firstToolPart === -1 && reasoning.length > 0 && (
-            <div className="tool-standalone">
-              <ToolGroup tools={[]} reasoning={reasoning} showReasoning={showReasoning} />
-            </div>
-          )}
-        </Fragment>
+                  })}
+                  {message.error && <p className="inline-error standalone-error">{message.error}</p>}
+                </Fragment>
+              )
+            })}
+          </Fragment>
         )
       })}
     </>
@@ -1564,18 +1629,20 @@ function toolPreviewText(tool: ToolCall): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 110)
 }
 
-function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: ToolCall[]; reasoning?: ReasoningStep[]; showReasoning?: boolean }) {
-  // With reasoning on, the group opens itself so the Thought rows sit in the
-  // transcript the way the mobile client shows them; the caret still collapses it.
-  const [open, setOpen] = useState(() => showReasoning && reasoning.length > 0)
-  // Reasoning arrives after the group mounts, so a live turn has to open it once
-  // a step shows up — unless the user already collapsed it by hand.
+function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false }: { tools: ToolCall[]; reasoning?: ReasoningStep[]; showReasoning?: boolean; live?: boolean }) {
+  const [open, setOpen] = useState(() => live && showReasoning && reasoning.length > 0)
   const caretTouched = useRef(false)
+  const prevLive = useRef(live)
   useEffect(() => {
-    if (showReasoning && reasoning.length > 0 && !caretTouched.current) setOpen(true)
-  }, [showReasoning, reasoning.length])
+    if (live && showReasoning && reasoning.length > 0 && !caretTouched.current) {
+      setOpen(true)
+    } else if (prevLive.current && !live && !caretTouched.current) {
+      setOpen(false)
+    }
+    prevLive.current = live
+  }, [live, showReasoning, reasoning.length])
   const [now, setNow] = useState(() => Date.now())
-  const running = tools.some(tool => tool.status === 'running')
+  const running = live || tools.some(tool => tool.status === 'running')
   useEffect(() => {
     if (!running) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -1590,7 +1657,7 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
   for (let index = 0; index <= tools.length; index += 1) {
     while (stepIndex < steps.length && steps[stepIndex].afterTools <= index) {
       const isLast = stepIndex === steps.length - 1
-      rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} live={running && isLast} />)
+      rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} live={live && isLast} />)
       stepIndex += 1
     }
     if (index < tools.length) rows.push(<ToolRow key={tools[index].id} tool={tools[index]} now={now} />)
@@ -1619,22 +1686,22 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
 }
 
 function ReasoningRow({ step, live = false }: { step: ReasoningStep; live?: boolean }) {
-  // The mobile client labels the step being generated "Thinking" and keeps it
-  // open; a finished step collapses to a two-line preview under "Thought".
   const [open, setOpen] = useState(live)
   useEffect(() => {
     if (live) setOpen(true)
+    else setOpen(false)
   }, [live])
-  const preview = step.text.replace(/\s+/g, ' ').trim().slice(0, 160)
+  const clean = step.text.trim()
+  if (!clean) return null
   return (
-    <div className="tool reasoning done">
-      <button onClick={() => setOpen(value => !value)} type="button" aria-expanded={open}>
-        <span className="tool-row-icon" aria-hidden="true">✦</span>
-        <strong>{live ? 'Thinking' : 'Thought'}</strong>
-        {preview && <span className="tool-row-preview">{preview}</span>}
-        <span className="tool-row-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+    <div className={open ? 'reasoning-step-block open' : 'reasoning-step-block'}>
+      <button onClick={() => setOpen(value => !value)} type="button" className="reasoning-toggle" aria-expanded={open}>
+        <span>{live ? 'Thinking' : 'Thought'}</span>
+        <span className="reasoning-chevron" aria-hidden="true">{open ? '⌄' : '›'}</span>
       </button>
-      {open && <div className="tool-body"><Markdown text={step.text} /></div>}
+      <div className={open ? 'reasoning-text' : 'reasoning-text clamped'}>
+        {clean}
+      </div>
     </div>
   )
 }
