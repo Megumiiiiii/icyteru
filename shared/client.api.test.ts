@@ -512,6 +512,30 @@ test('setModel posts the global route and refreshes side data', async () => {
   await assert.rejects(() => c.setGlobalReasoning('bogus'), /Choose a reasoning level/)
 })
 
+test('setGlobalReasoning falls back to the config endpoint when the session is not_found', async () => {
+  const c = client()
+  c.live = live('stale-session')
+  c.rpc = (async () => { throw new Error('not_found') }) as any
+  let ensureCalls = 0
+  c.ensureLive = (async () => { ensureCalls += 1 }) as any
+  const puts: { path: string; body: any }[] = []
+  c.putJson = (async (path: string, body: any) => { puts.push({ path, body }); return { ok: true } }) as any
+  c.readGlobalReasoning = (async () => undefined) as any
+  const message = await c.setGlobalReasoning('high')
+  assert.equal(ensureCalls, 0, 'must not mint a session just to change a global key')
+  assert.equal(puts.length, 1)
+  assert.equal(puts[0].path, '/api/config')
+  assert.equal(puts[0].body.config.agent.reasoning_effort, 'high')
+  assert.match(message, /high/)
+})
+
+test('setGlobalReasoning surfaces a failure that is not not_found', async () => {
+  const c = client()
+  c.live = live('s1')
+  c.rpc = (async () => { throw new Error('permission_denied') }) as any
+  await assert.rejects(() => c.setGlobalReasoning('high'), /permission_denied/)
+})
+
 test('onEvent applies transcript, tool, session, control, and subagent events', async () => {
   const c = client()
   c.live = live('s1')
@@ -686,6 +710,22 @@ test('createSession uses the contract and skips onboarding', async () => {
   assert.deepEqual(calls, ['session.create', 'onboarding.skip'])
   assert.equal(c.revision, 3)
   assert.equal(c.executionGeneration, 4)
+})
+
+test('createSession names the active profile even when the contract omits it', async () => {
+  const c = client()
+  c.activeProfile = 'aino'
+  c.contract = { sources: ['gui'], parameters: ['source', 'request_id'] }
+  const seen: { method: string; params: any }[] = []
+  c.rpc = (async (method: string, params: any) => {
+    seen.push({ method, params })
+    if (method === 'session.create') return { session_id: 'live-1', stored_session_id: 'stored-1' }
+    return {}
+  }) as any
+  await (c as unknown as { createSession: () => Promise<{ live: string; stored: string }> }).createSession()
+  assert.equal(seen[0].method, 'session.create')
+  assert.equal(seen[0].params.profile, 'aino')
+  assert.equal(seen[0].params.source, 'gui')
 })
 
 test('openSocket tries a cookie ticket and a token URL', async () => {

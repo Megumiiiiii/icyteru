@@ -2139,14 +2139,41 @@ export class HermesClient {
     const level = value.trim().toLowerCase()
     const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     if (!allowed.has(level)) throw new Error('Choose a reasoning level from the menu.')
-    if (!this.live?.live) await this.ensureLive()
-    const sessionId = this.live!.live
-    const result = await this.rpc('config.set', this.scope({
-      session_id: sessionId,
-      key: 'reasoning',
-      value: level,
-      scope: 'global'
-    }))
+    const profile = this.activeProfile
+    const epoch = this.profileEpoch
+    let result: unknown
+    if (this.live?.live) {
+      try {
+        result = await this.rpc('config.set', this.scope({
+          session_id: this.live.live,
+          key: 'reasoning',
+          value: level,
+          scope: 'global'
+        }))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        // Switching profile leaves this.live on the previous profile's session,
+        // and the gateway refuses a session it does not serve with not_found.
+        // Anything else is a real failure and must surface.
+        if (!/not_found/i.test(message)) throw error
+        result = undefined
+      }
+    }
+    if (result === undefined) {
+      // The global level is agent.reasoning_effort on disk; the config REST
+      // endpoint writes it per profile without a live session, so a stale or
+      // missing session never blocks the setting (and no chat is disturbed).
+      const saved = await this.putJson('/api/config', {
+        config: { agent: { reasoning_effort: level } },
+        profile: profile || undefined
+      })
+      const savedBody = asRecord(saved)
+      if (savedBody.ok === false) {
+        throw new Error(String(savedBody.detail || 'Hermes did not save the reasoning level.'))
+      }
+      result = { value: level }
+      if (epoch !== this.profileEpoch) return `Global reasoning set to ${level}. New chats use it.`
+    }
     const body = asRecord(result)
     const reported = typeof body.value === 'string' ? body.value : level
     const hadSessionOverride = Boolean(this.side.reasoning)
@@ -2174,6 +2201,12 @@ export class HermesClient {
 
   private async createSession(): Promise<{ live: string; stored: string }> {
     const params = buildCreateParams(this.contract, crypto.randomUUID(), undefined, undefined, this.activeProfile || undefined)
+    // runtime.describe advertises CREATE_FIELDS for session.create and 'profile' is
+    // not one of them, so buildCreateParams drops it: the session was born on the
+    // gateway's home profile while every later call carried the selected one, and
+    // the first message died with not_found. Name the profile explicitly — the
+    // gateway accepts it (CanonicalCreateParams extends ProfileParams).
+    if (this.activeProfile) params.profile = this.activeProfile
     let created: unknown
     try {
       created = await this.rpc('session.create', params)

@@ -94,7 +94,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
 
   useEffect(() => {
     setGlobalReasoningLevel(snapshot.globalReasoning || 'medium')
-  }, [snapshot.globalReasoning])
+  }, [snapshot.globalReasoning, snapshot.activeProfile, snapshot.activeGatewayId])
 
   useEffect(() => {
     setFallbackRows(snapshot.fallbackModels)
@@ -145,7 +145,16 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
       if (model) {
         await window.icyteru.setModel(model.id, model.providerId || model.provider)
       }
-      await window.icyteru.setGlobalReasoning(globalReasoningLevel)
+      // Only write the reasoning level when it actually changed: an unconditional
+      // config.set carries this.live's session id, which the gateway refuses with
+      // not_found after a profile switch — the model saved, the screen said "not found".
+      // Skip when the snapshot has not loaded the profile's level yet: the
+      // dropdown defaults to 'medium', so comparing against an empty snapshot
+      // would write 'medium' over a level the user never touched.
+      const currentReasoning = (snapshot.globalReasoning || '').trim().toLowerCase()
+      if (currentReasoning && globalReasoningLevel.trim().toLowerCase() !== currentReasoning) {
+        await window.icyteru.setGlobalReasoning(globalReasoningLevel)
+      }
       const cleanedFallbacks = fallbackRows.filter(entry => entry.provider.trim() && entry.model.trim())
       if (JSON.stringify(cleanedFallbacks) !== JSON.stringify(snapshot.fallbackModels)) {
         await window.icyteru.setFallbackModels(cleanedFallbacks)
