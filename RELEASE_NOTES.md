@@ -1,3 +1,27 @@
+## v0.0.99
+
+### Fixed
+
+- **A chat started on another profile is created on that profile.** `runtime.describe`
+  advertises `CREATE_FIELDS` for `session.create` and `profile` is not in that set, so
+  the request dropped the profile: the session was born on the gateway's home profile
+  while every later call carried the selected one, and the first message died with
+  `not_found`. The client now names the profile explicitly after the contract-shaped
+  params (the gateway accepts it), so switching to a profile starts a chat there.
+- **Saving the model no longer reports `not_found`.** The save wrote the model, then
+  always ran `setGlobalReasoning`, whose `config.set` carried the live session id — one
+  that belongs to another profile after a switch. The gateway refused it with
+  `AuthorityRefusal('not_found')` and the raw code was rendered under the settings
+  fields. The reasoning level is now written only when the dropdown differs from the
+  loaded value, and a `not_found` falls back to `PUT /api/config` scoped to the profile
+  (no session is minted, the active chat is left alone). Other refusals still surface.
+- The reasoning dropdown re-syncs when the profile or gateway changes.
+
+### Changed
+
+- The reasoning write is skipped while the profile's level has not loaded yet, so a
+  default of `medium` can no longer overwrite a level the user never touched.
+
 ## v0.0.98
 
 ### Added
