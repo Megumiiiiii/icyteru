@@ -2773,16 +2773,17 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                           </button>
                           <div className="session-actions-grid">
                             <button
-                              className="session-rename-button"
+                              className={session.pinned ? 'session-pin on' : 'session-pin'}
                               type="button"
-                              title={`Rename session: ${session.title}`}
-                              aria-label={`Rename ${session.title}`}
-                              onClick={() => startRename(session)}
+                              title={session.pinned ? 'Unpin session' : 'Pin session'}
+                              aria-label={session.pinned ? 'Unpin session' : 'Pin session'}
+                              onClick={() => {
+                                void window.icyteru.setSessionPinned(session.id, !session.pinned).catch(error => {
+                                  onNotice(error instanceof Error ? error.message : 'Could not change the session pin.')
+                                })
+                              }}
                             >
-                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
+                              <PinIcon filled={session.pinned} />
                             </button>
                             <span className="session-reasoning-slot">
                               <button
@@ -2834,20 +2835,19 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 </div>
                               )}
                             </span>
-                            <button
-                              className={session.pinned ? 'session-pin on' : 'session-pin'}
+<button
+                              className="session-rename-button"
                               type="button"
-                              title={session.pinned ? 'Unpin session' : 'Pin session'}
-                              aria-label={session.pinned ? 'Unpin session' : 'Pin session'}
-                              onClick={() => {
-                                void window.icyteru.setSessionPinned(session.id, !session.pinned).catch(error => {
-                                  onNotice(error instanceof Error ? error.message : 'Could not change the session pin.')
-                                })
-                              }}
+                              title={`Rename session: ${session.title}`}
+                              aria-label={`Rename ${session.title}`}
+                              onClick={() => startRename(session)}
                             >
-                              <PinIcon filled={session.pinned} />
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
                             </button>
-                            <button
+<button
                               className="session-info-button"
                               type="button"
                               title={`Session info: ${session.title}`}
@@ -2860,7 +2860,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
                               </svg>
                             </button>
-                            <button
+<button
                               className="session-export-button"
                               type="button"
                               disabled={exportingSessionId === session.id}
@@ -2874,6 +2874,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 <path d="M4 19h16" />
                               </svg>
                             </button>
+
                           </div>
                         </>
                       )}

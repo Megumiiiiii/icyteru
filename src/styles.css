@@ -743,15 +743,16 @@ code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consol
   border-radius: 9px;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   flex: none;
   align-self: center;
 }
 .session-actions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 2px;
+  /* One row of five: pin, reasoning, rename, info, export. A two-column grid
+     left an empty cell beside the last button. */
+  display: flex;
+  gap: 0;
   align-items: center;
   justify-items: center;
   flex: none;
@@ -2282,7 +2283,9 @@ button:disabled { opacity: 0.45; cursor: default; }
   .settings-body > section { padding: 14px; border-radius: 14px; }
   .settings .chat-bar { max-width: none; padding-bottom: 10px; }
   .session-pin { min-width: 44px; min-height: 44px; padding: 0 4px; touch-action: manipulation; }
-  .session-info-button, .session-export-button { min-width: 44px; min-height: 44px; padding: 0 4px; touch-action: manipulation; }
+  .session-info-button, .session-export-button, .session-rename-button { min-width: 44px; min-height: 44px; padding: 0 4px; touch-action: manipulation; }
+  .session-reasoning { width: 44px; height: 44px; touch-action: manipulation; }
+  .session-actions-grid { gap: 0; flex-wrap: nowrap; }
   .session-info-close { width: 44px; height: 44px; }
   .pin-button { min-width: 44px; min-height: 44px; touch-action: manipulation; }
   .connect-card h1 { font-size: 24px; }
@@ -3287,8 +3290,8 @@ html[data-theme="sea"] .history-tools .ghost:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 8px;
   cursor: pointer;
 }
