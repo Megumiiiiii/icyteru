@@ -908,6 +908,37 @@ test('steer on an idle session clears a stale working state instead of failing',
   assert.equal(c.executionGeneration, 0)
 })
 
+test('steer reopens a dropped session once when the gateway answers not_found', async () => {
+  const c = client()
+  c.live = { live: 's1', stored: 's1', subscriptionId: '' }
+  c.executionGeneration = 5
+  const steers: number[] = []
+  c.rpc = async (method: string, params: any) => {
+    if (method === 'session.steer') {
+      steers.push(params.execution_generation)
+      if (steers.length === 1) throw new Error('not_found')
+      return { status: 'queued' }
+    }
+    if (method === 'session.resume') return { running: true, execution_generation: 9, subscription_id: 'sub-2' }
+    throw new Error(method)
+  }
+  assert.match(await c.steer('still there?'), /Steered/)
+  assert.deepEqual(steers, [5, 9])
+})
+
+test('steer degrades to not_running when the session cannot be reopened', async () => {
+  const c = client()
+  c.live = { live: 's1', stored: 's1', subscriptionId: '' }
+  c.executionGeneration = 5
+  c.rpc = async (method: string) => {
+    if (method === 'session.steer') throw new Error('not_found')
+    if (method === 'session.resume') throw new Error('not_found')
+    throw new Error(method)
+  }
+  c.getJson = async () => null
+  assert.equal(await c.steer('hello?'), 'not_running')
+})
+
 test('answer covers generic server responses and no live interrupt', async () => {
   const c = client()
   let responded = ''

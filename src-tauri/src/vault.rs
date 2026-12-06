@@ -114,8 +114,7 @@ pub fn vault_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 pub fn vault_save(app: tauri::AppHandle, value: String) -> Result<(), String> {
     let path = vault_path(&app)?;
-    let existing_key = read_key().unwrap_or(None);
-    let envelope = match existing_key {
+    let envelope = match read_key()? {
         Some(mut key) => {
             let nonce = rand::random::<[u8; 12]>();
             let cipher = Aes256Gcm::new_from_slice(&key)
@@ -129,22 +128,22 @@ pub fn vault_save(app: tauri::AppHandle, value: String) -> Result<(), String> {
                 ciphertext: STANDARD.encode(ciphertext),
             }
         }
-        None => match create_key() {
-            Ok(mut key) => {
-                let nonce = rand::random::<[u8; 12]>();
-                let cipher = Aes256Gcm::new_from_slice(&key)
-                    .map_err(|_| "Could not open the credential vault.".to_string())?;
-                let ciphertext = cipher
-                    .encrypt(Nonce::from_slice(&nonce), value.as_bytes())
-                    .map_err(|_| "Could not encrypt the saved credentials.".to_string())?;
-                key.zeroize();
-                Envelope::Aes256Gcm {
-                    nonce: STANDARD.encode(nonce),
-                    ciphertext: STANDARD.encode(ciphertext),
-                }
+        // Never fall back to plaintext: a keyring that cannot create a key is
+        // reported to the user instead of silently writing the token unencrypted.
+        None => {
+            let mut key = create_key()?;
+            let nonce = rand::random::<[u8; 12]>();
+            let cipher = Aes256Gcm::new_from_slice(&key)
+                .map_err(|_| "Could not open the credential vault.".to_string())?;
+            let ciphertext = cipher
+                .encrypt(Nonce::from_slice(&nonce), value.as_bytes())
+                .map_err(|_| "Could not encrypt the saved credentials.".to_string())?;
+            key.zeroize();
+            Envelope::Aes256Gcm {
+                nonce: STANDARD.encode(nonce),
+                ciphertext: STANDARD.encode(ciphertext),
             }
-            Err(_) => Envelope::Plain { value },
-        },
+        }
     };
     save_file(&path, &envelope)
 }

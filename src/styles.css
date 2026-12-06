@@ -1027,6 +1027,11 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   padding: 14px 16px;
 }
 
+/* Reasoning rows ride inside the tool activity group (see ReasoningRow), so
+   they inherit the tool-row styling; only the Settings toggle needs its own. */
+.reasoning-visibility { margin-top: 8px; }
+.reasoning-visibility.active { border-color: currentColor; }
+
 /* Copy / react rail: assistant bubbles own the right edge, the user's copy the
    left edge, always vertically centred and out of the text flow. */
 .msg-actions {

@@ -1570,16 +1570,25 @@ export class HermesClient {
     if (!body && !attachments.length) throw new Error('Write a message to queue.')
     await this.ensureLive()
     const session = this.live!
-    const scope = this.scope({ session_id: session.live })
     const entry: QueuedMessage = {
       id: crypto.randomUUID(), sessionId: session.stored, text: body,
       attachmentNames: attachments.map(file => file.name), status: 'queued', createdAt: Date.now()
     }
     const content = await this.promptContent(session.live, body, attachments)
-    const receipt = asRecord(await this.rpc('prompt.submit', {
-      ...scope, ...content, input_id: entry.id, queued: true
-    }))
-    this.trackReceipt(entry, receipt)
+    const submit = () => this.rpc('prompt.submit', {
+      ...this.scope({ session_id: this.live!.live }), ...content, input_id: entry.id, queued: true
+    })
+    let response: unknown
+    try {
+      response = await submit()
+    } catch (error) {
+      // Reconnect can leave this.live on a session the gateway no longer
+      // serves; reopen the stored one and retry once before failing.
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/not_found/i.test(message) || !(await this.recoverLiveSession())) throw error
+      response = await submit()
+    }
+    this.trackReceipt(entry, asRecord(response))
   }
 
   private trackReceipt(entry: QueuedMessage, receipt: Record<string, unknown>): void {
@@ -1666,10 +1675,13 @@ export class HermesClient {
     const text = entry.text
     await this.removeQueued(id)
     try {
-      await this.steer(text)
+      // steer() resolves with 'not_running' (instead of throwing) when the turn
+      // ended in between; sending as the next turn keeps the text from vanishing.
+      if (await this.steer(text) !== 'not_running') return
     } catch {
-      await this.send(text)
+      // fall through to a normal send
     }
+    await this.send(text)
   }
 
   private startQueuePolling(): void {
@@ -1728,32 +1740,58 @@ export class HermesClient {
   /** Reply mid-turn so the agent reads it at its next tool result. */
   async steer(text: string): Promise<string> {
     await this.ensureLive()
-    let generation = this.executionGeneration
-    if (!generation) generation = await this.fetchGeneration()
-    if (!generation) return 'not_running'
-    let result: unknown
-    try {
-      result = await this.rpc('session.steer', { session_id: this.live!.live, text: text.trim(), execution_generation: generation })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (!/invalid_params|stale_generation/i.test(message)) throw error
-      generation = await this.fetchGeneration()
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let generation = this.executionGeneration
+      if (!generation) generation = await this.fetchGeneration()
       if (!generation) return 'not_running'
       try {
-        result = await this.rpc('session.steer', { session_id: this.live!.live, text: text.trim(), execution_generation: generation })
-      } catch (retry) {
-        const retryMessage = retry instanceof Error ? retry.message : ''
-        if (/stale_generation/i.test(retryMessage)) {
+        const result = await this.rpc('session.steer', { session_id: this.live!.live, text: text.trim(), execution_generation: generation })
+        const record = asRecord(result)
+        if (record.status === 'queued') return 'Steered — the agent will read it at its next tool call.'
+        if (record.status === 'rejected') return 'Steer rejected — the agent declined the input.'
+        return 'Steer sent.'
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/stale_generation/i.test(message)) {
+          this.executionGeneration = 0
+          if (await this.fetchGeneration()) continue
           this.markSessionIdle()
           return 'not_running'
         }
-        throw retry
+        if (/invalid_params/i.test(message)) {
+          // A gateway without the steer control answers invalid_params: let the
+          // caller fall back to a normal send instead of dropping the text.
+          this.executionGeneration = 0
+          continue
+        }
+        // A reconnect can leave this.live on a session the gateway no longer
+        // serves; reopen the stored one once and retry before giving up.
+        if (/not_found/i.test(message) && attempt === 0 && await this.recoverLiveSession()) {
+          this.executionGeneration = 0
+          continue
+        }
+        if (/not_found/i.test(message)) return 'not_running'
+        throw error
       }
     }
-    const record = asRecord(result)
-    if (record.status === 'queued') return 'Steered — the agent will read it at its next tool call.'
-    if (record.status === 'rejected') return 'Steer rejected — the agent declined the input.'
-    return 'Steer sent.'
+    return 'not_running'
+  }
+
+  /**
+   * The gateway stopped serving this.live (dropped subscription after a
+   * reconnect, restarted process, or a session from another profile). Re-open
+   * the stored session so control RPCs can find it again; false when it is
+   * genuinely gone and the caller must degrade instead of failing.
+   */
+  private async recoverLiveSession(): Promise<boolean> {
+    const stored = this.live?.stored
+    if (!stored) return false
+    try {
+      await this.openSession(stored)
+    } catch {
+      return false
+    }
+    return Boolean(this.live && (this.live.stored === stored || this.live.live === stored))
   }
 
   /** Run the gateway's dedicated compression RPC, then show its new history. */

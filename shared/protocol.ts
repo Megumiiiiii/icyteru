@@ -144,10 +144,19 @@ export interface TranscriptAttachment {
   dataUrl?: string
 }
 
+export interface ReasoningStep {
+  text: string
+  /** How many tool calls were already on the message when this step arrived, so
+   *  the activity group can show reasoning and tools in their real order. */
+  afterTools: number
+}
+
 export interface TranscriptMessage {
   id: string
   role: 'user' | 'assistant'
   text: string
+  reasoning?: string
+  reasoningSteps?: ReasoningStep[]
   tools: ToolCall[]
   attachments?: TranscriptAttachment[]
   pending: boolean
@@ -240,6 +249,7 @@ export function cloneTranscript(transcript: Transcript): Transcript {
     const copy: TranscriptMessage = {
       ...message,
       tools: message.tools.map(tool => ({ ...tool })),
+      ...(message.reasoningSteps ? { reasoningSteps: message.reasoningSteps.map(step => ({ ...step })) } : {}),
       ...(message.attachments ? { attachments: message.attachments.map(attachment => ({ ...attachment })) } : {})
     }
     const meta = streamMeta.get(message)
@@ -280,6 +290,21 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
     return next
   }
   if (type === 'reasoning.delta' || type === 'thinking.delta') {
+    // Keep the model's reasoning on the message; the UI decides whether to show
+    // it (Settings → Show reasoning) and interleaves it with the tool rows.
+    const message = ensureAssistant(next)
+    const text = typeof payload.text === 'string' ? payload.text : null
+    const offset = numberOrNull(payload.offset)
+    const steps = message.reasoningSteps ?? []
+    const last = steps[steps.length - 1]
+    if (last && last.afterTools === message.tools.length) {
+      last.text = applyDelta(last.text, text, offset)
+    } else {
+      steps.push({ text: applyDelta('', text, offset), afterTools: message.tools.length })
+      message.reasoningSteps = steps
+    }
+    message.reasoning = steps.map(step => step.text).filter(Boolean).join('\n\n')
+    next.streaming = true
     return next
   }
   if (type === 'tool.generating') {

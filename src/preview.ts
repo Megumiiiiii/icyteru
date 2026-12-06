@@ -252,6 +252,11 @@ export function previewSnapshot(shot: string): Snapshot {
         id: 'normal-a1',
         role: 'assistant',
         text: 'Aku tulis release notes dulu.',
+        reasoning: 'I write the release notes first, then bump the version.',
+        reasoningSteps: [
+          { text: 'I write the release notes first.', afterTools: 0 },
+          { text: 'Notes are written; now bump the version.', afterTools: 1 }
+        ],
         tools: [{ id: 'n1', name: 'write_file', argsText: 'release notes', resultText: 'written', status: 'done', startedAt: Date.now() - 30_000, finishedAt: Date.now() - 22_000 }],
         pending: false
       },
@@ -491,7 +496,7 @@ export function previewSnapshot(shot: string): Snapshot {
     ].join('\n')
     base.transcript.messages = [
       { id: 'u-md', role: 'user', text: 'Tolong rapikan panduan upload ini.', tools: [], pending: false },
-      { id: 'a-md', role: 'assistant', text: sample, tools: [], pending: false }
+      { id: 'a-md', role: 'assistant', text: sample, reasoning: 'The user asks to tidy the upload guide, so I check the markdown table and the code block before rewriting them.', tools: [], pending: false }
     ]
     for (let index = 0; index < 16; index += 1) {
       base.transcript.messages.push({

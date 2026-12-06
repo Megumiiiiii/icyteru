@@ -38,6 +38,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     }
   })
   const [leftTitle, setLeftTitle] = useState(() => localStorage.getItem('icyteru-left-title') || 'Agents')
+  const [showReasoning, setShowReasoning] = useState(() => localStorage.getItem('icyteru-show-reasoning') === '1')
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null)
   const [muted, setMuted] = useState(() => {
     try {
@@ -288,6 +289,11 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     localStorage.setItem('icyteru-left-title', next)
   }
 
+  function changeShowReasoning(next: boolean) {
+    setShowReasoning(next)
+    localStorage.setItem('icyteru-show-reasoning', next ? '1' : '0')
+  }
+
   return (
     <>
       <div className="sky" aria-hidden="true">
@@ -313,9 +319,9 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
             />
             <Sidebar snapshot={snapshot} title={leftTitle} muted={muted} onMuted={setMuted} updateAvailable={updateAvailable} />
             {snapshot.screen === 'settings' && (
-              <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
+              <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} showReasoning={showReasoning} onShowReasoning={changeShowReasoning} />
             )}
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings'} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings'} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} showReasoning={showReasoning} />
             <div
               className="resize-handle resize-right"
               role="separator"

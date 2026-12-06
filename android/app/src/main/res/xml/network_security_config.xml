@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Production traffic must be HTTPS/WSS. Only local development hosts
-         are allowed to use cleartext HTTP/WS. -->
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- Hermes gateways on a LAN or Tailscale address are usually plain HTTP,
+         so cleartext is permitted to match capacitor.config.ts (cleartext: true).
+         HTTPS/WSS stays preferred whenever the gateway offers it. -->
+    <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>

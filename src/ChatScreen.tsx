@@ -1,9 +1,9 @@
-import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
-import { orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
+import { orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
 import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
@@ -382,11 +382,12 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
   return <span className="incoming-file">{name}</span>
 }
 
-export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onToggleLeft }: {
+export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onToggleLeft, showReasoning = false }: {
   snapshot: Snapshot
   hidden?: boolean
   leftHidden?: boolean
   onToggleLeft?: () => void
+  showReasoning?: boolean
 }) {
   const phone = useContext(PhoneNav)
   const draftRef = useRef('')
@@ -705,6 +706,10 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     try {
       await window.icyteru.sendMessage(text, sendingFiles)
     } catch (error) {
+      // A failed send must not eat what the user typed: put the draft and the
+      // attachments back so they can retry (the clarify answer path does this too).
+      setDraftValue(text)
+      if (sendingFiles.length) setFiles(current => [...sendingFiles, ...current])
       setNotice(error instanceof Error ? error.message : 'Message was not sent.')
     } finally {
       setSending(false)
@@ -1026,7 +1031,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           </div>
         )}
         <div className="transcript" ref={scroller}>
-          <TranscriptMessages messages={snapshot.transcript.messages} profileName={snapshot.profileName} />
+          <TranscriptMessages messages={snapshot.transcript.messages} profileName={snapshot.profileName} showReasoning={showReasoning} />
           <SubagentGroup subagents={snapshot.subagents} />
           {streaming && (
             thinking || toolRunning
@@ -1039,12 +1044,12 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             <span aria-hidden="true">↓</span> Latest
           </button>
         )}
-        {snapshot.question && <QuestionCard question={snapshot.question} />}
+        {snapshot.question && <QuestionCard key={snapshot.question.id} question={snapshot.question} />}
         {!snapshot.question && snapshot.remoteApprovals[0] && (
-          <RemoteApprovalCard approval={snapshot.remoteApprovals[0]} more={snapshot.remoteApprovals.length - 1} />
+          <RemoteApprovalCard key={`${snapshot.remoteApprovals[0].sessionKey}:${snapshot.remoteApprovals[0].requestId}`} approval={snapshot.remoteApprovals[0]} more={snapshot.remoteApprovals.length - 1} />
         )}
         {!snapshot.question && snapshot.remoteClarifies[0] && (
-          <RemoteClarifyCard clarify={snapshot.remoteClarifies[0]} more={snapshot.remoteClarifies.length - 1} />
+          <RemoteClarifyCard key={`${snapshot.remoteClarifies[0].sessionKey}:${snapshot.remoteClarifies[0].clarifyId}`} clarify={snapshot.remoteClarifies[0]} more={snapshot.remoteClarifies.length - 1} />
         )}
         {steerNote && (
           <StatusBar
@@ -1303,9 +1308,10 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   )
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
+  showReasoning: boolean
 }) {
   if (messages.length === 0) {
     return (
@@ -1317,9 +1323,15 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   }
   return (
     <>
-      {messages.map(message => (
+      {messages.map(message => {
+        const parts = orderedParts(message)
+        const reasoning = !showReasoning
+          ? []
+          : message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
+        const firstToolPart = parts.findIndex(part => part.tools.length > 0)
+        return (
         <Fragment key={message.id}>
-          {orderedParts(message).map((part, i) => {
+          {parts.map((part, i) => {
             const media = splitMedia(part.text)
             const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
             const segments = message.role === 'assistant'
@@ -1328,7 +1340,11 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
             const lastTextIdx = segments.reduce((acc, s, idx) => (s.kind === 'text' ? idx : acc), -1)
             return (
               <Fragment key={i}>
-                {part.tools.length > 0 && <div className="tool-standalone"><ToolGroup tools={part.tools} /></div>}
+                {part.tools.length > 0 && (
+                  <div className="tool-standalone">
+                    <ToolGroup tools={part.tools} reasoning={i === firstToolPart ? reasoning : []} showReasoning={showReasoning} />
+                  </div>
+                )}
                 {segments.map((seg, segIdx) => {
                   if (seg.kind === 'preview') {
                     return (
@@ -1396,8 +1412,14 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           {message.error && (
             <p className="inline-error standalone-error">{message.error}</p>
           )}
+          {firstToolPart === -1 && reasoning.length > 0 && (
+            <div className="tool-standalone">
+              <ToolGroup tools={[]} reasoning={reasoning} showReasoning={showReasoning} />
+            </div>
+          )}
         </Fragment>
-      ))}
+        )
+      })}
     </>
   )
 })
@@ -1440,8 +1462,9 @@ function durationLabel(seconds: number): string {
   return `${minutes}m ${seconds % 60}s`
 }
 
-function toolSummary(tools: ToolCall[], running: boolean, now: number): string {
+function toolSummary(tools: ToolCall[], running: boolean, now: number, reasoningCount = 0): string {
   const count = tools.length
+  if (!count && reasoningCount) return 'Thought process'
   const started = tools.map(tool => tool.startedAt).filter((value): value is number => typeof value === 'number')
   const finished = tools.map(tool => tool.finishedAt).filter((value): value is number => typeof value === 'number')
   if (!started.length) return count === 1 ? '1 tool call' : `${count} tool calls`
@@ -1464,7 +1487,7 @@ function toolPreviewText(tool: ToolCall): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 110)
 }
 
-function ToolGroup({ tools }: { tools: ToolCall[] }) {
+function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: ToolCall[]; reasoning?: ReasoningStep[]; showReasoning?: boolean }) {
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const running = tools.some(tool => tool.status === 'running')
@@ -1476,6 +1499,16 @@ function ToolGroup({ tools }: { tools: ToolCall[] }) {
   useEffect(() => {
     if (!running) setNow(Date.now())
   }, [running])
+  const steps = showReasoning ? reasoning : []
+  const rows: ReactNode[] = []
+  let stepIndex = 0
+  for (let index = 0; index <= tools.length; index += 1) {
+    while (stepIndex < steps.length && steps[stepIndex].afterTools <= index) {
+      rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} />)
+      stepIndex += 1
+    }
+    if (index < tools.length) rows.push(<ToolRow key={tools[index].id} tool={tools[index]} now={now} />)
+  }
   return (
     <div className={`tools ${running ? 'running' : 'done'} ${open ? 'expanded' : ''}`}>
       <button
@@ -1487,14 +1520,30 @@ function ToolGroup({ tools }: { tools: ToolCall[] }) {
         <span className="tool-summary-icon" aria-hidden="true">
           {running ? <span className="tool-status running" /> : <span className="tool-check">✓</span>}
         </span>
-        <span className="tool-summary-text">{toolSummary(tools, running, now)}</span>
+        <span className="tool-summary-text">{toolSummary(tools, running, now, steps.length)}</span>
         <span className="tool-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
       </button>
       {open && (
         <div className="tool-list">
-          {tools.map(tool => <ToolRow key={tool.id} tool={tool} now={now} />)}
+          {rows}
         </div>
       )}
+    </div>
+  )
+}
+
+function ReasoningRow({ step }: { step: ReasoningStep }) {
+  const [open, setOpen] = useState(false)
+  const preview = step.text.replace(/\s+/g, ' ').trim().slice(0, 110)
+  return (
+    <div className="tool reasoning done">
+      <button onClick={() => setOpen(value => !value)} type="button" aria-expanded={open}>
+        <span className="tool-row-icon" aria-hidden="true">✦</span>
+        <strong>Thought</strong>
+        {preview && <span className="tool-row-preview">{preview}</span>}
+        <span className="tool-row-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+      </button>
+      {open && <div className="tool-body"><Markdown text={step.text} /></div>}
     </div>
   )
 }

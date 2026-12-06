@@ -287,6 +287,9 @@ async function ensureConnected(): Promise<void> {
   } finally {
     reconnecting = false
   }
+  // connectSaved's own catch cannot re-arm the timer while `reconnecting` is
+  // set, so the failed attempt would otherwise never schedule the next one.
+  if (phase === 'error') scheduleReconnect()
 }
 
 async function openSessionFromNotification(sessionId: string): Promise<void> {

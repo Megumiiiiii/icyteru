@@ -52,6 +52,29 @@ test('applies streamed chunks and ignores a resent prefix', () => {
   assert.equal(applyDelta('Hello', ' world', null), 'Hello world')
 })
 
+test('keeps streamed reasoning on the assistant message', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'First I check ', offset: 0 } })
+  transcript = applyGatewayEvent(transcript, { type: 'thinking.delta', payload: { text: 'the vault.' } })
+  // A replayed delta at the same offset must not duplicate the text.
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'First I check ', offset: 0 } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { text: 'Done', offset: 0, turn_id: 't', segment: 0 } })
+  assert.equal(transcript.messages[0].reasoning, 'First I check the vault.')
+  assert.equal(transcript.messages[0].text, 'Done')
+})
+
+test('interleaves reasoning steps with the tool calls that followed them', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'I should read the file.', offset: 0 } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: '1', name: 'read_file', args: { path: 'a.ts' } } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: '1', name: 'read_file', summary: '12 lines' } })
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'Now the tests.', offset: 0 } })
+  assert.deepEqual(transcript.messages[0].reasoningSteps, [
+    { text: 'I should read the file.', afterTools: 0 },
+    { text: 'Now the tests.', afterTools: 1 }
+  ])
+})
+
 test('folds tool calls into the assistant turn', () => {
   let transcript = emptyTranscript()
   transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { text: 'Looking', offset: 0, turn_id: 't', segment: 0 } })
