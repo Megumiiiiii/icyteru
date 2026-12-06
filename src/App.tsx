@@ -292,6 +292,9 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   function changeShowReasoning(next: boolean) {
     setShowReasoning(next)
     localStorage.setItem('icyteru-show-reasoning', next ? '1' : '0')
+    // Not cosmetic: the gateway only streams reasoning for a session whose
+    // show_reasoning flag is on, so the toggle has to reach the gateway too.
+    void window.icyteru.setReasoningVisible?.(next)
   }
 
   return (

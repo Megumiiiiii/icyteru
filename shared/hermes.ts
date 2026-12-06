@@ -119,6 +119,8 @@ export class HermesClient {
   private activeGatewayId = 'primary'
   private version = ''
   private live: LiveSession | null = null
+  /** The Settings toggle; re-applied to every session this client opens. */
+  private reasoningVisible = false
   private transcript: Transcript = emptyTranscript()
   private sessions: SessionRow[] = []
   private question: PendingQuestion | null = null
@@ -1904,6 +1906,7 @@ export class HermesClient {
     // session.create alone does not put the session in the connection's
     // subscriptions; file.attach (unlike prompt.submit) requires it.
     await this.openSession(created.stored)
+    if (this.reasoningVisible) void this.setReasoningVisible(true)
   }
 
   /** Stage bytes in the session workspace, the same RPCs Hermes Desktop uses. */
@@ -2053,6 +2056,22 @@ export class HermesClient {
     return cleaned.length
       ? 'Fallback models saved on Hermes.'
       : 'Fallback models cleared on Hermes.'
+  }
+
+  /** Ask the gateway to stream this session's reasoning: the UI toggle only decides
+   *  whether to paint it, and the gateway installs its reasoning sink from this
+   *  session flag (display.show_reasoning is only the launch default). */
+  async setReasoningVisible(enabled: boolean): Promise<void> {
+    this.reasoningVisible = enabled
+    if (!this.live?.live) return
+    try {
+      await this.rpc('config.set', this.scope({
+        session_id: this.live.live, key: 'show_reasoning', value: enabled ? '1' : '0'
+      }))
+    } catch {
+      // An older gateway or a messaging lane answers invalid_params/not_found: the
+      // toggle still hides/shows whatever does arrive.
+    }
   }
 
   /** Read the live session's current reasoning effort from the gateway. */

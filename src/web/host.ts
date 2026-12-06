@@ -540,6 +540,7 @@ export function installWebHost(): void {
     answerRemoteClarify: (clarifyId: string, answer: string) => client.answerRemoteClarify(clarifyId, answer),
     answerRemoteApproval: (sessionKey: string, requestId: string, choice: string, reason = '', commandDigest = '') => client.answerRemoteApproval(sessionKey, requestId, choice, reason, commandDigest),
     setModel: (model: string, provider: string, confirm = false) => client.setModel(model, provider, confirm),
+    setReasoningVisible: (enabled: boolean) => client.setReasoningVisible(enabled),
     setFallbackModels: (entries: FallbackModelEntry[]) => client.setFallbackModels(entries),
     setSessionModel: (model: string, provider: string, confirm = false) => client.setSessionModel(model, provider, confirm),
     cancelSessionModel: () => client.cancelSessionModel(),

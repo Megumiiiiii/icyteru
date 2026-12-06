@@ -1491,7 +1491,9 @@ function toolPreviewText(tool: ToolCall): string {
 }
 
 function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: ToolCall[]; reasoning?: ReasoningStep[]; showReasoning?: boolean }) {
-  const [open, setOpen] = useState(false)
+  // With reasoning on, the group opens itself so the Thought rows sit in the
+  // transcript the way the mobile client shows them; the caret still collapses it.
+  const [open, setOpen] = useState(() => showReasoning && reasoning.length > 0)
   const [now, setNow] = useState(() => Date.now())
   const running = tools.some(tool => tool.status === 'running')
   useEffect(() => {

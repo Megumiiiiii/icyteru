@@ -623,6 +623,7 @@ export function installPreview(shot: string): void {
     cancelSessionModel: () => undefined,
     setReasoning: () => Promise.resolve('Reasoning set in preview.'),
     setGlobalReasoning: () => Promise.resolve('Global reasoning set in preview.'),
+    setReasoningVisible: () => Promise.resolve(),
     selectProfile: () => Promise.resolve(),
     setPinned: () => Promise.resolve(),
     setProfileHidden: () => Promise.resolve(),

@@ -512,3 +512,13 @@ test('errorText surfaces a string rejection and keeps the fallback otherwise', (
   assert.equal(errorText('', 'fallback'), 'fallback')
   assert.equal(errorText(undefined, 'fallback'), 'fallback')
 })
+
+test('historyFromRows keeps the reasoning of a stored assistant row', () => {
+  const transcript = historyFromRows([
+    { row_id: 1, role: 'user', content: 'hi' },
+    { row_id: 2, role: 'assistant', content: 'hello', reasoning_content: 'Greet first.' },
+    { row_id: 3, role: 'assistant', content: 'done', reasoning: '' }
+  ])
+  assert.equal(transcript.messages[1].reasoning, 'Greet first.')
+  assert.equal(transcript.messages[2].reasoning, undefined)
+})

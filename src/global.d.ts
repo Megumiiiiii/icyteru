@@ -52,6 +52,7 @@ declare global {
       cancelSessionModel: () => void
       setReasoning: (value: string) => Promise<string>
       setGlobalReasoning: (value: string) => Promise<string>
+      setReasoningVisible: (enabled: boolean) => Promise<void>
       selectProfile: (gatewayId: string, name: string) => Promise<void>
       setPinned: (gatewayId: string, name: string, pinned: boolean) => Promise<void>
       setProfileHidden: (gatewayId: string, name: string, hidden: boolean) => Promise<void>
