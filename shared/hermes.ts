@@ -2732,8 +2732,9 @@ export class HermesClient {
   private async refreshTranscriptFromRows(): Promise<void> {
     const live = this.live
     if (!live) return
-    const path = this.profileApiPath(`/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200&order=newest`)
-    const payload = await this.getJson(path).catch(() => null)
+    const base = `/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200`
+    const payload = await this.getJson(this.profileApiPath(`${base}&order=recent`)).catch(() => null)
+      ?? await this.getJson(this.profileApiPath(`${base}&order=desc`)).catch(() => null)
     if (!payload || this.live !== live) return
     const rawRows = Array.isArray(payload) ? payload : asRecord(payload).messages
     if (!Array.isArray(rawRows) || rawRows.length === 0) return
