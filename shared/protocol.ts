@@ -892,6 +892,14 @@ export function readCreateContract(describe: unknown): CreateContract | null {
   return { sources, parameters }
 }
 
+/** A message for anything a call can reject with: Tauri's invoke() rejects with the Rust
+ *  string, so `error instanceof Error` alone would hide it behind a generic fallback. */
+export function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  return fallback
+}
+
 export function buildCreateParams(contract: CreateContract | null, requestId: string, model?: string, provider?: string, profile?: string): Record<string, unknown> {
   const preferred = ['gui', 'tui', 'cli']
   const source = contract

@@ -1748,7 +1748,9 @@ export class HermesClient {
         const result = await this.rpc('session.steer', { session_id: this.live!.live, text: text.trim(), execution_generation: generation })
         const record = asRecord(result)
         if (record.status === 'queued') return 'Steered — the agent will read it at its next tool call.'
-        if (record.status === 'rejected') return 'Steer rejected — the agent declined the input.'
+        // The contract's "not corrected, queue it as the next prompt": reporting
+        // rejected here would leave the caller with a cleared composer and no send.
+        if (record.status === 'rejected') return 'not_running'
         return 'Steer sent.'
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)

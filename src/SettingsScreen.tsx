@@ -5,6 +5,7 @@ import { SakugaField } from './SakugaField'
 import { isSakugaEnabled, setSakugaEnabled } from './sakuga'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
+import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
@@ -133,7 +134,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
       setPassword(undefined)
       setMessage('Saved. Icyteru is using this gateway.')
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not save.')
+      setMessage(errorText(error, 'Could not save.'))
     } finally {
       setBusy(false)
     }
@@ -163,7 +164,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
       }
       setGlobalNote('Global defaults saved. New chats use them.')
     } catch (error) {
-      setGlobalNote(error instanceof Error ? error.message : 'Could not save the global defaults.')
+      setGlobalNote(errorText(error, 'Could not save the global defaults.'))
     } finally {
       setBusy(false)
     }

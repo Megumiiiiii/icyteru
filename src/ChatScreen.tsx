@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
-import { orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
+import { errorText, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
 import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
@@ -887,7 +887,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           if (/^Steered|^Steer sent/.test(note)) beginSteer(note)
           else setNotice(note)
         } catch (error) {
-          setNotice(error instanceof Error ? error.message : 'Steer failed.')
+          // Never eat what the user typed: put it back in the composer.
+          if (!draftRef.current) setDraftValue(arg)
+          setNotice(errorText(error, 'Steer failed.'))
         } finally {
           setSending(false)
         }
@@ -962,7 +964,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
         else setNotice(note)
         setDraftValue('')
       } catch (error) {
-        setNotice(error instanceof Error ? error.message : 'Steer failed.')
+        if (!draftRef.current) setDraftValue(pending.text)
+        setNotice(errorText(error, 'Steer failed.'))
       } finally {
         setSending(false)
       }

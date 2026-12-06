@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import {
-  acceptAvatar,
+import { acceptAvatar,
   applyDelta,
   applyGatewayEvent,
   applySubagentEvent,
@@ -29,8 +28,7 @@ import {
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel
-} from './protocol'
+  sourceLabel, errorText } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -506,4 +504,11 @@ test('redactSecrets removes PEM private keys whole', () => {
   const out = redactSecrets(`before\n${pem}\nafter`)
   assert.equal(out.includes('MIIEowIBAAKCAQEA'), false)
   assert.ok(out.includes('[redacted private key]'))
+})
+
+test('errorText surfaces a string rejection and keeps the fallback otherwise', () => {
+  assert.equal(errorText('Could not open the credential vault.', 'fallback'), 'Could not open the credential vault.')
+  assert.equal(errorText(new Error('boom'), 'fallback'), 'boom')
+  assert.equal(errorText('', 'fallback'), 'fallback')
+  assert.equal(errorText(undefined, 'fallback'), 'fallback')
 })

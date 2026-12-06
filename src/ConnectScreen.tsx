@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AuthDiscovery } from '../shared/protocol'
+import { errorText, type AuthDiscovery } from '../shared/protocol'
 import type { Snapshot } from '../shared/snapshot'
 
 type Method = 'password' | 'token'
@@ -99,7 +99,7 @@ export function ConnectScreen({ snapshot }: { snapshot: Snapshot }) {
     try {
       await window.icyteru.saveConnection(payload)
     } catch (error) {
-      setResult(error instanceof Error ? error.message : 'Could not save the connection.')
+      setResult(errorText(error, 'Could not save the connection.'))
       setOk(false)
     } finally {
       setBusy('')

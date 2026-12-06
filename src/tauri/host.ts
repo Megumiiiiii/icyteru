@@ -10,6 +10,7 @@ import {
   requestPermission
 } from '@tauri-apps/plugin-notification'
 import { HermesClient } from '../../shared/hermes'
+import { errorText } from '../../shared/protocol'
 import { emptySnapshot, isThemePreference, type AppScreen, type Snapshot, type ThemePreference } from '../../shared/snapshot'
 import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../../shared/protocol'
 import type { ConnectionInput } from '../global'
@@ -556,7 +557,14 @@ export async function installTauriHost(): Promise<void> {
     setTheme: async (theme: ThemePreference) => {
       if (!isThemePreference(theme)) return snapshot()
       saved = { ...saved, theme }
-      await persist()
+      try {
+        await persist()
+      } catch (err) {
+        // The theme applies for this run; the vault refused the write, and the
+        // banner has to say so instead of failing silently.
+        error = errorText(err, 'Could not save settings to the credential vault.')
+        status = ''
+      }
       publish()
       return snapshot()
     },

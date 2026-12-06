@@ -877,7 +877,8 @@ test('compress handles pending and rows, and steer handles rejection', async () 
     throw new Error(method)
   }
   assert.match(await c.compress(), /still running/)
-  assert.match(await c.steer('x'), /rejected/)
+  // rejected means "not corrected": callers must send it as the next prompt instead
+  assert.equal(await c.steer('x'), 'not_running')
 })
 
 test('opening an idle session clears a stale running row and streaming state', async () => {
@@ -1321,4 +1322,12 @@ test('refreshSideData reads fallback_providers and setFallbackModels persists cl
   assert.deepEqual(savedBody.config.fallback_providers, [])
   assert.equal(c.side.fallbackModels.length, 0)
   assert.match(cleared, /cleared/i)
+})
+
+test('steer degrades to not_running when the gateway reports the steer rejected', async () => {
+  const c = client()
+  c.live = live('s1')
+  c.executionGeneration = 2
+  c.rpc = (async () => ({ status: 'rejected', delivered: false })) as any
+  assert.equal(await c.steer('hello?'), 'not_running')
 })
