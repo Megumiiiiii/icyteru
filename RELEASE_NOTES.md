@@ -1,3 +1,42 @@
+## v0.0.100
+
+### Added
+
+- **Reasoning shows up while the turn runs.** Each step is a `Thought` row inside the
+  activity group, in the order it happened (`Thought → tool → Thought`); the step being
+  generated is labelled **Thinking** and stays open, a finished one collapses to
+  **Thought ›** with clamped text. The transcript re-reads the session's raw rows after
+  every tool event, so it keeps up without waiting for provider deltas.
+- **Reasoning visibility is per session.** Settings no longer carries a global toggle;
+  each session row has a bulb whose popover offers *Show reasoning / Hide reasoning*. The
+  choice is stored per session id and re-sent to the gateway when that session opens.
+- Vault failures are reported: Tauri rejects `invoke()` with the Rust string, so the
+  connect and settings screens now surface the real reason instead of a generic message.
+
+### Fixed
+
+- **A restored chat keeps its reasoning.** `historyFromRows` skipped every assistant row
+  whose content was empty — exactly the reasoning-only steps (15 of 17 in a real turn) —
+  so reasoning vanished on reload. Those rows are kept.
+- **The live refresh no longer replaces the transcript.** The newest-200 page is merged
+  into what is on screen (head kept, tail re-appended), so a long chat never jumps back to
+  an earlier window or loses messages.
+- **The refresh asks for the only order the route accepts** (`order=latest`); `newest`,
+  `recent` and `desc` all answer 400, which is why live reasoning never loaded before.
+- **A chat started on another profile is created on that profile** (`session.create` used
+  to drop `profile` → `not_found` on the first message), and saving the model no longer
+  reports `not_found` (reasoning is written only when it differs, with a `PUT /api/config`
+  fallback).
+- Session actions are a tidy 2×2 grid with the fifth icon centred underneath, and their
+  popover resolves opaque colours so it is visible in the glass themes.
+
+### Changed
+
+- Security and reliability from the audit: the credential vault never falls back to
+  plaintext, Android allows cleartext for LAN/Tailscale gateways, a failed send restores
+  the draft and attachments, clarify/approval cards are keyed per request, and steer/queue
+  reopen a stale session instead of losing the text.
+
 ## v0.0.99
 
 ### Fixed
