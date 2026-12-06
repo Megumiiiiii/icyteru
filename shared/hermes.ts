@@ -2733,8 +2733,11 @@ export class HermesClient {
     const live = this.live
     if (!live) return
     const base = `/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200`
-    const payload = await this.getJson(this.profileApiPath(`${base}&order=recent`)).catch(() => null)
-      ?? await this.getJson(this.profileApiPath(`${base}&order=desc`)).catch(() => null)
+    // The gateway accepts only order=oldest|latest for /messages (anything else is a
+    // 400). "latest" is the newest page; the rows come newest-first and are put
+    // back into chronological order below.
+    const payload = await this.getJson(this.profileApiPath(`${base}&order=latest`)).catch(() => null)
+      ?? await this.getJson(this.profileApiPath(base)).catch(() => null)
     if (!payload || this.live !== live) return
     const rawRows = Array.isArray(payload) ? payload : asRecord(payload).messages
     if (!Array.isArray(rawRows) || rawRows.length === 0) return
