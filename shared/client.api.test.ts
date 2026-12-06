@@ -1331,3 +1331,23 @@ test('steer degrades to not_running when the gateway reports the steer rejected'
   c.rpc = (async () => ({ status: 'rejected', delivered: false })) as any
   assert.equal(await c.steer('hello?'), 'not_running')
 })
+
+test('the live refresh asks /messages for order=latest, the only newest-first order', async () => {
+  const c = client()
+  c.live = live('s1')
+  const urls: string[] = []
+  c.getJson = (async (path: string) => {
+    urls.push(path)
+    return [
+      { row_id: 3, role: 'assistant', content: '', reasoning_content: 'step two', timestamp: 30 },
+      { row_id: 2, role: 'tool', content: 'ok', tool_call_id: 't1', tool_name: 'terminal', timestamp: 20 },
+      { row_id: 1, role: 'assistant', content: 'hi', reasoning_content: 'step one', timestamp: 10 }
+    ]
+  }) as any
+  await (c as unknown as { refreshTranscriptFromRows: () => Promise<void> }).refreshTranscriptFromRows()
+  assert.equal(urls.length, 1)
+  assert.match(urls[0], /order=latest/)
+  // newest-first rows are put back in chronological order, and the reasoning survives
+  const withReasoning = c.transcript.messages.filter((message: { reasoning?: string }) => message.reasoning)
+  assert.deepEqual(withReasoning.map((message: { reasoning?: string }) => message.reasoning), ['step one', 'step two'])
+})
