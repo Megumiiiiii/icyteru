@@ -1073,8 +1073,11 @@ export class HermesClient {
     }
     const displayRows = Array.isArray(body.display_messages) ? body.display_messages : null
     const rawRows = Array.isArray(body.messages) ? body.messages : null
-    const messages = displayRows ?? rawRows
-    this.transcript = historyFromRows(messages, displayRows && rawRows ? rawRows : undefined)
+    // The raw rows are the ones that carry reasoning_content and tool_calls per
+    // assistant step; display_messages is one collapsed bubble per turn, which is
+    // why a restored chat showed the whole reasoning as a single block.
+    const messages = rawRows ?? displayRows
+    this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
     if (typeof body.running === 'boolean') {
       this.transcript = { ...this.transcript, streaming: body.running }
       if (body.running) this.setSessionRunning([id, stored, ids.live], true)

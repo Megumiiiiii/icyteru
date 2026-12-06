@@ -382,6 +382,35 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
   return <span className="incoming-file">{name}</span>
 }
 
+/** Resolve a theme variable to an opaque colour: glass themes ship translucent
+ *  surfaces, and a popover painted with one is invisible over the transcript. */
+function opaqueVar(name: string, fallback: string): string {
+  const css = getComputedStyle(document.documentElement)
+  const hex = (value: string) => {
+    const text = value.trim()
+    if (!text.startsWith('#')) return null
+    const raw = text.slice(1)
+    const full = raw.length === 3 ? raw.split('').map(char => char + char).join('') : raw
+    if (full.length !== 6 && full.length !== 8) return null
+    const n = parseInt(full.slice(0, 6), 16)
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1 }
+  }
+  const rgb = (value: string) => {
+    const match = value.match(/rgba?\(([^)]+)\)/i)
+    if (!match) return null
+    const parts = match[1].split(/[,\s/]+/).filter(Boolean).map(Number)
+    if (parts.length < 3) return null
+    return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 }
+  }
+  const parse = (value: string) => hex(value) ?? rgb(value)
+  const base = parse(css.getPropertyValue('--bg')) ?? { r: 255, g: 255, b: 255, a: 1 }
+  const top = parse(css.getPropertyValue(name))
+  if (!top) return fallback
+  const alpha = Math.max(0, Math.min(1, top.a))
+  const mix = (front: number, back: number) => Math.round(front * alpha + back * (1 - alpha))
+  return `rgb(${mix(top.r, base.r)}, ${mix(top.g, base.g)}, ${mix(top.b, base.b)})`
+}
+
 const REASONING_SESSIONS_KEY = 'icyteru-reasoning-sessions'
 
 /** Per-session Show reasoning choice; the gateway's flag is per session too. */
@@ -1539,6 +1568,12 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
   // With reasoning on, the group opens itself so the Thought rows sit in the
   // transcript the way the mobile client shows them; the caret still collapses it.
   const [open, setOpen] = useState(() => showReasoning && reasoning.length > 0)
+  // Reasoning arrives after the group mounts, so a live turn has to open it once
+  // a step shows up — unless the user already collapsed it by hand.
+  const caretTouched = useRef(false)
+  useEffect(() => {
+    if (showReasoning && reasoning.length > 0 && !caretTouched.current) setOpen(true)
+  }, [showReasoning, reasoning.length])
   const [now, setNow] = useState(() => Date.now())
   const running = tools.some(tool => tool.status === 'running')
   useEffect(() => {
@@ -1563,7 +1598,7 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
     <div className={`tools ${running ? 'running' : 'done'} ${open ? 'expanded' : ''}`}>
       <button
         className="tool-toggle"
-        onClick={() => setOpen(value => !value)}
+        onClick={() => { caretTouched.current = true; setOpen(value => !value) }}
         type="button"
         aria-expanded={open}
       >
@@ -2421,7 +2456,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
   onReasoning: (sessionId: string, enabled: boolean) => void
 }) {
   const phone = useContext(PhoneNav)
-  const [reasoningMenu, setReasoningMenu] = useState<{ id: string; top: number; left: number } | null>(null)
+  const [reasoningMenu, setReasoningMenu] = useState<{ id: string; top: number; left: number; background: string; color: string } | null>(null)
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
   const [groupOrder, setGroupOrder] = useState<string[]>(() => {
     try {
@@ -2800,7 +2835,13 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                     ? rect.left - width - 8
                                     : Math.min(window.innerWidth - width - 8, rect.right + 8)
                                   const top = Math.min(window.innerHeight - 92, Math.max(8, rect.top - 6))
-                                  setReasoningMenu(current => (current?.id === session.id ? null : { id: session.id, top, left }))
+                                  setReasoningMenu(current => (current?.id === session.id ? null : {
+                                    id: session.id,
+                                    top,
+                                    left,
+                                    background: opaqueVar('--surface', '#fffef9'),
+                                    color: opaqueVar('--ink', '#1c1915')
+                                  }))
                                 }}
                               >
                                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -2812,7 +2853,12 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 <div
                                   className="session-reasoning-menu"
                                   role="menu"
-                                  style={{ top: `${reasoningMenu.top}px`, left: `${reasoningMenu.left}px` }}
+                                  style={{
+                                    top: `${reasoningMenu.top}px`,
+                                    left: `${reasoningMenu.left}px`,
+                                    background: reasoningMenu.background,
+                                    color: reasoningMenu.color
+                                  }}
                                 >
                                   <button
                                     type="button"
