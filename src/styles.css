@@ -749,17 +749,19 @@ code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consol
   align-self: center;
 }
 .session-actions-pentagon {
-  /* Five vertices of a regular pentagon, apex on top: pin, reasoning, rename,
-     info, export clockwise. Geometry is fixed so the shape never reflows. */
-  position: relative;
+  /* Four icons in a 2x2 square with the fifth centred underneath: reads as one
+     tidy block instead of a scattered pentagon. */
+  display: grid;
+  grid-template-columns: repeat(2, 22px);
+  grid-auto-rows: 22px;
+  gap: 2px 6px;
+  justify-items: center;
+  align-items: center;
   flex: none;
-  width: 64px;
-  height: 60px;
 }
 .session-actions-pentagon > * {
-  position: absolute;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   border: 0;
@@ -772,13 +774,6 @@ code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consol
   padding: 0;
 }
 .session-actions-pentagon > *:hover { background: var(--panel); color: var(--ink); }
-/* Apex on the row's centre line, the other four mirrored around it:
-   x = 32 ± 20 / 32 ± 12, y = 11 / 25 / 49 (r = 21, 20px targets). */
-.session-actions-pentagon > *:nth-child(1) { left: 22px; top: 1px; }
-.session-actions-pentagon > *:nth-child(2) { left: 42px; top: 15px; }
-.session-actions-pentagon > *:nth-child(3) { left: 34px; top: 39px; }
-.session-actions-pentagon > *:nth-child(4) { left: 10px; top: 39px; }
-.session-actions-pentagon > *:nth-child(5) { left: 2px; top: 15px; }
 .session-info-button,
 .session-rename-button,
 .session-export-button {
@@ -2304,13 +2299,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   .settings-body { padding: 0 14px max(28px, env(safe-area-inset-bottom)); gap: 12px; }
   .settings-body > section { padding: 14px; border-radius: 14px; }
   .settings .chat-bar { max-width: none; padding-bottom: 10px; }
-  .session-actions-pentagon { width: 80px; height: 76px; }
+  .session-actions-pentagon { grid-template-columns: repeat(2, 26px); grid-auto-rows: 26px; gap: 2px 6px; }
   .session-actions-pentagon > * { width: 26px; height: 26px; touch-action: manipulation; }
-  .session-actions-pentagon > *:nth-child(1) { left: 27px; top: 1px; }
-  .session-actions-pentagon > *:nth-child(2) { left: 52px; top: 19px; }
-  .session-actions-pentagon > *:nth-child(3) { left: 42px; top: 48px; }
-  .session-actions-pentagon > *:nth-child(4) { left: 12px; top: 48px; }
-  .session-actions-pentagon > *:nth-child(5) { left: 2px; top: 19px; }
   .session-info-close { width: 44px; height: 44px; }
   .pin-button { min-width: 44px; min-height: 44px; touch-action: manipulation; }
   .connect-card h1 { font-size: 24px; }
@@ -3346,3 +3336,6 @@ html[data-theme="sea"] .history-tools .ghost:active {
 }
 .session-reasoning-menu button:hover { background: var(--panel); }
 .session-reasoning-menu button.on { color: var(--accent); font-weight: 600; }
+
+/* The fifth icon sits centred under the 2x2 block. */
+.session-actions-pentagon > *:nth-child(5) { grid-column: 1 / -1; justify-self: center; }

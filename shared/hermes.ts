@@ -121,6 +121,7 @@ export class HermesClient {
   private live: LiveSession | null = null
   /** The Settings toggle; re-applied to every session this client opens. */
   private reasoningVisible = false
+  private rowRefreshTimer: number | null = null
   private transcript: Transcript = emptyTranscript()
   private sessions: SessionRow[] = []
   private question: PendingQuestion | null = null
@@ -2715,6 +2716,40 @@ export class HermesClient {
     this.side.tokensPerSecond = this.usageTokensPerSecond
   }
 
+  /** Re-read the session's raw rows and rebuild the transcript.
+   *
+   * The provider does not always stream reasoning deltas, and the rows carry the
+   * per-step `reasoning_content` the mobile client shows. Rebuilding while a turn
+   * runs is what makes Thought rows appear in real time. */
+  private scheduleRowRefresh(): void {
+    if (this.rowRefreshTimer !== null) return
+    this.rowRefreshTimer = setTimeout(() => {
+      this.rowRefreshTimer = null
+      void this.refreshTranscriptFromRows()
+    }, 1200) as unknown as number
+  }
+
+  private async refreshTranscriptFromRows(): Promise<void> {
+    const live = this.live
+    if (!live) return
+    const path = this.profileApiPath(`/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200&order=oldest`)
+    const payload = await this.getJson(path).catch(() => null)
+    if (!payload || this.live !== live) return
+    const rows = Array.isArray(payload) ? payload : asRecord(payload).messages
+    if (!Array.isArray(rows) || rows.length === 0) return
+    const rebuilt = historyFromRows(rows)
+    if (!rebuilt.messages.length) return
+    // Keep the local tail (a message the server has not stored yet) and the
+    // streaming flag; everything else comes from the authoritative rows.
+    const stored = new Set(rebuilt.messages.map(message => message.text.slice(0, 80)))
+    const tail = this.transcript.messages.filter(message => message.role === 'user' && !stored.has(message.text.slice(0, 80)))
+    this.transcript = {
+      messages: [...rebuilt.messages, ...tail],
+      streaming: this.transcript.streaming
+    }
+    this.emit()
+  }
+
   private onEvent(event: GatewayEventFrame): void {
     if (event.type === 'gateway.ready') return
     const sessionId = event.session_id
@@ -2774,6 +2809,11 @@ export class HermesClient {
         void this.refreshSessions()
         return
       }
+    }
+    if (event.type === 'tool.complete' || event.type === 'tool.start' || event.type === 'message.complete') {
+      // Each finished step is a stored row with its own reasoning; pull them so
+      // the Thought rows keep up with the turn instead of waiting for deltas.
+      if (this.live && (!sessionId || matchesActive)) this.scheduleRowRefresh()
     }
     if (event.type === 'session.title') {
       const title = typeof event.payload?.title === 'string' ? event.payload.title : ''

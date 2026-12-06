@@ -584,11 +584,13 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
       continue
     }
     if (role === 'user' || role === 'assistant') {
-      if (!text && role === 'assistant') continue
       // A stored assistant row keeps the model's reasoning; without it a reopened
-      // chat shows no Thought rows even when Show reasoning is on.
+      // chat shows no Thought rows even when Show reasoning is on. The reasoning
+      // rows are usually the ones whose content is empty (pure tool-calling
+      // steps), so the text check must come after this lookup.
       const storedReasoning = [record.reasoning_content, record.reasoning]
         .find(value => typeof value === 'string' && value.trim()) as string | undefined
+      if (!text && role === 'assistant' && !storedReasoning) continue
       messages.push({
         id: record.row_id != null ? `row-${record.row_id}` : `h-${messages.length}`,
         role,

@@ -1589,7 +1589,8 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
   let stepIndex = 0
   for (let index = 0; index <= tools.length; index += 1) {
     while (stepIndex < steps.length && steps[stepIndex].afterTools <= index) {
-      rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} />)
+      const isLast = stepIndex === steps.length - 1
+      rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} live={running && isLast} />)
       stepIndex += 1
     }
     if (index < tools.length) rows.push(<ToolRow key={tools[index].id} tool={tools[index]} now={now} />)
@@ -1617,14 +1618,19 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false }: { tools: To
   )
 }
 
-function ReasoningRow({ step }: { step: ReasoningStep }) {
-  const [open, setOpen] = useState(false)
-  const preview = step.text.replace(/\s+/g, ' ').trim().slice(0, 110)
+function ReasoningRow({ step, live = false }: { step: ReasoningStep; live?: boolean }) {
+  // The mobile client labels the step being generated "Thinking" and keeps it
+  // open; a finished step collapses to a two-line preview under "Thought".
+  const [open, setOpen] = useState(live)
+  useEffect(() => {
+    if (live) setOpen(true)
+  }, [live])
+  const preview = step.text.replace(/\s+/g, ' ').trim().slice(0, 160)
   return (
     <div className="tool reasoning done">
       <button onClick={() => setOpen(value => !value)} type="button" aria-expanded={open}>
         <span className="tool-row-icon" aria-hidden="true">✦</span>
-        <strong>Thought</strong>
+        <strong>{live ? 'Thinking' : 'Thought'}</strong>
         {preview && <span className="tool-row-preview">{preview}</span>}
         <span className="tool-row-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
       </button>
@@ -2849,37 +2855,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                   <path d="M9.5 18.5h5M10.5 21h3" />
                                 </svg>
                               </button>
-                              {reasoningMenu?.id === session.id && (
-                                <div
-                                  className="session-reasoning-menu"
-                                  role="menu"
-                                  style={{
-                                    top: `${reasoningMenu.top}px`,
-                                    left: `${reasoningMenu.left}px`,
-                                    background: reasoningMenu.background,
-                                    color: reasoningMenu.color
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={Boolean(reasoning[session.id])}
-                                    className={reasoning[session.id] ? 'on' : ''}
-                                    onClick={() => { onReasoning(session.id, true); setReasoningMenu(null) }}
-                                  >
-                                    Show reasoning
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={!reasoning[session.id]}
-                                    className={!reasoning[session.id] ? 'on' : ''}
-                                    onClick={() => { onReasoning(session.id, false); setReasoningMenu(null) }}
-                                  >
-                                    Hide reasoning
-                                  </button>
-                                </div>
-                              )}
+
                             </span>
 <button
                               className="session-rename-button"
@@ -3019,6 +2995,40 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
             )}
           </section>
         </div>,
+        document.body
+      )}
+      {createPortal(
+        reasoningMenu ? (
+          <div
+            className="session-reasoning-menu"
+            role="menu"
+            style={{
+              top: `${reasoningMenu.top}px`,
+              left: `${reasoningMenu.left}px`,
+              background: reasoningMenu.background,
+              color: reasoningMenu.color
+            }}
+          >
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={Boolean(reasoning[reasoningMenu.id])}
+              className={reasoning[reasoningMenu.id] ? 'on' : ''}
+              onClick={() => { onReasoning(reasoningMenu.id, true); setReasoningMenu(null) }}
+            >
+              Show reasoning
+            </button>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={!reasoning[reasoningMenu.id]}
+              className={!reasoning[reasoningMenu.id] ? 'on' : ''}
+              onClick={() => { onReasoning(reasoningMenu.id, false); setReasoningMenu(null) }}
+            >
+              Hide reasoning
+            </button>
+          </div>
+        ) : null,
         document.body
       )}
     </aside>
