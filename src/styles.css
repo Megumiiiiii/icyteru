@@ -4285,3 +4285,25 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
 .reasoning-menu {
   min-width: 240px;
 }
+
+/* The composer textarea scrolls once the draft is taller than 280px; on Windows
+   WebView2 that was a hard, full-height bar sitting left of the context ring.
+   A slim rounded thumb keeps the scroll affordance without the stray line. */
+.composer-field textarea,
+.composer-field sakuga-textarea {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 26%, transparent) transparent;
+}
+.composer-field textarea::-webkit-scrollbar,
+.composer-field sakuga-textarea::-webkit-scrollbar { width: 6px; height: 6px; }
+.composer-field textarea::-webkit-scrollbar-track,
+.composer-field sakuga-textarea::-webkit-scrollbar-track { background: transparent; }
+.composer-field textarea::-webkit-scrollbar-thumb,
+.composer-field sakuga-textarea::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+  border-radius: 999px;
+}
+.composer-field textarea::-webkit-scrollbar-thumb:hover,
+.composer-field sakuga-textarea::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 40%, transparent);
+}
