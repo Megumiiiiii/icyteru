@@ -123,6 +123,21 @@ const JSON_LANGS = new Set(['json', 'jsonc', 'json5'])
 const SCHEMA_MARKER = /"schema"\s*:\s*"hermes\.adaptive-ui"/
 
 const METRIC_LINE = /^\s{0,3}[-*+]\s+\*\*([^*\n]{1,40}?):?\*\*\s*:?\s*(.+?)\s*$/
+// The same rows without a bullet: `**Status:** ok` and plain `Status: ok`.
+const BOLD_METRIC_LINE = /^\s{0,3}\*\*([^*\n]{1,40}?):?\*\*\s*:?\s*(.+?)\s*$/
+const PLAIN_METRIC_LINE = /^\s{0,3}([A-Z][^*\n:]{1,39}):\s+(.+?)\s*$/
+
+/** A labelled row the picker can turn into a stat or key-value card. */
+function metricMatch(line: string): { label: string; rest: string; plain: boolean } | null {
+  const bullet = METRIC_LINE.exec(line)
+  if (bullet) return { label: bullet[1], rest: bullet[2], plain: false }
+  const bold = BOLD_METRIC_LINE.exec(line)
+  if (bold) return { label: bold[1], rest: bold[2], plain: false }
+  const plain = PLAIN_METRIC_LINE.exec(line)
+  // A plain `Label: value` is only a metric in a run (the caller checks the length):
+  // one stray line is prose.
+  return plain ? { label: plain[1], rest: plain[2], plain: true } : null
+}
 const METRIC_VALUE = /^([~≈]?[+-]?[$€£¥]?\s?\d[\d,]*(?:\.\d+)?\s?(?:%|[KMBkmb]|bn|ms|s|x|×|pts|GB|MB|TB|USD|EUR)?)(?:\s*\(([^()]{1,40})\))?$/
 const LINK_LINE = /^\s{0,3}[-*+]\s+\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]{1,2000})\)\s*$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/
@@ -449,17 +464,47 @@ function deriveVividParts(text: string): DerivedPart[] {
 
     const prevBlank = i === 0 || !lines[i - 1].trim()
 
+    // 0. Quoted aside -> notice card (what the model writes for a caveat)
+    if (prevBlank && /^\s{0,3}>/.test(line)) {
+      const quoted: string[] = []
+      let j = i
+      while (j < lines.length && /^\s{0,3}>/.test(lines[j])) {
+        quoted.push(lines[j].replace(/^\s{0,3}>\s?/, ''))
+        j += 1
+      }
+      const body = quoted.join(' ').trim()
+      if (body) {
+        const tone: NoticeTone = /[\u26a0\u2757]|warning|peringatan|gagal|error|hati-hati/i.test(body) ? 'warning'
+          : /[\u2705]|sukses|berhasil|lulus/i.test(body) ? 'success' : 'info'
+        const title = quoted[0].replace(/^[^\w(\[\u2705\u26a0\u2757]+/, '').trim()
+        flush()
+        parts.push({
+          kind: 'blocks',
+          blocks: [{
+            id: `nt-${i}`,
+            type: 'notice',
+            tone,
+            title: clampText(title || 'Catatan', 120),
+            body: clampText(quoted.slice(1).join(' ').trim(), 400) || undefined
+          }]
+        })
+        i = j
+        continue
+      }
+    }
+
     // 1. Metric stat cards or Key-Value list
-    if (prevBlank && line.length <= 160 && METRIC_LINE.test(line)) {
+    const firstMetric = line.length <= 160 ? metricMatch(line) : null
+    if (prevBlank && firstMetric) {
       const stats: StatBlock[] = []
       const kvs: Array<{ key: string; value: string }> = []
       let j = i
       let allStats = true
       let allKv = true
-      while (j < lines.length && lines[j].length <= 160 && METRIC_LINE.test(lines[j])) {
-        const m = METRIC_LINE.exec(lines[j])!
-        const label = m[1].trim()
-        const rest = m[2].trim()
+      while (j < lines.length && lines[j].length <= 160 && metricMatch(lines[j])) {
+        const m = metricMatch(lines[j])!
+        const label = m.label.trim()
+        const rest = m.rest.trim()
         const mv = METRIC_VALUE.exec(rest)
         if (mv) {
           stats.push({ id: `st-${j}`, type: 'stat', label: clampText(label, 60), value: mv[1].trim(), caption: (mv[2] || '').trim() || undefined })
@@ -474,13 +519,14 @@ function deriveVividParts(text: string): DerivedPart[] {
         j += 1
       }
       const nextBlank = j >= lines.length || !lines[j].trim()
-      if (nextBlank && allStats && stats.length >= 2 && stats.length <= 6) {
+      const enough = !firstMetric.plain || j - i >= 2
+      if (nextBlank && enough && allStats && stats.length >= 2 && stats.length <= 6) {
         flush()
         parts.push({ kind: 'blocks', blocks: stats })
         i = j
         continue
       }
-      if (nextBlank && !allStats && allKv && kvs.length >= 3 && kvs.length <= 12) {
+      if (nextBlank && enough && !allStats && allKv && kvs.length >= 3 && kvs.length <= 12) {
         flush()
         parts.push({ kind: 'blocks', blocks: [{ id: `kv-${i}`, type: 'key_value', items: kvs }] })
         i = j

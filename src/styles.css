@@ -2435,12 +2435,15 @@ button:disabled { opacity: 0.45; cursor: default; }
   .chat > .chat-bar { gap: 8px; }
   .bar-actions { gap: 4px; }
   .chat-title h1 { font-size: 14px; }
+  /* Narrow screens: keep the popover under its button instead of centring it
+     across the header (it used to sit in the middle, detached from the picker). */
   .reasoning-menu .model-pop {
     position: fixed;
-    left: 50%;
-    transform: translateX(-50%);
+    right: 10px;
+    left: auto;
+    transform: none;
     top: 54px;
-    width: min(320px, calc(100vw - 28px));
+    width: min(320px, calc(100vw - 20px));
   }
   .bar-actions .history-button { min-width: 42px; height: 42px; padding: 0 14px; margin-right: 2px; }
   .history-arrow { font-size: 26px; margin-top: -2px; }
