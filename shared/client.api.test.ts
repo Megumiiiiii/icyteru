@@ -1395,3 +1395,17 @@ test('the refresh reuses the rendered message objects so the transcript cannot j
   assert.equal(c.transcript.messages[3].id, 'a4')
   assert.equal((c.transcript.messages[3] as { reasoning?: string }).reasoning, 'why four')
 })
+
+test('a session-scoped call names the profile that owns the live session', async () => {
+  const c = client()
+  c.activeProfile = 'default'
+  c.live = { live: 's1', stored: 's1', subscriptionId: '', profile: 'jinni' }
+  c.executionGeneration = 3
+  const seen: { method: string; params: any }[] = []
+  c.rpc = (async (method: string, params: any) => { seen.push({ method, params }); return { status: 'queued' } }) as any
+  await c.steer('hello')
+  const steerCall = seen.find(call => call.method === 'session.steer')
+  assert.ok(steerCall, 'session.steer was called')
+  assert.equal(steerCall.params.profile, 'jinni')
+  assert.equal(steerCall.params.session_id, 's1')
+})

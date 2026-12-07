@@ -80,6 +80,9 @@ interface LiveSession {
   live: string
   stored: string
   subscriptionId: string
+  /** The profile this session lives in: a session-scoped call must name it, not
+   *  whatever profile the UI happens to show now. */
+  profile?: string
 }
 
 const ACTIVE_SESSION_KEY = 'icyteru.active-session.v1'
@@ -1020,7 +1023,7 @@ export class HermesClient {
     const cached = this.transcriptCache.get(this.sessionCacheKey(id))
     const rowHint = this.sessions.find(item => item.id === id)
     if (cached) {
-      this.live = { live: cached.live, stored: cached.stored, subscriptionId: '' }
+      this.live = { live: cached.live, stored: cached.stored, subscriptionId: '', profile: this.activeProfile }
       this.transcript = cached.transcript
       this.executionGeneration = cached.executionGeneration
       this.revision = cached.revision
@@ -1049,7 +1052,7 @@ export class HermesClient {
         if (epoch !== this.openEpoch) return
         const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
         if (!Array.isArray(rows)) throw error
-        this.live = { live: id, stored: id, subscriptionId: '' }
+        this.live = { live: id, stored: id, subscriptionId: '', profile: this.activeProfile }
         this.transcript = historyFromRows(rows)
         this.question = null
         this.subagents = []
@@ -1070,7 +1073,8 @@ export class HermesClient {
     this.live = {
       live: ids.live,
       stored,
-      subscriptionId: typeof body.subscription_id === 'string' ? body.subscription_id : ''
+      subscriptionId: typeof body.subscription_id === 'string' ? body.subscription_id : '',
+      profile: this.activeProfile
     }
     const displayRows = Array.isArray(body.display_messages) ? body.display_messages : null
     const rawRows = Array.isArray(body.messages) ? body.messages : null
@@ -1751,7 +1755,7 @@ export class HermesClient {
       if (!generation) generation = await this.fetchGeneration()
       if (!generation) return 'not_running'
       try {
-        const result = await this.rpc('session.steer', { session_id: this.live!.live, text: text.trim(), execution_generation: generation })
+        const result = await this.rpc('session.steer', this.scope({ session_id: this.live!.live, text: text.trim(), execution_generation: generation }))
         const record = asRecord(result)
         if (record.status === 'queued') return 'Steered — the agent will read it at its next tool call.'
         // The contract's "not corrected, queue it as the next prompt": reporting
@@ -1958,7 +1962,7 @@ export class HermesClient {
     const body = asRecord(resumed)
     if (typeof body.subscription_id !== 'string' || !body.subscription_id) return
     if (!this.live || this.live.live === sessionId) {
-      this.live = { ...(this.live || { live: sessionId, stored: sessionId }), subscriptionId: body.subscription_id }
+      this.live = { ...(this.live || { live: sessionId, stored: sessionId }), subscriptionId: body.subscription_id, profile: this.live?.profile ?? this.activeProfile }
     }
   }
 
@@ -1980,12 +1984,19 @@ export class HermesClient {
       const record = asRecord(result)
       if (question.method === 'approval.request') {
         const choice = typeof record.choice === 'string' ? record.choice : 'deny'
-        await this.rpc('approval.respond', {
-          session_id: question.sessionId,
-          execution_generation: question.executionGeneration ?? 0,
-          prompt_id: question.promptId,
-          choice
-        })
+        try {
+          await this.rpc('approval.respond', this.scope({
+            session_id: question.sessionId,
+            execution_generation: question.executionGeneration ?? 0,
+            prompt_id: question.promptId,
+            choice
+          }))
+        } catch (error) {
+          // The same prompt can be settled from another surface (Hermes mobile) first:
+          // the gateway then answers not_found, which is a no-op here, not an error.
+          const message = error instanceof Error ? error.message : String(error)
+          if (!/not_found|no such|unknown/i.test(message)) throw error
+        }
       } else if (question.method === 'clarify.request') {
         let answer = typeof record.answer === 'string' ? record.answer : ''
         if (!answer && record.answers && typeof record.answers === 'object') {
@@ -1996,12 +2007,18 @@ export class HermesClient {
             .filter(Boolean)
             .join(', ')
         }
-        await this.rpc('clarify.respond', {
-          session_id: question.sessionId,
-          execution_generation: question.executionGeneration ?? 0,
-          prompt_id: question.promptId,
-          answer
-        })
+        try {
+          await this.rpc('clarify.respond', this.scope({
+            session_id: question.sessionId,
+            execution_generation: question.executionGeneration ?? 0,
+            prompt_id: question.promptId,
+            answer
+          }))
+        } catch (error) {
+          // Already answered from another surface: not_found is the settled state.
+          const message = error instanceof Error ? error.message : String(error)
+          if (!/not_found|no such|unknown/i.test(message)) throw error
+        }
       } else {
         this.socket?.respond(id, result)
       }
@@ -2567,8 +2584,12 @@ export class HermesClient {
   }
 
   private scope(params: Record<string, unknown>): Record<string, unknown> {
-    if (!this.activeProfile) return params
-    return { ...params, profile: this.activeProfile }
+    // A session-scoped call names the profile that OWNS the session. Using the
+    // profile the UI shows instead is how a steer/approval reached a session the
+    // other authority does not serve and came back not_found.
+    const owner = typeof params.session_id === 'string' && this.live?.profile ? this.live.profile : this.activeProfile
+    if (!owner) return params
+    return { ...params, profile: owner }
   }
 
   private async listSessions(params: Record<string, unknown>) {
@@ -2752,36 +2773,25 @@ export class HermesClient {
     // on screen: replacing the transcript with it dropped everything older (the
     // build-106 regression). Keep the head and refresh only the tail the page
     // actually covers, then re-append an unpersisted local tail.
+    // Never rebuild the visible list. Updating the overlapping tail in place and
+    // appending/prepending only what is missing keeps every React key stable, and a
+    // stable list is what stops the scrolled view from jumping to older messages.
     const current = this.transcript.messages
-    // Reuse the objects already on screen for the rows the page repeats: a new
-    // object per refresh changes the React key, remounts the bubble and makes the
-    // transcript jump. The page is the newest slice, so it overlaps a suffix of
-    // what is rendered.
-    const same = (left: { role: string; text: string }, right: { role: string; text: string }) =>
-      left.role === right.role && left.text === right.text
-    let anchor = -1
-    for (let index = current.length - 1; index >= 0; index -= 1) {
-      if (rebuilt.messages[0] && same(current[index], rebuilt.messages[0])) { anchor = index; break }
+    const overlap = Math.min(current.length, rebuilt.messages.length)
+    for (let offset = 1; offset <= overlap; offset += 1) {
+      const existing = current[current.length - offset]
+      const fresh = rebuilt.messages[rebuilt.messages.length - offset]
+      if (existing.role !== fresh.role || existing.text !== fresh.text) {
+        // The page and the screen disagree: leave the view alone rather than guess.
+        return
+      }
+      existing.reasoning = fresh.reasoning
+      existing.reasoningSteps = fresh.reasoningSteps
+      if (fresh.tools.length) existing.tools = fresh.tools
     }
-    let merged
-    if (anchor >= 0) {
-      const head = current.slice(0, anchor)
-      const overlap = rebuilt.messages.map((message, offset) => {
-        const existing = current[anchor + offset]
-        if (!existing || !same(existing, message)) return message
-        // Mutate in place instead of copying: the object identity is the React key,
-        // and a fresh object per refresh is what made the view jump.
-        existing.reasoning = message.reasoning
-        existing.reasoningSteps = message.reasoningSteps
-        if (message.tools.length) existing.tools = message.tools
-        return existing
-      })
-      const tail = current.slice(anchor + rebuilt.messages.length)
-      merged = [...head, ...overlap, ...tail]
-    } else {
-      merged = [...current.slice(0, Math.max(0, current.length - rebuilt.messages.length)), ...rebuilt.messages]
-    }
-    if (merged.length < current.length) return
+    const older = rebuilt.messages.length - current.length
+    if (older > 0) current.unshift(...rebuilt.messages.slice(0, older))
+    const merged = current
     this.transcript = { messages: merged, streaming: this.transcript.streaming }
     this.emit()
   }
