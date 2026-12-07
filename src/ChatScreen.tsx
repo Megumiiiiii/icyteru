@@ -1653,6 +1653,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   )
 }
 
+function formatBubbleTime(ms?: number): { short: string; full: string; iso: string } | null {
+  if (!ms || !Number.isFinite(ms)) return null
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return null
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  return {
+    short: `${hh}:${mm}`,
+    full: date.toLocaleString(),
+    iso: date.toISOString(),
+  }
+}
+
 const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, onAsk, onRetry, retryDisabled }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
@@ -1692,6 +1705,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           const message = turn.message
           const media = splitMedia(message.text)
           const hasAttach = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
+          const userTime = formatBubbleTime(message.timestamp)
           if (!media.text.trim() && !hasAttach && !message.error) return null
           return (
             <Fragment key={message.id}>
@@ -1724,6 +1738,11 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                         />
                       ))}
                     </div>
+                  )}
+                  {userTime && (
+                    <time className="bubble-time" dateTime={userTime.iso} title={userTime.full}>
+                      {userTime.short}
+                    </time>
                   )}
                 </article>
               )}
@@ -1760,8 +1779,9 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                 <ToolGroup tools={turnTools} reasoning={turnReasoning} showReasoning={showReasoning} live={isLiveTurn} />
               </div>
             )}
-            {turn.messages.map(message => {
+            {turn.messages.map((message, msgIdx) => {
               const parts = orderedParts(message)
+              const botTime = msgIdx === turn.messages.length - 1 ? formatBubbleTime(message.timestamp) : null
               return (
                 <Fragment key={message.id}>
                   {parts.map((part, i) => {
@@ -1769,6 +1789,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                     const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
                     const segments = splitPreviewSegments(media.text)
                     const lastTextIdx = segments.reduce((acc, s, idx) => (s.kind === 'text' ? idx : acc), -1)
+                    const isLastPart = i === parts.length - 1
                     return (
                       <Fragment key={i}>
                         {segments.map((seg, segIdx) => {
@@ -1780,6 +1801,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                             )
                           }
                           const showAttach = hasMediaAttachments && segIdx === lastTextIdx
+                          const showTime = Boolean(botTime && isLastPart && segIdx === lastTextIdx)
                           return (
                             <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
                               <MessageActions
@@ -1811,6 +1833,11 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                                     />
                                   ))}
                                 </div>
+                              )}
+                              {showTime && botTime && (
+                                <time className="bubble-time" dateTime={botTime.iso} title={botTime.full}>
+                                  {botTime.short}
+                                </time>
                               )}
                             </article>
                           )

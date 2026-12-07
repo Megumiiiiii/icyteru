@@ -4225,6 +4225,24 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .msg-react-menu {
   font-size: 12.5px;
 }
 
+/* ── Telegram-style message timestamp (bottom-right of bubble) ────────────── */
+.bubble-time {
+  display: block;
+  margin-top: 5px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted);
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
+  order: 98;
+  text-align: left;
+  margin-top: 4px;
+}
+
 .font-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

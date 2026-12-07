@@ -159,6 +159,7 @@ export interface TranscriptMessage {
   reasoningSteps?: ReasoningStep[]
   tools: ToolCall[]
   attachments?: TranscriptAttachment[]
+  timestamp?: number
   pending: boolean
   error?: string
 }
@@ -230,6 +231,7 @@ export function ensureAssistant(transcript: Transcript): TranscriptMessage {
     role: 'assistant',
     text: '',
     tools: [],
+    timestamp: Date.now(),
     pending: true
   }
   transcript.messages.push(created)
@@ -239,7 +241,7 @@ export function ensureAssistant(transcript: Transcript): TranscriptMessage {
 
 export function appendUser(transcript: Transcript, text: string, id: string, attachments?: TranscriptAttachment[]): Transcript {
   const next = cloneTranscript(transcript)
-  next.messages.push({ id, role: 'user', text, tools: [], ...(attachments?.length ? { attachments } : {}), pending: false })
+  next.messages.push({ id, role: 'user', text, tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false })
   next.streaming = true
   return next
 }
@@ -424,6 +426,7 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
       assistant.error = typeof payload.failure_reason === 'string' ? payload.failure_reason : 'Hermes could not finish this reply.'
     }
     assistant.pending = false
+    assistant.timestamp = Date.now()
     next.streaming = false
     for (const tool of assistant.tools) {
       if (tool.status === 'running') {
@@ -591,12 +594,14 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
       const storedReasoning = [record.reasoning_content, record.reasoning]
         .find(value => typeof value === 'string' && value.trim()) as string | undefined
       if (!text && role === 'assistant' && !storedReasoning) continue
+      const ts = historyTimeMs(record.timestamp ?? record.created_at ?? record.createdAt)
       messages.push({
         id: record.row_id != null ? `row-${record.row_id}` : `h-${messages.length}`,
         role,
         text,
         tools: [],
         pending: false,
+        ...(ts ? { timestamp: ts } : {}),
         ...(role === 'assistant' && storedReasoning ? { reasoning: storedReasoning.trim() } : {})
       })
     }
