@@ -4286,7 +4286,9 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
   flex-wrap: wrap;
   gap: 6px;
 }
-.reasoning-menu {
+/* The popover list needs the width; the header chip must shrink to its label,
+   otherwise "Med" reserves 240px and pushes the model and history buttons away. */
+.reasoning-menu .model-pop {
   min-width: 240px;
 }
 
