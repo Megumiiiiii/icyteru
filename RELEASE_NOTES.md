@@ -1,3 +1,30 @@
+## v0.0.101
+
+### Added
+
+- **Vivid UI**: a new visual layer with the Nous theme, a chat layout of its own, a
+  context ring in the composer, a font picker, code syntax highlighting, a slash menu,
+  message retry, and a compact Settings screen.
+- Telegram-style `HH:mm` timestamps on user and assistant messages.
+- **A refused RPC now says which call failed**, on which session and which profile, with a
+  plain-language hint for the known codes (`not_found`, `profile_mismatch`,
+  `permission_denied`, …). The message text is never included.
+
+### Fixed
+
+- **Controls work on every profile.** `session.steer`, `approval.respond` and
+  `clarify.respond` sent the profile the UI was showing instead of the one that owns the
+  live session, so on another profile the gateway looked the session up in the wrong
+  authority and answered `not_found`. A session-scoped call now names its own profile.
+- **Approval and clarify answers that are already settled** (denied from Hermes mobile,
+  say) are treated as done instead of raising `not_found`.
+- **The transcript no longer jumps.** The row refresh updates the overlapping messages in
+  place and appends only what is missing; a rebuilt list gave every bubble a new identity,
+  React remounted the rows and the scrolled view landed on older messages.
+- **The composer's scrollbar no longer splits the field**: the context ring is overlaid at
+  the field's right edge with the textarea padded under it, and the scrollbar itself is a
+  slim rounded thumb that follows the theme.
+
 ## v0.0.100
 
 ### Added
