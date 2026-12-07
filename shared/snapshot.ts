@@ -14,10 +14,11 @@ export type ThemePreference =
   | 'transparent'
   | 'galaxy'
   | 'sea'
+  | 'nous'
   | 'system'
 
 export const THEME_PREFERENCES: readonly ThemePreference[] = [
-  'light', 'sakura', 'antartika', 'kraft', 'dark', 'abyss', 'github-light', 'github-dark', 'liquid-light', 'liquid-dark', 'transparent', 'galaxy', 'sea', 'system'
+  'light', 'sakura', 'antartika', 'kraft', 'dark', 'abyss', 'github-light', 'github-dark', 'liquid-light', 'liquid-dark', 'transparent', 'galaxy', 'sea', 'nous', 'system'
 ]
 
 export function isThemePreference(value: unknown): value is ThemePreference {

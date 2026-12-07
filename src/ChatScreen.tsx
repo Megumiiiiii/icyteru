@@ -10,6 +10,8 @@ import { autoFocusSearch } from '../shared/model-choice'
 
 import { Avatar } from './Avatar'
 import { HtmlPreviewBlock, Markdown, copyText, splitPreviewSegments } from './Markdown'
+import { AssistantContent } from './VividUi'
+import { getResponseStyle, RESPONSE_STYLE_EVENT, type ResponseStyle } from './presentation'
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
@@ -428,6 +430,19 @@ function readReasoningSessions(): Record<string, boolean> {
   }
 }
 
+type SlashCommandDef = { cmd: string; desc: string; instant?: boolean }
+
+const SLASH_COMMANDS: readonly SlashCommandDef[] = [
+  { cmd: '/compress', desc: 'Summarize older turns to free context window', instant: true },
+  { cmd: '/new', desc: 'Start a fresh chat session', instant: true },
+  { cmd: '/status', desc: 'Show gateway and session status' },
+  { cmd: '/model', desc: 'Inspect or switch the active model' },
+  { cmd: '/reasoning', desc: 'Inspect or change reasoning effort' },
+  { cmd: '/skills', desc: 'List available skills' },
+  { cmd: '/memory', desc: 'Inspect saved memory entries' },
+  { cmd: '/help', desc: 'Show available Hermes commands' },
+]
+
 export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onToggleLeft }: {
   snapshot: Snapshot
   hidden?: boolean
@@ -473,6 +488,12 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [compress, setCompress] = useState<{ status: 'running' | 'done' | 'error'; started: number; message: string } | null>(null)
   const [compressElapsed, setCompressElapsed] = useState(0)
   const sakugaOn = useSakugaEnabled()
+  const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  useEffect(() => {
+    const sync = () => setResponseStyleState(getResponseStyle())
+    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
+    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+  }, [])
 
   const [steerPending, setSteerPending] = useState<{ toolCount: number } | null>(null)
   const [steerNote, setSteerNote] = useState<{ text: string; age: number } | null>(null)
@@ -486,6 +507,17 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const sakugaComposerRef = useRef<HTMLElement & { value: string } | null>(null)
   const [sakugaComposer, setSakugaComposer] = useState(false)
   const [contextPct, setContextPct] = useState(0)
+  const [slashQuery, setSlashQuery] = useState<string | null>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [dismissedLongSession, setDismissedLongSession] = useState('')
+  const [sessionInfo, setSessionInfo] = useState<{
+    sessionId: string
+    title: string
+    loading: boolean
+    data?: SessionInfo
+    error?: string
+  } | null>(null)
+  const [sessionIdCopied, setSessionIdCopied] = useState(false)
 
   useEffect(() => {
     const id = snapshot.activeSessionId
@@ -502,6 +534,94 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       cancelled = true
     }
   }, [snapshot.activeSessionId, snapshot.transcript.messages.length, snapshot.transcript.streaming, compress?.status])
+
+  useEffect(() => {
+    if (!sessionInfo || hidden) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSessionInfo(null)
+    }
+    const onBack = (event: Event) => {
+      event.preventDefault()
+      setSessionInfo(null)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('icyteru:back', onBack)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('icyteru:back', onBack)
+    }
+  }, [hidden, sessionInfo])
+
+  function openActiveSessionInfo() {
+    const id = snapshot.activeSessionId
+    if (!id) return
+    const current = snapshot.sessions.find(s => s.id === id)
+    const title = current?.title || 'Current session'
+    setSessionInfo({ sessionId: id, title, loading: true })
+    setSessionIdCopied(false)
+    void window.icyteru.sessionInfo(id)
+      .then(data => {
+        setContextPct(data.contextPercent ?? 0)
+        setSessionInfo(curr => curr?.sessionId === id ? { sessionId: id, title, loading: false, data } : curr)
+      })
+      .catch(error => setSessionInfo(curr => curr?.sessionId === id
+        ? { sessionId: id, title, loading: false, error: error instanceof Error ? error.message : 'Could not read session info.' }
+        : curr))
+  }
+
+  const slashMatches = useMemo(() => {
+    if (slashQuery === null) return []
+    const q = slashQuery.toLowerCase()
+    return SLASH_COMMANDS.filter(item => item.cmd.slice(1).startsWith(q) || item.desc.toLowerCase().includes(q))
+  }, [slashQuery])
+
+  async function triggerCompress() {
+    if (compress?.status === 'running' || streaming) return
+    setSessionInfo(null)
+    setCompress({ status: 'running', started: Date.now(), message: 'Summarizing older turns…' })
+    setCompressElapsed(0)
+    try {
+      const summary = await window.icyteru.compress()
+      setCompress({ status: 'done', started: Date.now(), message: summary })
+    } catch (error) {
+      setCompress({
+        status: 'error',
+        started: Date.now(),
+        message: error instanceof Error ? error.message : 'Could not compress this session.'
+      })
+    }
+  }
+
+  function selectSlashCommand(item: SlashCommandDef) {
+    setSlashQuery(null)
+    setSlashIndex(0)
+    if (item.cmd === '/compress') {
+      setDraftValue('')
+      void triggerCompress()
+      return
+    }
+    if (item.cmd === '/new') {
+      setDraftValue('')
+      void window.icyteru.newChat()
+      return
+    }
+    setDraftValue(`${item.cmd} `)
+    composer.current?.focus()
+  }
+
+  async function retryPrompt(promptText: string) {
+    const clean = promptText.trim()
+    if (!clean || streaming || sending || snapshot.phase !== 'ready') return
+    setNotice('')
+    setSending(true)
+    try {
+      await window.icyteru.sendMessage(clean, [])
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not resend that message.')
+    } finally {
+      setSending(false)
+    }
+  }
   const queueWrap = useRef<HTMLDivElement>(null)
   const sendMenuRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
@@ -645,10 +765,21 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (composerGrowRaf.current != null) cancelAnimationFrame(composerGrowRaf.current)
   }, [])
 
+  function syncSlashFromDraft(next: string): void {
+    const match = next.match(/^\/([a-z0-9_-]*)$/i)
+    if (match) {
+      setSlashQuery(match[1])
+      setSlashIndex(0)
+    } else {
+      setSlashQuery(null)
+    }
+  }
+
   function syncDraftFromDom(next: string): void {
     draftRef.current = next
     const nonEmpty = next.trim().length > 0
     setHasDraft(current => (current === nonEmpty ? current : nonEmpty))
+    syncSlashFromDraft(next)
     if (!sakugaComposer) scheduleComposerGrow()
   }
 
@@ -656,6 +787,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     draftRef.current = next
     const nonEmpty = next.trim().length > 0
     setHasDraft(current => (current === nonEmpty ? current : nonEmpty))
+    syncSlashFromDraft(next)
     if (composer.current && composer.current.value !== next) {
       composer.current.value = next
       measureComposer(true)
@@ -693,6 +825,28 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   }, [sakugaOn])
 
   function composerKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
+    if (slashMatches.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashIndex(i => (i + 1) % slashMatches.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashIndex(i => (i - 1 + slashMatches.length) % slashMatches.length)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlashQuery(null)
+        return
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault()
+        selectSlashCommand(slashMatches[slashIndex] ?? slashMatches[0])
+        return
+      }
+    }
     if (event.key !== 'Enter' || event.shiftKey || isAndroid) return
     event.preventDefault()
     // Enter submits without a click, so the send button's burst has to be played here.
@@ -1096,7 +1250,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           </div>
         )}
         <div className="transcript" ref={scroller}>
-          <TranscriptMessages messages={snapshot.transcript.messages} profileName={snapshot.profileName} showReasoning={showReasoning} streaming={streaming} />
+          <TranscriptMessages
+            messages={snapshot.transcript.messages}
+            profileName={snapshot.profileName}
+            showReasoning={showReasoning}
+            streaming={streaming}
+            responseStyle={responseStyle}
+            onAsk={question => {
+              setDraftValue(question)
+              composer.current?.focus()
+            }}
+            onRetry={promptText => void retryPrompt(promptText)}
+            retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
+          />
           <SubagentGroup subagents={snapshot.subagents} />
           {streaming && (
             thinking || toolRunning
@@ -1271,6 +1437,35 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             )}
           </div>
         )}
+        {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
+          <div className="long-session-notice" role="status">
+            <span>Context is at <strong>{Math.round(contextPct)}%</strong> — compress older turns to keep replies sharp.</span>
+            <div className="long-session-actions">
+              <button className="solid tiny" type="button" onClick={() => void triggerCompress()}>Compress</button>
+              <button className="ghost tiny" type="button" aria-label="Dismiss notice" onClick={() => setDismissedLongSession(snapshot.activeSessionId)}>×</button>
+            </div>
+          </div>
+        )}
+        {slashMatches.length > 0 && (
+          <div className="slash-menu" role="listbox" aria-label="Slash commands">
+            {slashMatches.map((item, idx) => (
+              <button
+                key={item.cmd}
+                type="button"
+                role="option"
+                aria-selected={idx === slashIndex}
+                className={`slash-item${idx === slashIndex ? ' active' : ''}`}
+                onMouseDown={event => {
+                  event.preventDefault()
+                  selectSlashCommand(item)
+                }}
+              >
+                <strong>{item.cmd}</strong>
+                <span>{item.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
           {sendActions && (
             <div className="send-menu" ref={sendMenuRef} role="menu" aria-label="What should happen to this message?">
@@ -1354,6 +1549,32 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 onKeyDown={composerKeyDown}
               />
             )}
+            {snapshot.activeSessionId && (
+              <button
+                className={`composer-context-ring${contextPct >= 82 ? ' hot' : ''}`}
+                type="button"
+                onClick={openActiveSessionInfo}
+                title={`Session info · ${Math.round(contextPct)}% context used`}
+                aria-label={`Session info, ${Math.round(contextPct)} percent context used`}
+              >
+                <svg className="context-ring-svg" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                  <circle className="context-ring-track" cx="10" cy="10" r="7" fill="none" strokeWidth="2.6" />
+                  <circle
+                    className="context-ring-fill"
+                    cx="10"
+                    cy="10"
+                    r="7"
+                    fill="none"
+                    strokeWidth="2.6"
+                    strokeLinecap="round"
+                    strokeDasharray={43.982}
+                    strokeDashoffset={43.982 * (1 - Math.min(100, Math.max(0, contextPct)) / 100)}
+                    transform="rotate(-90 10 10)"
+                  />
+                </svg>
+                <span className="context-ring-pct">{Math.round(contextPct)}%</span>
+              </button>
+            )}
           </div>
           {streaming && !hasDraft && files.length === 0
             ? <button className="solid" onClick={() => void window.icyteru.interrupt()} type="button">Stop</button>
@@ -1366,6 +1587,53 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
         )}
         {showDesktopPreview && desktopPreview && (
           <DesktopPreviewPanel target={desktopPreview} onClose={() => setDismissedPreview(desktopPreview.id)} />
+        )}
+        {sessionInfo && createPortal(
+          <div className="session-info-backdrop" role="presentation" onPointerDown={event => {
+            if (event.currentTarget === event.target) setSessionInfo(null)
+          }}>
+            <section className="session-info-card" role="dialog" aria-modal="true" aria-labelledby="session-info-title">
+              <header className="session-info-head">
+                <span id="session-info-title">📊 Session Info</span>
+                <button type="button" className="session-info-close" onClick={() => setSessionInfo(null)} title="Close session info" aria-label="Close session info">×</button>
+              </header>
+              <p className="session-info-session" title={sessionInfo.title}>{sessionInfo.title}</p>
+              {sessionInfo.loading && <p className="hint">Reading session stats…</p>}
+              {sessionInfo.error && <p className="inline-error">{sessionInfo.error}</p>}
+              {sessionInfo.data && !sessionInfo.loading && !sessionInfo.error && (
+                <div className="session-info-stats">
+                  <p><strong>Messages:</strong> {sessionInfo.data.messages.toLocaleString()}</p>
+                  <p><strong>Estimated context:</strong> ~{sessionInfo.data.estimatedTokens.toLocaleString()} tokens{sessionInfo.data.contextPercent != null ? ` (${Math.round(sessionInfo.data.contextPercent)}%)` : ''}</p>
+                  <button
+                    className="session-id-copy"
+                    type="button"
+                    title="Tap to copy session ID"
+                    aria-label="Copy session ID"
+                    onClick={() => {
+                      void copyText(sessionInfo.sessionId).then(copied => {
+                        if (!copied) return
+                        setSessionIdCopied(true)
+                        setTimeout(() => setSessionIdCopied(false), 1800)
+                      })
+                    }}
+                  >
+                    <span className="session-id-label">Session ID</span>
+                    <code>{sessionInfo.sessionId}</code>
+                    <span className="session-id-action">{sessionIdCopied ? '✓ Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    className="solid session-compress-btn"
+                    type="button"
+                    disabled={streaming || compress?.status === 'running'}
+                    onClick={() => void triggerCompress()}
+                  >
+                    {compress?.status === 'running' ? 'Compressing…' : 'Compress context'}
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>,
+          document.body
         )}
       </section>
       {panel && (
@@ -1385,11 +1653,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   )
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, onAsk, onRetry, retryDisabled }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
   streaming: boolean
+  responseStyle: ResponseStyle
+  onAsk: (question: string) => void
+  onRetry: (promptText: string) => void
+  retryDisabled: boolean
 }) {
   if (messages.length === 0) {
     return (
@@ -1425,7 +1697,13 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
             <Fragment key={message.id}>
               {(media.text.trim() || hasAttach) && (
                 <article className="bubble user">
-                  <MessageActions id={`${message.id}:0`} role="user" text={media.text} />
+                  <MessageActions
+                    id={`${message.id}:0`}
+                    role="user"
+                    text={media.text}
+                    onRetry={media.text.trim() ? () => onRetry(media.text) : undefined}
+                    retryDisabled={retryDisabled}
+                  />
                   {media.text.trim() && <Markdown text={media.text} />}
                   {media.attachments.length > 0 && (
                     <div className="incoming-attachments">
@@ -1472,6 +1750,8 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           }
         }
         const firstMsgId = turn.messages[0]?.id || `turn-${turnIdx}`
+        const prevTurn = turnIdx > 0 ? turns[turnIdx - 1] : null
+        const prevUserText = prevTurn && prevTurn.kind === 'user' ? splitMedia(prevTurn.message.text).text.trim() : ''
 
         return (
           <Fragment key={firstMsgId}>
@@ -1502,8 +1782,16 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                           const showAttach = hasMediaAttachments && segIdx === lastTextIdx
                           return (
                             <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
-                              <MessageActions id={`${message.id}:${i}:${segIdx}`} role="assistant" text={seg.text} />
-                              {seg.text.trim() && <Markdown text={seg.text} />}
+                              <MessageActions
+                                id={`${message.id}:${i}:${segIdx}`}
+                                role="assistant"
+                                text={seg.text}
+                                onRetry={prevUserText ? () => onRetry(prevUserText) : undefined}
+                                retryDisabled={retryDisabled}
+                              />
+                              {seg.text.trim() && (
+                                <AssistantContent text={seg.text} style={responseStyle} streaming={isLiveTurn} onAsk={onAsk} />
+                              )}
                               {showAttach && media.attachments.length > 0 && (
                                 <div className="incoming-attachments">
                                   {media.attachments.map(attachment => (
@@ -1777,6 +2065,12 @@ function subagentStatusText(subagent: SubagentProgress): string {
 function SubagentGroup({ subagents }: { subagents: SubagentProgress[] }) {
   const [open, setOpen] = useState(false)
   const sakugaOn = useSakugaEnabled()
+  const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  useEffect(() => {
+    const sync = () => setResponseStyleState(getResponseStyle())
+    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
+    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+  }, [])
   const live = subagents.filter(item => !isTerminalSubagentStatus(item.status))
   if (live.length === 0) return null
   const active = [...live].sort((a, b) => b.updatedAt - a.updatedAt)[0]
@@ -1850,6 +2144,12 @@ function QuestionCard({ question }: { question: NonNullable<Snapshot['question']
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const sakugaOn = useSakugaEnabled()
+  const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  useEffect(() => {
+    const sync = () => setResponseStyleState(getResponseStyle())
+    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
+    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+  }, [])
   const [sakugaButton, setSakugaButton] = useState(() => sakugaOn && Boolean(customElements.get('sakuga-button')))
 
   useEffect(() => {
@@ -2541,13 +2841,6 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const groupDragPointer = useRef<number | null>(null)
-  const [sessionInfo, setSessionInfo] = useState<{
-    session: SessionRow
-    loading: boolean
-    data?: SessionInfo
-    error?: string
-  } | null>(null)
-  const [sessionIdCopied, setSessionIdCopied] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
@@ -2610,34 +2903,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     }
   }
 
-  useEffect(() => {
-    if (!sessionInfo || hidden) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSessionInfo(null)
-    }
-    const onBack = (event: Event) => {
-      event.preventDefault()
-      setSessionInfo(null)
-    }
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('icyteru:back', onBack)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('icyteru:back', onBack)
-    }
-  }, [hidden, sessionInfo])
-
   const [exportingSessionId, setExportingSessionId] = useState<string | null>(null)
-
-  function openSessionInfo(session: SessionRow) {
-    setSessionInfo({ session, loading: true })
-    setSessionIdCopied(false)
-    void window.icyteru.sessionInfo(session.id)
-      .then(data => setSessionInfo(current => current?.session.id === session.id ? { session, loading: false, data } : current))
-      .catch(error => setSessionInfo(current => current?.session.id === session.id
-        ? { session, loading: false, error: error instanceof Error ? error.message : 'Could not read session info.' }
-        : current))
-  }
 
   function exportSession(session: SessionRow) {
     if (exportingSessionId) return
@@ -2936,20 +3202,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                                 <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
                               </svg>
                             </button>
-<button
-                              className="session-info-button"
-                              type="button"
-                              title={`Session info: ${session.title}`}
-                              aria-label={`Session info for ${session.title}`}
-                              onClick={() => openSessionInfo(session)}
-                            >
-                              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                                <rect x="4" y="13" width="3.2" height="7" rx="1" fill="currentColor" />
-                                <rect x="10.4" y="8" width="3.2" height="12" rx="1" fill="currentColor" />
-                                <rect x="16.8" y="3" width="3.2" height="17" rx="1" fill="currentColor" />
-                              </svg>
-                            </button>
-<button
+                            <button
                               className="session-export-button"
                               type="button"
                               disabled={exportingSessionId === session.id}
@@ -3024,45 +3277,6 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
             </div>
           </details>
         </div>
-      )}
-      {sessionInfo && createPortal(
-        <div className="session-info-backdrop" role="presentation" onPointerDown={event => {
-          if (event.currentTarget === event.target) setSessionInfo(null)
-        }}>
-          <section className="session-info-card" role="dialog" aria-modal="true" aria-labelledby="session-info-title">
-            <header className="session-info-head">
-              <span id="session-info-title">📊 Session Info</span>
-              <button type="button" className="session-info-close" onClick={() => setSessionInfo(null)} title="Close session info" aria-label="Close session info">×</button>
-            </header>
-            <p className="session-info-session" title={sessionInfo.session.title}>{sessionInfo.session.title}</p>
-            {sessionInfo.loading && <p className="hint">Reading session stats…</p>}
-            {sessionInfo.error && <p className="inline-error">{sessionInfo.error}</p>}
-            {sessionInfo.data && !sessionInfo.loading && !sessionInfo.error && (
-              <div className="session-info-stats">
-                <p><strong>Messages:</strong> {sessionInfo.data.messages.toLocaleString()}</p>
-                <p><strong>Estimated context:</strong> ~{sessionInfo.data.estimatedTokens.toLocaleString()} tokens</p>
-                <button
-                  className="session-id-copy"
-                  type="button"
-                  title="Tap to copy session ID"
-                  aria-label="Copy session ID"
-                  onClick={() => {
-                    void copyText(sessionInfo.session.id).then(copied => {
-                      if (!copied) return
-                      setSessionIdCopied(true)
-                      setTimeout(() => setSessionIdCopied(false), 1800)
-                    })
-                  }}
-                >
-                  <span className="session-id-label">Session ID</span>
-                  <code>{sessionInfo.session.id}</code>
-                  <span className="session-id-action">{sessionIdCopied ? '✓ Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            )}
-          </section>
-        </div>,
-        document.body
       )}
       {createPortal(
         reasoningMenu ? (

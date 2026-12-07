@@ -21,6 +21,7 @@ import { Snowflakes } from './Snowflakes'
 import { GalaxyBackdrop } from './GalaxyBackdrop'
 import { SeaBackdrop } from './SeaBackdrop'
 import { initSakuga, syncSakugaPalette } from './sakuga'
+import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
 import { isRecent } from './time'
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
@@ -178,7 +179,9 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
           ? 'galaxy'
           : mode === 'sea'
             ? 'sea'
-            : mode === 'liquid-light'
+            : mode === 'nous'
+              ? 'nous'
+              : mode === 'liquid-light'
         ? 'liquid-light'
         : mode === 'liquid-dark'
           ? 'liquid-dark'
@@ -210,6 +213,21 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     applyTint()
     window.addEventListener('icyteru:liquid-tint', applyTint)
     return () => window.removeEventListener('icyteru:liquid-tint', applyTint)
+  }, [])
+
+  useEffect(() => {
+    const sync = () => { applyPresentation() }
+    sync()
+    window.addEventListener(CHAT_LAYOUT_EVENT, sync)
+    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
+    window.addEventListener(FONT_PROFILE_EVENT, sync)
+    window.addEventListener(TEXT_ZOOM_EVENT, sync)
+    return () => {
+      window.removeEventListener(CHAT_LAYOUT_EVENT, sync)
+      window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+      window.removeEventListener(FONT_PROFILE_EVENT, sync)
+      window.removeEventListener(TEXT_ZOOM_EVENT, sync)
+    }
   }, [])
 
   useEffect(() => {
@@ -923,7 +941,7 @@ function useDark(theme: ThemePreference): boolean {
   return dark
 }
 
-const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent', 'galaxy', 'sea'])
+const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent', 'galaxy', 'sea', 'nous'])
 
 function resolveDark(theme: ThemePreference): boolean {
   if (theme === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches

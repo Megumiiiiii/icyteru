@@ -11,6 +11,21 @@ import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { THEME_PREFERENCES } from '../shared/snapshot'
+import {
+  FONT_OPTIONS,
+  TEXT_ZOOM_PRESETS,
+  getChatLayout,
+  getFontProfile,
+  getResponseStyle,
+  getTextZoom,
+  setChatLayout,
+  setFontProfile,
+  setResponseStyle,
+  setTextZoom,
+  type ChatLayout,
+  type FontProfile,
+  type ResponseStyle,
+} from './presentation'
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 type Method = 'password' | 'token'
@@ -37,6 +52,10 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   const [busy, setBusy] = useState(false)
   const [confirmForget, setConfirmForget] = useState(false)
   const [sakugaOn, setSakugaOn] = useState(isSakugaEnabled)
+  const [chatLayout, setChatLayoutState] = useState<ChatLayout>(getChatLayout)
+  const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  const [fontProfile, setFontProfileState] = useState<FontProfile>(getFontProfile)
+  const [textZoom, setTextZoomState] = useState<number>(getTextZoom)
   const [liquidTint, setLiquidTint] = useState(() => {
     try {
       const raw = Number(localStorage.getItem('icyteru-liquid-tint'))
@@ -276,14 +295,10 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             <span className="settings-field-label">Default model</span>
             <GlobalModelPicker models={snapshot.models} value={globalModelIndex} onChange={setGlobalModelIndex} />
           </div>
-          <label>
-            Default reasoning
-            <select value={globalReasoningLevel} onChange={event => setGlobalReasoningLevel(event.target.value)}>
-              {(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map(level => (
-                <option key={level} value={level}>{level}</option>
-              ))}
-            </select>
-          </label>
+          <div className="settings-model-field">
+            <span className="settings-field-label">Default reasoning</span>
+            <GlobalReasoningPicker value={globalReasoningLevel} onChange={setGlobalReasoningLevel} />
+          </div>
           <FallbackModelsField
             models={snapshot.models}
             rows={fallbackRows}
@@ -295,15 +310,17 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </div>
           {globalNote && <p className="hint">{globalNote}</p>}
         </section>
-        <section>
-          <h2>Layout</h2>
-          <label>
-            Left panel title
-            <input value={leftTitle} onChange={event => onLeftTitle(event.target.value)} placeholder="Agents" spellCheck={false} />
-          </label>
-          <p className="hint">Drag the divider between panels to resize them. Widths and this title are remembered on this device.</p>
-        </section>
-        <WindowCloseCard />
+        <div className="settings-row-2">
+          <section>
+            <h2>Layout</h2>
+            <label>
+              Left panel title
+              <input value={leftTitle} onChange={event => onLeftTitle(event.target.value)} placeholder="Agents" spellCheck={false} />
+            </label>
+            <p className="hint">Drag the divider between panels to resize them. Widths and this title are remembered on this device.</p>
+          </section>
+          <WindowCloseCard />
+        </div>
         <section>
           <h2>Appearance</h2>
           <div className="theme-choices theme-grid">
@@ -318,7 +335,118 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               </button>
             ))}
           </div>
-          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, Liquid Light/Dark are translucent glass themes, Transparent makes the desktop window see-through, and Galaxy/Sea are animated cosmic and ocean liquid glass themes. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
+          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, Liquid Light/Dark are translucent glass themes, Transparent makes the desktop window see-through, Galaxy/Sea are animated cosmic and ocean liquid glass themes, and Nous is deep ink blue with soft-white accents. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
+          <div className="presentation-section">
+            <h3 className="presentation-heading">Chat layout</h3>
+            <p className="hint">Where your messages and replies sit.</p>
+            <div className="presentation-grid two-col" role="radiogroup" aria-label="Chat layout">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={chatLayout === 'bubbles'}
+                className={`presentation-card${chatLayout === 'bubbles' ? ' selected' : ''}`}
+                onClick={() => setChatLayoutState(setChatLayout('bubbles'))}
+              >
+                <div className="presentation-wireframe layout-bubbles" aria-hidden="true">
+                  <span className="wf-user" />
+                  <span className="wf-bot-bubble" />
+                  <span className="wf-user short" />
+                </div>
+                <div className="presentation-meta">
+                  <strong>Bubbles both sides</strong>
+                  <span className="presentation-radio" aria-hidden="true" />
+                </div>
+                <small>Both your messages and replies sit in bubbles.</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={chatLayout === 'user-bubble'}
+                className={`presentation-card${chatLayout === 'user-bubble' ? ' selected' : ''}`}
+                onClick={() => setChatLayoutState(setChatLayout('user-bubble'))}
+              >
+                <div className="presentation-wireframe layout-user-only" aria-hidden="true">
+                  <span className="wf-user" />
+                  <span className="wf-line" />
+                  <span className="wf-line wide" />
+                  <span className="wf-line mid" />
+                  <span className="wf-user short" />
+                </div>
+                <div className="presentation-meta">
+                  <strong>User bubble only</strong>
+                  <span className="presentation-radio" aria-hidden="true" />
+                </div>
+                <small>Your messages in a bubble, replies as flowing text.</small>
+              </button>
+            </div>
+          </div>
+          <div className="presentation-section">
+            <h3 className="presentation-heading">Response style</h3>
+            <p className="hint">How replies are drawn.</p>
+            <div className="presentation-grid three-col" role="radiogroup" aria-label="Response style">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={responseStyle === 'vivid'}
+                className={`presentation-card${responseStyle === 'vivid' ? ' selected' : ''}`}
+                onClick={() => setResponseStyleState(setResponseStyle('vivid'))}
+              >
+                <div className="presentation-wireframe style-vivid" aria-hidden="true">
+                  <div className="wf-cards">
+                    <span className="wf-stat-box" />
+                    <span className="wf-stat-box" />
+                  </div>
+                  <div className="wf-bars">
+                    <i style={{ height: '42%' }} />
+                    <i style={{ height: '68%' }} />
+                    <i style={{ height: '54%' }} />
+                    <i style={{ height: '90%' }} />
+                  </div>
+                </div>
+                <div className="presentation-meta">
+                  <strong>Vivid UI</strong>
+                  <span className="presentation-radio" aria-hidden="true" />
+                </div>
+                <small>Cards, tables, and charts when they help.</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={responseStyle === 'rich'}
+                className={`presentation-card${responseStyle === 'rich' ? ' selected' : ''}`}
+                onClick={() => setResponseStyleState(setResponseStyle('rich'))}
+              >
+                <div className="presentation-wireframe style-rich" aria-hidden="true">
+                  <span className="wf-line title" />
+                  <span className="wf-line wide" />
+                  <span className="wf-code-box" />
+                </div>
+                <div className="presentation-meta">
+                  <strong>Rich text</strong>
+                  <span className="presentation-radio" aria-hidden="true" />
+                </div>
+                <small>Standard Markdown headings, lists, and code.</small>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={responseStyle === 'plain'}
+                className={`presentation-card${responseStyle === 'plain' ? ' selected' : ''}`}
+                onClick={() => setResponseStyleState(setResponseStyle('plain'))}
+              >
+                <div className="presentation-wireframe style-plain" aria-hidden="true">
+                  <span className="wf-line wide" />
+                  <span className="wf-line wide" />
+                  <span className="wf-line mid" />
+                </div>
+                <div className="presentation-meta">
+                  <strong>Plain text</strong>
+                  <span className="presentation-radio" aria-hidden="true" />
+                </div>
+                <small>Clean text without Markdown formatting.</small>
+              </button>
+            </div>
+          </div>
           {isLiquid && (
             <div className="liquid-glass-control">
               <div className="liquid-slider-pill">
@@ -353,56 +481,103 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               <p className="hint liquid-caption">Clear is more transparent and tinted increases opacity, adding contrast to content and controls.</p>
             </div>
           )}
-          <BackgroundCard
-            title="Light background (GitHub & Liquid)"
-            image={appearance?.light ?? null}
-            onPick={file => {
-              setAppearanceNote('')
-              void pick('light', file, onAppearance).catch((error: unknown) => {
-                setAppearanceNote(error instanceof Error ? error.message : 'Could not set that background.')
-              })
-            }}
-            onReset={() => {
-              setAppearanceNote('')
-              void window.icyteru.clearBackground('light').then(onAppearance).catch((error: unknown) => {
-                setAppearanceNote(error instanceof Error ? error.message : 'Could not clear that background.')
-              })
-            }}
-          />
-          <BackgroundCard
-            title="Dark background (GitHub & Liquid)"
-            image={appearance?.dark ?? null}
-            onPick={file => {
-              setAppearanceNote('')
-              void pick('dark', file, onAppearance).catch((error: unknown) => {
-                setAppearanceNote(error instanceof Error ? error.message : 'Could not set that background.')
-              })
-            }}
-            onReset={() => {
-              setAppearanceNote('')
-              void window.icyteru.clearBackground('dark').then(onAppearance).catch((error: unknown) => {
-                setAppearanceNote(error instanceof Error ? error.message : 'Could not clear that background.')
-              })
-            }}
-          />
+          <div className="presentation-section">
+            <h3 className="presentation-heading">Font &amp; text size</h3>
+            <p className="hint">Choose a typeface and scale chat text across the app.</p>
+            <div className="font-grid" role="radiogroup" aria-label="Font family">
+              {FONT_OPTIONS.map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={fontProfile === opt.id}
+                  className={`font-card${fontProfile === opt.id ? ' selected' : ''}`}
+                  onClick={() => setFontProfileState(setFontProfile(opt.id))}
+                >
+                  <strong style={{ fontFamily: opt.family }}>{opt.label}</strong>
+                  <small style={{ fontFamily: opt.family }}>{opt.sample}</small>
+                </button>
+              ))}
+            </div>
+            <div className="zoom-bar">
+              <span className="settings-field-label">Text zoom ({textZoom}%)</span>
+              <div className="zoom-presets">
+                {TEXT_ZOOM_PRESETS.map(pct => (
+                  <button
+                    key={pct}
+                    type="button"
+                    className={textZoom === pct ? 'solid tiny' : 'ghost tiny'}
+                    onClick={() => setTextZoomState(setTextZoom(pct))}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+              <input
+                type="range"
+                min={75}
+                max={200}
+                step={5}
+                aria-label="Text zoom percentage"
+                value={textZoom}
+                onChange={event => setTextZoomState(setTextZoom(Number(event.target.value)))}
+              />
+            </div>
+          </div>
+          <div className="appearance-row-2">
+            <BackgroundCard
+              title="Light background (GitHub & Liquid)"
+              image={appearance?.light ?? null}
+              onPick={file => {
+                setAppearanceNote('')
+                void pick('light', file, onAppearance).catch((error: unknown) => {
+                  setAppearanceNote(error instanceof Error ? error.message : 'Could not set that background.')
+                })
+              }}
+              onReset={() => {
+                setAppearanceNote('')
+                void window.icyteru.clearBackground('light').then(onAppearance).catch((error: unknown) => {
+                  setAppearanceNote(error instanceof Error ? error.message : 'Could not clear that background.')
+                })
+              }}
+            />
+            <BackgroundCard
+              title="Dark background (GitHub & Liquid)"
+              image={appearance?.dark ?? null}
+              onPick={file => {
+                setAppearanceNote('')
+                void pick('dark', file, onAppearance).catch((error: unknown) => {
+                  setAppearanceNote(error instanceof Error ? error.message : 'Could not set that background.')
+                })
+              }}
+              onReset={() => {
+                setAppearanceNote('')
+                void window.icyteru.clearBackground('dark').then(onAppearance).catch((error: unknown) => {
+                  setAppearanceNote(error instanceof Error ? error.message : 'Could not clear that background.')
+                })
+              }}
+            />
+          </div>
           {appearanceNote && <p className="hint">{appearanceNote}</p>}
-          <label>
-            Dim the picture ({Math.round((appearance?.dim ?? 0.4) * 100)}%)
-            <input
-              type="range" min={0} max={0.75} step={0.05}
-              value={appearance?.dim ?? 0.4}
-              onChange={event => void window.icyteru.setBackdrop(Number(event.target.value), appearance?.blur ?? 12).then(onAppearance)}
-            />
-          </label>
-          <label>
-            {isLiquid ? `Glass blur (${Math.round(appearance?.blur ?? 12)} px)` : `Frost the panels (${Math.round(appearance?.blur ?? 12)} px)`}
-            <input
-              type="range" min={0} max={32} step={1}
-              value={appearance?.blur ?? 12}
-              onChange={event => void window.icyteru.setBackdrop(appearance?.dim ?? 0.4, Number(event.target.value)).then(onAppearance)}
-            />
-          </label>
-          <div className="row sakuga-toggle-row">
+          <div className="appearance-row-2">
+            <label>
+              Dim the picture ({Math.round((appearance?.dim ?? 0.4) * 100)}%)
+              <input
+                type="range" min={0} max={0.75} step={0.05}
+                value={appearance?.dim ?? 0.4}
+                onChange={event => void window.icyteru.setBackdrop(Number(event.target.value), appearance?.blur ?? 12).then(onAppearance)}
+              />
+            </label>
+            <label>
+              {isLiquid ? `Glass blur (${Math.round(appearance?.blur ?? 12)} px)` : `Frost the panels (${Math.round(appearance?.blur ?? 12)} px)`}
+              <input
+                type="range" min={0} max={32} step={1}
+                value={appearance?.blur ?? 12}
+                onChange={event => void window.icyteru.setBackdrop(appearance?.dim ?? 0.4, Number(event.target.value)).then(onAppearance)}
+              />
+            </label>
+          </div>
+          <div className="row sakuga-toggle-row centered">
             <button
               className={sakugaOn ? 'solid' : 'ghost'}
               type="button"
@@ -417,58 +592,60 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               Sakuga VFX: {sakugaOn ? 'On' : 'Off'}
             </button>
           </div>
-          <p className="hint">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
-        </section>
-        <section>
-          <h2>Notifications</h2>
-          <p className="hint">The bell in the Agents panel asks the system for permission. Use this button to check that a native notification reaches this device.</p>
-          <div className="row">
-            <button
-              className="ghost"
-              onClick={async () => {
-                setNotifyNote('')
-                const granted = await window.icyteru.enableNotifications()
-                if (!granted) {
-                  setNotifyNote('Notifications are blocked. Allow Icyteru in the system notification settings, then try again.')
-                  return
-                }
-                await window.icyteru.notify({ title: 'Icyteru test', body: 'If you can see this, notifications are working.' })
-                setNotifyNote('Test notification sent. Check your notification shade or toast.')
-              }}
-              type="button"
-            >
-              Send test notification
-            </button>
-          </div>
-          {notifyNote && <p className="hint">{notifyNote}</p>}
-          <div className="row">
-            <button
-              className="ghost"
-              onClick={async () => {
-                setApprovalNote('')
-                try {
-                  const result = await window.icyteru.testApproval()
-                  setApprovalNote(result.ok ? 'Test approval card published to the connected session.' : 'The gateway did not accept the test approval.')
-                } catch (error) {
-                  setApprovalNote(error instanceof Error ? error.message : 'Could not publish the test approval.')
-                }
-              }}
-              type="button"
-            >
-              Test approval card
-            </button>
-          </div>
-          {approvalNote && <p className="hint">{approvalNote}</p>}
+          <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
         </section>
         <WorkspaceCard />
-        <UpdateCard />
         <BackgroundConnectionCard />
-        <section>
-          <h2>About</h2>
-          <p>
-            Icyteru {appVersion()} talks to the Hermes gateway the same way Hermes Desktop does: HTTP <code>/api/status</code> and the <code>/api/ws</code> JSON-RPC chat socket. Models, memory, tools, skills, and chat history stay on your Hermes.
-          </p>
-        </section>
+        <div className="settings-row-3">
+          <section>
+            <h2>Notifications</h2>
+            <p className="hint">The bell in the Agents panel asks the system for permission. Use this button to check that a native notification reaches this device.</p>
+            <div className="row">
+              <button
+                className="ghost"
+                onClick={async () => {
+                  setNotifyNote('')
+                  const granted = await window.icyteru.enableNotifications()
+                  if (!granted) {
+                    setNotifyNote('Notifications are blocked. Allow Icyteru in the system notification settings, then try again.')
+                    return
+                  }
+                  await window.icyteru.notify({ title: 'Icyteru test', body: 'If you can see this, notifications are working.' })
+                  setNotifyNote('Test notification sent. Check your notification shade or toast.')
+                }}
+                type="button"
+              >
+                Send test notification
+              </button>
+            </div>
+            {notifyNote && <p className="hint">{notifyNote}</p>}
+            <div className="row">
+              <button
+                className="ghost"
+                onClick={async () => {
+                  setApprovalNote('')
+                  try {
+                    const result = await window.icyteru.testApproval()
+                    setApprovalNote(result.ok ? 'Test approval card published to the connected session.' : 'The gateway did not accept the test approval.')
+                  } catch (error) {
+                    setApprovalNote(error instanceof Error ? error.message : 'Could not publish the test approval.')
+                  }
+                }}
+                type="button"
+              >
+                Test approval card
+              </button>
+            </div>
+            {approvalNote && <p className="hint">{approvalNote}</p>}
+          </section>
+          <UpdateCard />
+          <section>
+            <h2>About</h2>
+            <p>
+              Icyteru {appVersion()} talks to the Hermes gateway the same way Hermes Desktop does: HTTP <code>/api/status</code> and the <code>/api/ws</code> JSON-RPC chat socket. Models, memory, tools, skills, and chat history stay on your Hermes.
+            </p>
+          </section>
+        </div>
       </div>
     </section>
   )
@@ -864,6 +1041,86 @@ function FallbackModelsField({ models, rows, onChange }: {
   )
 }
 
+const REASONING_LEVELS: ReadonlyArray<{ id: string; desc: string }> = [
+  { id: 'none', desc: 'Direct answer, no reasoning trace' },
+  { id: 'minimal', desc: 'Very brief internal check' },
+  { id: 'low', desc: 'Fast thinking for routine tasks' },
+  { id: 'medium', desc: 'Balanced depth and speed' },
+  { id: 'high', desc: 'Thorough multi-step reasoning' },
+  { id: 'xhigh', desc: 'Deep analysis for hard problems' },
+  { id: 'max', desc: 'Maximum reasoning budget' },
+  { id: 'ultra', desc: 'Unrestricted reasoning effort' },
+]
+
+function GlobalReasoningPicker({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [dropUp, setDropUp] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const selected = REASONING_LEVELS.find(item => item.id === value) ?? { id: value || 'medium', desc: 'Reasoning effort' }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  function toggle() {
+    if (open) { setOpen(false); return }
+    const box = root.current?.getBoundingClientRect()
+    const below = box ? window.innerHeight - box.bottom : 0
+    const above = box ? box.top : 0
+    setDropUp(below < 280 && above > below)
+    setOpen(true)
+  }
+
+  return (
+    <div className="global-model-picker" ref={root}>
+      <button
+        className="global-model-trigger"
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <span className="model-label">
+          <strong>{selected.id}</strong>
+          <em>{selected.desc}</em>
+        </span>
+        <span aria-hidden="true">⌄</span>
+      </button>
+      {open && (
+        <div className={dropUp ? 'model-menu reasoning-menu up' : 'model-menu reasoning-menu'} role="listbox" aria-label="Default reasoning">
+          <div className="model-list">
+            {REASONING_LEVELS.map(level => (
+              <button
+                key={level.id}
+                type="button"
+                role="option"
+                aria-selected={level.id === value}
+                className={level.id === value ? 'model-option active' : 'model-option'}
+                onClick={() => { onChange(level.id); setOpen(false) }}
+              >
+                <strong>{level.id}</strong>
+                <span>{level.desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function GlobalModelPicker({ models, value, onChange, fallbackLabel, placeholder }: {
   models: ModelChoice[]
   value: number
@@ -1100,6 +1357,7 @@ function themeLabel(theme: ThemePreference): string {
     transparent: 'Transparent',
     galaxy: 'Galaxy',
     sea: 'Sea',
+    nous: 'Nous',
     system: 'System'
   }
   return labels[theme]

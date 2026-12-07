@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { tokenizeMarkdownInline, type InlineToken } from '../shared/markdown-inline'
+import { HighlightedCode } from './CodeHighlight'
 
 type Align = 'left' | 'center' | 'right'
 type Block =
@@ -329,7 +330,7 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
 
   const code = (
     <pre>
-      <code className={lang ? `language-${lang}` : undefined}>{text}</code>
+      <HighlightedCode lang={lang} text={text} />
     </pre>
   )
 

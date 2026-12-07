@@ -28,7 +28,13 @@ function writeStore(store: Store): void {
  * sit on its right, the user's copy sits on the left. Positions are CSS-only so
  * nothing reflows while they fade in.
  */
-export const MessageActions = memo(function MessageActions({ id, role, text }: { id: string; role: 'user' | 'assistant'; text: string }) {
+export const MessageActions = memo(function MessageActions({ id, role, text, onRetry, retryDisabled }: {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  onRetry?: () => void
+  retryDisabled?: boolean
+}) {
   const [copied, setCopied] = useState(false)
   const [open, setOpen] = useState(false)
   const [reaction, setReaction] = useState('')
@@ -81,6 +87,18 @@ export const MessageActions = memo(function MessageActions({ id, role, text }: {
       >
         {copied ? '✓' : '⧉'}
       </button>
+      {onRetry && (
+        <button
+          className="msg-action"
+          type="button"
+          disabled={retryDisabled}
+          title={role === 'user' ? 'Retry / resend message' : 'Regenerate reply'}
+          aria-label={role === 'user' ? 'Retry message' : 'Regenerate reply'}
+          onClick={onRetry}
+        >
+          ↺
+        </button>
+      )}
       {role === 'assistant' && (
         <button
           className="msg-action"
