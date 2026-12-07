@@ -18,6 +18,20 @@ class SakugaTextarea extends fx.Base {
       font: 600 15px/1.45 "Avenir Next", "Nunito", -apple-system, "Segoe UI", system-ui, sans-serif;
       outline: none; caret-color: var(--sk-ink); box-shadow: var(--sk-sh);
       will-change: transform;
+      /* This textarea lives in a shadow root, so the app's global scrollbar
+         styling never reaches it: without these rules a long draft shows the
+         platform's hard full-height bar beside the context ring. */
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--ink) 26%, transparent) transparent;
+    }
+    textarea::-webkit-scrollbar { width: 6px; height: 6px; }
+    textarea::-webkit-scrollbar-track { background: transparent; }
+    textarea::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--ink) 26%, transparent);
+      border-radius: 999px;
+    }
+    textarea::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--ink) 40%, transparent);
     }
     /* Plain mode: the element is only here for its typing dust — the composer keeps
        the app's own field chrome, so the card draws nothing of its own. */
