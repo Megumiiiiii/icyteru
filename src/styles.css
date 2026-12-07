@@ -1525,19 +1525,20 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
+  padding-right: 74px;
   background: transparent;
   border: 0;
   outline: none;
 }
 .composer-context-ring {
-  position: relative;
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
   z-index: 2;
-  flex: 0 0 auto;
-  align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin: 0 8px 0 2px;
+  margin: 0;
   padding: 4px 7px;
   border: 0;
   border-radius: 999px;
