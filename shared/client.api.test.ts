@@ -1373,3 +1373,25 @@ test('a short refresh page never shrinks the transcript', async () => {
   assert.deepEqual(c.transcript.messages.map((message: { text: string }) => message.text), ['one', 'two', 'three', 'four', 'five'])
   assert.equal((c.transcript.messages[3] as { reasoning?: string }).reasoning, 'why four')
 })
+
+test('the refresh reuses the rendered message objects so the transcript cannot jump', async () => {
+  const c = client()
+  c.live = live('s1')
+  const before = [
+    { id: 'a1', role: 'user' as const, text: 'one', tools: [], pending: false },
+    { id: 'a2', role: 'assistant' as const, text: 'two', tools: [], pending: false },
+    { id: 'a3', role: 'user' as const, text: 'three', tools: [], pending: false },
+    { id: 'a4', role: 'assistant' as const, text: 'four', tools: [], pending: false }
+  ]
+  c.transcript = { messages: before, streaming: true }
+  c.getJson = (async () => [
+    { row_id: 4, role: 'assistant', content: 'four', reasoning_content: 'why four', timestamp: 40 },
+    { row_id: 3, role: 'user', content: 'three', timestamp: 30 }
+  ]) as any
+  await (c as unknown as { refreshTranscriptFromRows: () => Promise<void> }).refreshTranscriptFromRows()
+  // Same ids/objects: React keeps the DOM nodes, so the scroll position survives.
+  assert.equal(c.transcript.messages[0], before[0])
+  assert.equal(c.transcript.messages[2], before[2])
+  assert.equal(c.transcript.messages[3].id, 'a4')
+  assert.equal((c.transcript.messages[3] as { reasoning?: string }).reasoning, 'why four')
+})

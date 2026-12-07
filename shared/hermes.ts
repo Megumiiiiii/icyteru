@@ -2753,22 +2753,35 @@ export class HermesClient {
     // build-106 regression). Keep the head and refresh only the tail the page
     // actually covers, then re-append an unpersisted local tail.
     const current = this.transcript.messages
-    const head = rebuilt.messages.length < current.length
-      ? current.slice(0, current.length - rebuilt.messages.length)
-      : []
-    // Anything the page did not cover and the server has not stored yet (the
-    // user's newest message, a streaming reply) is whatever follows the last row
-    // the page did return.
-    const last = rebuilt.messages[rebuilt.messages.length - 1]
-    let cut = current.length
+    // Reuse the objects already on screen for the rows the page repeats: a new
+    // object per refresh changes the React key, remounts the bubble and makes the
+    // transcript jump. The page is the newest slice, so it overlaps a suffix of
+    // what is rendered.
+    const same = (left: { role: string; text: string }, right: { role: string; text: string }) =>
+      left.role === right.role && left.text === right.text
+    let anchor = -1
     for (let index = current.length - 1; index >= 0; index -= 1) {
-      if (current[index].role === last.role && current[index].text === last.text) {
-        cut = index + 1
-        break
-      }
+      if (rebuilt.messages[0] && same(current[index], rebuilt.messages[0])) { anchor = index; break }
     }
-    const tail = current.slice(cut)
-    const merged = [...head, ...rebuilt.messages, ...tail]
+    let merged
+    if (anchor >= 0) {
+      const head = current.slice(0, anchor)
+      const overlap = rebuilt.messages.map((message, offset) => {
+        const existing = current[anchor + offset]
+        if (!existing || !same(existing, message)) return message
+        // Mutate in place instead of copying: the object identity is the React key,
+        // and a fresh object per refresh is what made the view jump.
+        existing.reasoning = message.reasoning
+        existing.reasoningSteps = message.reasoningSteps
+        if (message.tools.length) existing.tools = message.tools
+        return existing
+      })
+      const tail = current.slice(anchor + rebuilt.messages.length)
+      merged = [...head, ...overlap, ...tail]
+    } else {
+      merged = [...current.slice(0, Math.max(0, current.length - rebuilt.messages.length)), ...rebuilt.messages]
+    }
+    if (merged.length < current.length) return
     this.transcript = { messages: merged, streaming: this.transcript.streaming }
     this.emit()
   }
