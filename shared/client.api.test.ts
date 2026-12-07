@@ -1409,3 +1409,20 @@ test('a session-scoped call names the profile that owns the live session', async
   assert.equal(steerCall.params.profile, 'jinni')
   assert.equal(steerCall.params.session_id, 's1')
 })
+
+test('a refused RPC says which call failed, on which session and profile', async () => {
+  const c = client()
+  c.activeProfile = 'jinni'
+  c.live = { live: 'local-1f909f2097856796e6d63d6ed71338e1884c14aa879', stored: 'local-1f909f2097856796e6d63d6ed71338e1884c14aa879', subscriptionId: '', profile: 'jinni' }
+  c.socket = { isOpen: true, request: async () => { throw new Error('not_found') } } as any
+  // rpc() is the layer that adds context; steer() deliberately swallows not_found.
+  await assert.rejects(() => (c as unknown as { rpc: (m: string, p: Record<string, unknown>) => Promise<unknown> })
+    .rpc('session.control', { session_id: 'local-1f909f2097856796e6d63d6ed71338e1884c14aa879', profile: 'jinni' }), (error: Error) => {
+    assert.match(error.message, /^not_found/)
+    assert.match(error.message, /sesi tidak ada di profil ini/)
+    assert.match(error.message, /session\.control/)
+    assert.match(error.message, /profil jinni/)
+    assert.doesNotMatch(error.message, /local-1f909f2097856796e6d63d6ed71338e1884c14aa879/)
+    return true
+  })
+})

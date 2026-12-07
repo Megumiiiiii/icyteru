@@ -76,6 +76,32 @@ export function emptyCredentials(): ConnectionCredentials {
   return { token: '', username: '', password: '' }
 }
 
+const RPC_ERROR_HINTS: Record<string, string> = {
+  not_found: 'sesi tidak ada di profil ini',
+  profile_mismatch: 'sesi milik profil lain',
+  permission_denied: 'tidak punya izin untuk aksi ini',
+  invalid_params: 'gateway menolak parameternya',
+  session_busy: 'sesi sedang sibuk',
+  runtime_draining: 'gateway sedang restart',
+  stale_generation: 'turn sudah berganti'
+}
+
+/** ``not_found`` alone tells nobody which call failed. Keep the code readable,
+ *  add the method, the session and the profile it went to, and never the text. */
+export function describeRpcError(method: string, params: Record<string, unknown>, error: unknown): string {
+  const raw = (error instanceof Error ? error.message : String(error) || 'request failed').trim()
+  const code = Object.keys(RPC_ERROR_HINTS).find(key => raw.toLowerCase().includes(key)) || ''
+  const sessionId = typeof params.session_id === 'string' ? params.session_id : ''
+  const profile = typeof params.profile === 'string' ? params.profile : ''
+  const where = [
+    method,
+    sessionId && `sesi ${sessionId.length > 16 ? `${sessionId.slice(0, 14)}…` : sessionId}`,
+    profile && `profil ${profile}`
+  ].filter(Boolean).join(' · ')
+  const hint = code ? RPC_ERROR_HINTS[code] : ''
+  return hint ? `${raw} — ${hint} (${where})` : `${raw} (${where})`
+}
+
 interface LiveSession {
   live: string
   stored: string
@@ -2937,7 +2963,11 @@ export class HermesClient {
 
   private async rpc(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
     if (!this.socket?.isOpen) throw new Error('Icyteru is not connected to Hermes.')
-    return this.socket.request(method, params, timeoutMs)
+    try {
+      return await this.socket.request(method, params, timeoutMs)
+    } catch (error) {
+      throw new Error(describeRpcError(method, params, error))
+    }
   }
 
   private async tryRpc(method: string, params: Record<string, unknown>): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> {
