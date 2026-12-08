@@ -1525,10 +1525,15 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
-  padding-right: 74px;
   background: transparent;
   border: 0;
   outline: none;
+}
+.composer-field textarea {
+  padding-right: 74px;
+}
+.composer-field sakuga-textarea {
+  padding: 0;
 }
 .composer-context-ring {
   position: absolute;

@@ -40,7 +40,7 @@ class SakugaTextarea extends fx.Base {
       box-shadow: none;
       border-radius: 0;
       background: transparent;
-      padding: 10px 12px;
+      padding: 10px 74px 10px 12px;
       font: inherit;
       font-size: 16px;
       line-height: 1.45;
