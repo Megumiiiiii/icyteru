@@ -13,6 +13,7 @@ import { Avatar } from './Avatar'
 import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
 import { SettingsScreen } from './SettingsScreen'
+import { HomeScreen } from './home/HomeScreen'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
 import { SakuraPetals } from './SakuraPetals'
@@ -39,6 +40,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     }
   })
   const [leftTitle, setLeftTitle] = useState(() => localStorage.getItem('icyteru-left-title') || 'Agents')
+  const [homeOpen, setHomeOpen] = useState(false)
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null)
   const [muted, setMuted] = useState(() => {
     try {
@@ -244,6 +246,10 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
       const back = new CustomEvent('icyteru:back', { cancelable: true })
       window.dispatchEvent(back)
       if (back.defaultPrevented) return
+      if (homeOpen) {
+        setHomeOpen(false)
+        return
+      }
       if (snapshot.screen === 'settings') {
         void window.icyteru.showScreen('chat')
         return
@@ -321,7 +327,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         ? <ConnectScreen snapshot={snapshot} />
         : (
           <PhoneNav.Provider value={{ view: phoneView, setView: setPhoneView }}>
-          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
+          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
             <div
               className="resize-handle resize-left"
               role="separator"
@@ -329,11 +335,23 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               aria-label="Resize agents panel"
               onPointerDown={event => startResize('left', event)}
             />
-            <Sidebar snapshot={snapshot} title={leftTitle} muted={muted} onMuted={setMuted} updateAvailable={updateAvailable} />
+            <Sidebar
+              snapshot={snapshot}
+              title={leftTitle}
+              muted={muted}
+              onMuted={setMuted}
+              updateAvailable={updateAvailable}
+              homeOpen={homeOpen}
+              onToggleHome={() => setHomeOpen(open => !open)}
+              onCloseHome={() => setHomeOpen(false)}
+            />
             {snapshot.screen === 'settings' && (
               <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
             )}
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings'} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            {homeOpen && snapshot.screen !== 'settings' && (
+              <HomeScreen onBack={() => setHomeOpen(false)} />
+            )}
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
               role="separator"
@@ -348,12 +366,15 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
+function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, onToggleHome, onCloseHome }: {
   snapshot: Snapshot
   title: string
   muted: boolean
   onMuted: (muted: boolean) => void
   updateAvailable: string | null
+  homeOpen: boolean
+  onToggleHome: () => void
+  onCloseHome: () => void
 }) {
   const phone = useContext(PhoneNav)
   const [adding, setAdding] = useState(false)
@@ -601,6 +622,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
                 type="button"
                 onClick={() => {
                   phone.setView('chat')
+                  onCloseHome()
                   if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
                   if (!selected) void window.icyteru.selectProfile(profile.gatewayId, profile.name)
                 }}
@@ -726,8 +748,25 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable }: {
           document.body
         )}
         <button
+          className={homeOpen ? 'settings-link active' : 'settings-link'}
+          onClick={() => {
+            phone.setView('chat')
+            setHiddenOpen(false)
+            setIdentityOpen(false)
+            if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+            onToggleHome()
+          }}
+          type="button"
+          title="Home (Pixel House & Life Log)"
+          aria-label="Open Home"
+          aria-pressed={homeOpen}
+        >
+          <HomeIcon />
+          <span className="settings-label">Home</span>
+        </button>
+        <button
           className="settings-link"
-          onClick={() => { phone.setView('chat'); setHiddenOpen(false); void window.icyteru.showScreen('settings') }}
+          onClick={() => { phone.setView('chat'); onCloseHome(); setHiddenOpen(false); void window.icyteru.showScreen('settings') }}
           type="button"
           title={updateAvailable ? `Settings · Update ${updateAvailable} available` : 'Settings'}
           aria-label={updateAvailable ? `Settings, update ${updateAvailable} available` : 'Settings'}
@@ -912,6 +951,17 @@ function Shirt() {
       <path
         d="M9 3.5 4.2 5.9a1 1 0 0 0-.5.9l.3 3.4a1 1 0 0 0 1 .9h1.4V19a1.5 1.5 0 0 0 1.5 1.5h8.2A1.5 1.5 0 0 0 17.6 19v-7.9H19a1 1 0 0 0 1-.9l.3-3.4a1 1 0 0 0-.5-.9L15 3.5a3 3 0 0 1-6 0Z"
         fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function HomeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+      <path
+        d="M3.5 10.5 12 3.5l8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-4.5v-6h-5v6H5a1.5 1.5 0 0 1-1.5-1.5v-9Z"
+        fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"
       />
     </svg>
   )
