@@ -1,3 +1,24 @@
+## v0.0.102
+
+### Added
+
+- **Vivid understands natural replies.** Besides `- **Label:** value`, it now reads
+  `**Label:** value` and plain `Label: value` runs (two or more lines, so a single line
+  stays prose), and a blockquote becomes a notice card toned warning / success / info.
+
+### Fixed
+
+- **The reasoning chip no longer pushes the header apart.** Vivid's stylesheet set
+  `min-width: 240px` on `.reasoning-menu` itself, so the "Med" chip reserved 240px; the
+  width now belongs to the popover list only (measured: 240px → 54px, both gaps 8px).
+- **The reasoning picker stays under its button** on narrow screens instead of being
+  pinned to the middle of the header.
+- **The vertical bar beside the context ring is gone.** With Sakuga on, the composer's
+  textarea lives in a shadow root where the app's scrollbar rules never applied, so a long
+  draft showed the platform's hard full-height bar. The component now styles it itself (a
+  thin themed thumb), and its right padding moved inside the shadow root so the scrollbar
+  sits at the field's outer edge.
+
 ## v0.0.101
 
 ### Added
