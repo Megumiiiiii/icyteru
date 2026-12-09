@@ -581,6 +581,29 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
   const messages: TranscriptMessage[] = []
   const toolStarts = new Map<string, number>()
   const toolEnds = new Map<string, number>()
+  // A tool row keeps only the result; the call's name and arguments live in the
+  // assistant row's `tool_calls`. Without this index a reopened chat showed every
+  // tool as output-only. First call wins, so a replayed id keeps its original args.
+  const callArgs = new Map<string, { name: string; args: string }>()
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue
+    let calls: unknown = (row as Record<string, unknown>).tool_calls
+    if (typeof calls === 'string') {
+      try { calls = JSON.parse(calls) } catch { calls = null }
+    }
+    if (!Array.isArray(calls)) continue
+    for (const call of calls) {
+      if (!call || typeof call !== 'object') continue
+      const item = call as Record<string, unknown>
+      const id = String(item.id || item.call_id || item.tool_call_id || '')
+      if (!id || callArgs.has(id)) continue
+      const fn = item.function && typeof item.function === 'object' ? item.function as Record<string, unknown> : {}
+      const name = typeof fn.name === 'string' ? fn.name : ''
+      const raw = fn.arguments
+      const args = typeof raw === 'string' ? raw : raw != null ? JSON.stringify(raw) : ''
+      callArgs.set(id, { name, args })
+    }
+  }
   for (const row of timing) {
     if (!row || typeof row !== 'object') continue
     const record = row as Record<string, unknown>
@@ -608,11 +631,12 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
           messages.push(created)
           return created
         })()
+      const call = callArgs.get(toolId)
       assistant.tools.push({
         textOffset: assistant.text.length,
         id: toolId || `h-tool-${assistant.tools.length}`,
-        name: toolName || 'tool',
-        argsText: previewValue(record.args ?? record.arguments),
+        name: toolName || call?.name || 'tool',
+        argsText: previewValue(record.args ?? record.arguments) || (call?.args ? previewValue(call.args) : ''),
         resultText: text,
         status: 'done',
         ...(toolStarts.has(toolId) ? { startedAt: toolStarts.get(toolId) } : {}),
@@ -653,19 +677,17 @@ export function latestTodoItems(messages: TranscriptMessage[]) {
 }
 
 /**
- * The todo card the LAST turn should keep after its tool rows leave the loaded
- * transcript (a long session, or a 200-row REST page): its list and the id of
- * the turn's first message, so an older list never reappears under a newer turn.
+ * The newest todo card of a transcript, kept after its tool rows leave the
+ * loaded page (a long session, or a 200-row REST fallback): the list and the id
+ * of the message that carried it, so the card survives without duplicating the
+ * per-turn card while that turn is still present.
  */
 export function retainedTodoOf(messages: TranscriptMessage[]): { key: string; todos: ReturnType<typeof latestTodoItems> } | null {
-  let start = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'user') { start = index + 1; break }
+    const todos = extractTodoItems(messages[index].tools)
+    if (todos.length) return { key: messages[index].id, todos }
   }
-  const turn = messages.slice(start)
-  const key = turn[0]?.id ?? ''
-  const todos = latestTodoItems(turn)
-  return key && todos.length ? { key, todos } : null
+  return null
 }
 
 export function messageText(record: Record<string, unknown>): string {

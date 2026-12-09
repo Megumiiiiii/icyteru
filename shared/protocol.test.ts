@@ -602,7 +602,7 @@ test('latestTodoItems keeps the newest todo list of a transcript', () => {
   assert.deepEqual(latestTodoItems([messages[0]]), [])
 })
 
-test('retainedTodoOf keeps only the last turn list, keyed by its first message', () => {
+test('retainedTodoOf keeps the newest list anywhere, keyed by its message', () => {
   const todoTool = (id: string, todos: unknown[]) => ({ id, textOffset: 0, name: 'todo_list', argsText: '', resultText: JSON.stringify({ todos }), status: 'done' as const })
   const messages = [
     { id: 'u1', role: 'user' as const, text: 'a', tools: [], pending: false },
@@ -610,9 +610,21 @@ test('retainedTodoOf keeps only the last turn list, keyed by its first message',
     { id: 'u2', role: 'user' as const, text: 'b', tools: [], pending: false },
     { id: 'a2', role: 'assistant' as const, text: 'jawaban biasa', tools: [], pending: false }
   ]
-  // An older list must never reappear under a newer turn.
-  assert.equal(retainedTodoOf(messages), null)
-  const entry = retainedTodoOf(messages.slice(0, 2))
+  // The newest list survives even when a later turn has no todo of its own.
+  const entry = retainedTodoOf(messages)
   assert.equal(entry?.key, 'a1')
   assert.deepEqual(entry?.todos.map(item => item.label), ['A'])
+  assert.equal(retainedTodoOf([messages[0]]), null)
+})
+
+test('historyFromRows reads a tool call arguments from the assistant row', () => {
+  const rows = [
+    { row_id: 1, role: 'user', content: 'jalankan', timestamp: 1765000000 },
+    { row_id: 2, role: 'assistant', content: '', timestamp: 1765000001, tool_calls: JSON.stringify([{ id: 'c1', type: 'function', function: { name: 'terminal', arguments: JSON.stringify({ command: 'ss -ltnp | grep hermes' }) } }]) },
+    { row_id: 3, role: 'tool', tool_name: 'terminal', tool_call_id: 'c1', content: JSON.stringify({ output: 'LISTEN 127.0.0.1:8642', exit_code: 0 }), timestamp: 1765000002 }
+  ]
+  const tool = historyFromRows(rows).messages.flatMap(message => message.tools)[0]
+  assert.equal(tool.name, 'terminal')
+  assert.match(tool.argsText, /ss -ltnp/)
+  assert.equal(toolDisplayText(tool), 'ss -ltnp | grep hermes')
 })

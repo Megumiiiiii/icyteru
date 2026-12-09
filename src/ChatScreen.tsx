@@ -2023,22 +2023,16 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
 
   let lastDayKey = ''
 
-  // The last turn's own card comes from its tool rows. When those are gone
-  // (long session, a 200-row REST page), the retained list keeps the card on
-  // screen under the assistant message instead of letting it vanish.
+  // The newest todo's card is drawn by its own turn. Only when that message is
+  // no longer in the loaded transcript (long session, 200-row REST page) does
+  // the retained list draw it at the bottom, so nothing duplicates and nothing
+  // vanishes. Older turns keep their own cards as history.
   const lastTurn = turns[turns.length - 1]
-  const lastTurnTools: ToolCall[] = []
-  if (lastTurn && lastTurn.kind === 'assistant') {
-    for (const message of lastTurn.messages) {
-      for (const part of orderedParts(message)) lastTurnTools.push(...part.tools)
-    }
-  }
   const showRetained = !streaming
     && lastTurn?.kind === 'assistant'
     && retainedTodo != null
-    && retainedTodo.key === (lastTurn.messages[0]?.id ?? '')
     && retainedTodo.todos.length > 0
-    && extractTodoItems(lastTurnTools).length === 0
+    && !messages.some(message => message.id === retainedTodo.key)
 
   return (
     <>
