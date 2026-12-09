@@ -533,7 +533,12 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           <div className="appearance-toggles">
             <div className="toggle-row">
               <div className="toggle-info">
-                <span className="toggle-icon" aria-hidden="true">🔗</span>
+                <span className="toggle-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden="true">
+                    <path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1" />
+                    <path d="M9.4 6.6a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1" />
+                  </svg>
+                </span>
                 <div>
                   <strong>Link previews</strong>
                   <small>Shows a preview card for each web page a reply links to.</small>
@@ -552,7 +557,13 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             </div>
             <div className="toggle-row">
               <div className="toggle-info">
-                <span className="toggle-icon" aria-hidden="true">🧠</span>
+                <span className="toggle-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden="true">
+                    <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+                    <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" />
+                    <path d="M6.5 3.5V1.8M9.5 3.5V1.8M6.5 14.2v-1.7M9.5 14.2v-1.7M3.5 6.5H1.8M3.5 9.5H1.8M14.2 6.5h-1.7M14.2 9.5h-1.7" />
+                  </svg>
+                </span>
                 <div>
                   <strong>Memory updates</strong>
                   <small>A note when Hermes updates its memory or skills after a turn.</small>

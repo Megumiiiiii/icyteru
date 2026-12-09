@@ -33,7 +33,7 @@ declare global {
       queue: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>
       deleteQueued: (id: string) => Promise<void>
       editQueued?: (id: string, text: string) => Promise<void>
-      sendQueuedNow?: (id: string) => Promise<void>
+      sendQueuedNow?: (id: string) => Promise<string | null>
       mediaUrl: (path: string) => Promise<string>
       mediaData: (path: string) => Promise<string>
       saveDownload: (name: string, dataUrl: string) => Promise<string>

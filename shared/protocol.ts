@@ -186,6 +186,40 @@ export function emptyTranscript(): Transcript {
   return { messages: [], streaming: false }
 }
 
+/** An attachment the gateway inlined into a user message's text. */
+export interface InlineMediaRef {
+  path: string
+  name: string
+  image: boolean
+}
+
+const INLINE_MEDIA_REF_RE = /(?:^|\n)[ \t]*@(image|file):[ \t]*(\S+)[ \t]*(?=\n|$)/g
+const KONTEKS_TAG_RE = /<\/?konteks>/g
+
+/**
+ * Pull `@image:<path>` / `@file:<path>` refs out of a user message and render
+ * them as attachments instead of raw text. The gateway writes these refs (and
+ * sometimes wraps them in `<konteks>…</konteks>`) when a prompt carries media,
+ * and the same file can be listed twice (a cache copy and a native-inputs
+ * copy), so duplicates by file name are dropped after the first.
+ */
+export function splitInlineMedia(text: string): { text: string; attachments: InlineMediaRef[] } {
+  const attachments: InlineMediaRef[] = []
+  const seen = new Set<string>()
+  const stripped = text.replace(INLINE_MEDIA_REF_RE, (_match, kind: string, raw: string) => {
+    const path = raw.replace(/[)\]};.,]+$/g, '')
+    const name = path.split(/[\\/]/).pop() || path
+    const key = name.toLowerCase()
+    if (path && !seen.has(key)) {
+      seen.add(key)
+      attachments.push({ path, name, image: kind === 'image' || /\.(png|jpe?g|webp|gif)$/i.test(path) })
+    }
+    return ''
+  })
+  const cleaned = stripped.replace(KONTEKS_TAG_RE, '').replace(/\n{3,}/g, '\n\n').trim()
+  return { text: cleaned, attachments }
+}
+
 export function applyDelta(current: string, text: string | null | undefined, offset?: number | null): string {
   if (text == null) return current
   if (offset == null || offset < 0 || Number.isNaN(offset)) return current + text
@@ -609,6 +643,31 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
   return { messages, streaming: false }
 }
 
+/** The newest todo list in a transcript, for a card that outlives its turn. */
+export function latestTodoItems(messages: TranscriptMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const todos = extractTodoItems(messages[index].tools)
+    if (todos.length) return todos
+  }
+  return []
+}
+
+/**
+ * The todo card the LAST turn should keep after its tool rows leave the loaded
+ * transcript (a long session, or a 200-row REST page): its list and the id of
+ * the turn's first message, so an older list never reappears under a newer turn.
+ */
+export function retainedTodoOf(messages: TranscriptMessage[]): { key: string; todos: ReturnType<typeof latestTodoItems> } | null {
+  let start = 0
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') { start = index + 1; break }
+  }
+  const turn = messages.slice(start)
+  const key = turn[0]?.id ?? ''
+  const todos = latestTodoItems(turn)
+  return key && todos.length ? { key, todos } : null
+}
+
 export function messageText(record: Record<string, unknown>): string {
   if (typeof record.text === 'string') return record.text
   const content = record.content
@@ -646,6 +705,13 @@ export interface SessionInfo {
   estimatedTokens: number
   contextLimit?: number
   contextPercent?: number
+  /** Prompt-cache window (epoch seconds) and its tier, when the gateway reports one. */
+  cacheWarmUntil?: number
+  cacheTier?: string
+  cacheConfidence?: string
+  cacheWarmingOff?: boolean
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
 }
 
 export interface ProfileInsights {
@@ -1085,6 +1151,107 @@ export function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${Math.round(size / 102.4) / 10} KB`
   return `${Math.round(size / (1024 * 102.4)) / 10} MB`
+}
+
+/**
+ * One line saying what a tool call actually did, for its activity row.
+ *
+ * Prefers the real argument (the command, the path) over the result: a finished
+ * row that swaps to its output hides what ran. `argsText` is a JSON preview and
+ * may be clipped, so a parse failure falls back to the raw text.
+ */
+export function toolDisplayText(tool: { name: string; argsText?: string; resultText?: string }): string {
+  const raw = (tool.argsText || '').trim()
+  let args: Record<string, unknown> = {}
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>
+    } catch {
+      // Clipped or non-JSON args still read as text below.
+    }
+  }
+  const str = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '')
+  const first = (...keys: string[]): string => {
+    for (const key of keys) {
+      const value = str(args[key])
+      if (value) return value
+    }
+    return ''
+  }
+  const name = tool.name.toLowerCase().replace(/[_-]+/g, '')
+  const base = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() || path
+  const resultLine = (): string => (tool.resultText || '').trim().split('\n').map(line => line.trim()).find(Boolean) || ''
+
+  if (['terminal', 'bash', 'shell', 'runcommand', 'executecode'].includes(name)) {
+    return first('command', 'code') || str(raw) || resultLine()
+  }
+  if (name === 'readfile') {
+    const path = first('path', 'file', 'filepath')
+    const offset = Number(args.offset)
+    return path ? base(path) + (Number.isFinite(offset) && offset > 0 ? `:${offset}` : '') : ''
+  }
+  if (['patch', 'writefile', 'editfile'].includes(name)) {
+    const path = first('path', 'file', 'filepath')
+    return path ? base(path) : ''
+  }
+  if (['websearch', 'searchfiles', 'sessionsearchrecall'].includes(name)) {
+    return first('query', 'pattern')
+  }
+  if (['webextract', 'browsernavigate'].includes(name)) {
+    return first('url', 'query')
+  }
+  if (name === 'visionanalyze') {
+    const image = first('image_url', 'image', 'url')
+    return image ? base(image) : ''
+  }
+  if (name === 'clarify') return first('question', 'prompt')
+  if (name === 'memory') {
+    const action = first('action')
+    const detail = first('content', 'query', 'target')
+    return [action, detail].filter(Boolean).join(': ')
+  }
+  const anyKey = first('command', 'code', 'query', 'path', 'url', 'prompt', 'text', 'content', 'name')
+  if (anyKey) return anyKey
+  if (raw && !raw.startsWith('{')) return raw
+  return resultLine()
+}
+
+/** Added/removed line counts of a unified diff. */
+export function countDiffLineStats(diff: string): { added: number; removed: number } {
+  let added = 0
+  let removed = 0
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added += 1
+    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1
+  }
+  return { added, removed }
+}
+
+/**
+ * The +N −M badge of a file-edit row, or null when the tool left no diff.
+ *
+ * `patch` answers with JSON carrying the unified `diff`; `write_file` may only
+ * have the written content, so only text that really looks like a diff counts.
+ */
+export function toolDiffStats(tool: { name: string; resultText?: string }): { added: number; removed: number } | null {
+  const key = tool.name.toLowerCase().replace(/[_-]+/g, '')
+  if (!['patch', 'writefile', 'editfile', 'applypatch'].includes(key)) return null
+  const raw = (tool.resultText || '').trim()
+  if (!raw) return null
+  let diff = ''
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && typeof (parsed as Record<string, unknown>).diff === 'string') {
+      diff = (parsed as Record<string, string>).diff
+    }
+  } catch {
+    // Not JSON: the result itself may be the diff text.
+  }
+  if (!diff && /^(---|\+\+\+|@@)/m.test(raw)) diff = raw
+  if (!diff) return null
+  const stats = countDiffLineStats(diff)
+  return stats.added || stats.removed ? stats : null
 }
 
 export function sourceLabel(source: string): string {

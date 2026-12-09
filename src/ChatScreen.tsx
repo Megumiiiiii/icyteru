@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
-import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
+import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDiffStats, toolDisplayText, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
 import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
@@ -41,8 +41,9 @@ function cleanMediaPath(raw: string): string {
 }
 
 function splitMedia(text: string): { text: string; attachments: IncomingAttachment[] } {
-  const attachments: IncomingAttachment[] = []
-  const stripped = text.replace(MEDIA_TAG_RE, (_match, raw: string) => {
+  const inline = splitInlineMedia(text)
+  const attachments: IncomingAttachment[] = [...inline.attachments]
+  const stripped = inline.text.replace(MEDIA_TAG_RE, (_match, raw: string) => {
     const path = cleanMediaPath(raw)
     if (!path) return ''
     const name = path.split(/[\\/]/).pop() || path
@@ -536,6 +537,21 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     error?: string
   } | null>(null)
   const [sessionIdCopied, setSessionIdCopied] = useState(false)
+  // The newest todo list of the LAST turn, kept after that turn's tool rows leave
+  // the loaded transcript (long sessions, a 200-row REST fallback). Keyed by the
+  // turn's first message id so an older list never reappears under a newer turn.
+  const [retainedTodos, setRetainedTodos] = useState<Record<string, { key: string; todos: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> }>>({})
+  useEffect(() => {
+    const id = snapshot.activeSessionId
+    if (!id) return
+    const entry = retainedTodoOf(snapshot.transcript.messages)
+    if (!entry) return
+    setRetainedTodos(current => {
+      const previous = current[id]
+      if (previous && previous.key === entry.key && previous.todos.length === entry.todos.length && previous.todos.every((item, index) => item.id === entry.todos[index].id && item.status === entry.todos[index].status)) return current
+      return { ...current, [id]: entry }
+    })
+  }, [snapshot.activeSessionId, snapshot.transcript.messages])
 
   useEffect(() => {
     const id = snapshot.activeSessionId
@@ -1339,6 +1355,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             responseStyle={responseStyle}
             linkPreviews={linkPreviews}
             memoryUpdates={memoryUpdates}
+            retainedTodo={retainedTodos[snapshot.activeSessionId ?? '']}
             onAsk={question => {
               setDraftValue(question)
               composer.current?.focus()
@@ -1354,7 +1371,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 <p className="working">
                   <span className="working-emoji" aria-hidden="true"><PhaseIcon kind="replying" /></span>
                   <span>
-                    Replying
+                    Typing
                     <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
                   </span>
                 </p>
@@ -1502,7 +1519,10 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                               className="ghost tiny queue-icon"
                               title="Send now"
                               aria-label="Send queued message now"
-                              onClick={() => queueAction(() => window.icyteru.sendQueuedNow?.(entry.id))}
+                              onClick={() => queueAction(async () => {
+                                const note = await window.icyteru.sendQueuedNow?.(entry.id)
+                                if (note) beginSteer(note)
+                              })}
                             >↑</button>
                             <button
                               type="button"
@@ -1708,7 +1728,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           }}>
             <section className="session-info-card" role="dialog" aria-modal="true" aria-labelledby="session-info-title">
               <header className="session-info-head">
-                <span id="session-info-title">📊 Session Info</span>
+                <span id="session-info-title">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+                    <path d="M2.5 13.5h11" />
+                    <path d="M4.5 13.5V9" />
+                    <path d="M8 13.5v-9" />
+                    <path d="M11.5 13.5V7" />
+                  </svg>
+                  Session Info
+                </span>
                 <button type="button" className="session-info-close" onClick={() => setSessionInfo(null)} title="Close session info" aria-label="Close session info">×</button>
               </header>
               <p className="session-info-session" title={sessionInfo.title}>{sessionInfo.title}</p>
@@ -1718,6 +1746,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 <div className="session-info-stats">
                   <p><strong>Messages:</strong> {sessionInfo.data.messages.toLocaleString()}</p>
                   <p><strong>Estimated context:</strong> ~{sessionInfo.data.estimatedTokens.toLocaleString()} tokens{sessionInfo.data.contextPercent != null ? ` (${Math.round(sessionInfo.data.contextPercent)}%)` : ''}</p>
+                  {sessionInfo.data.cacheWarmUntil != null && (
+                    <CacheMeter
+                      warmUntil={sessionInfo.data.cacheWarmUntil}
+                      tier={sessionInfo.data.cacheTier}
+                      confidence={sessionInfo.data.cacheConfidence}
+                      warmingOff={sessionInfo.data.cacheWarmingOff}
+                      readTokens={sessionInfo.data.cacheReadTokens}
+                    />
+                  )}
                   <button
                     className="session-id-copy"
                     type="button"
@@ -1949,7 +1986,7 @@ function formatBubbleTime(ms?: number): { short: string; full: string; iso: stri
   }
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, onAsk, onRetry, retryDisabled }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, retainedTodo, onAsk, onRetry, retryDisabled }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
@@ -1957,6 +1994,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   responseStyle: ResponseStyle
   linkPreviews: boolean
   memoryUpdates: boolean
+  retainedTodo?: { key: string; todos: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> }
   onAsk: (question: string) => void
   onRetry: (promptText: string) => void
   retryDisabled: boolean
@@ -1984,6 +2022,23 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   }
 
   let lastDayKey = ''
+
+  // The last turn's own card comes from its tool rows. When those are gone
+  // (long session, a 200-row REST page), the retained list keeps the card on
+  // screen under the assistant message instead of letting it vanish.
+  const lastTurn = turns[turns.length - 1]
+  const lastTurnTools: ToolCall[] = []
+  if (lastTurn && lastTurn.kind === 'assistant') {
+    for (const message of lastTurn.messages) {
+      for (const part of orderedParts(message)) lastTurnTools.push(...part.tools)
+    }
+  }
+  const showRetained = !streaming
+    && lastTurn?.kind === 'assistant'
+    && retainedTodo != null
+    && retainedTodo.key === (lastTurn.messages[0]?.id ?? '')
+    && retainedTodo.todos.length > 0
+    && extractTodoItems(lastTurnTools).length === 0
 
   return (
     <>
@@ -2048,19 +2103,9 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
 
         const isLiveTurn = streaming && turnIdx === turns.length - 1
         const turnTools: ToolCall[] = []
-        const turnReasoning: ReasoningStep[] = []
         for (const msg of turn.messages) {
-          const toolOffset = turnTools.length
           for (const part of orderedParts(msg)) {
             if (part.tools.length) turnTools.push(...part.tools)
-          }
-          if (showReasoning) {
-            const steps = msg.reasoningSteps ?? (msg.reasoning ? [{ text: msg.reasoning, afterTools: 0 }] : [])
-            for (const step of steps) {
-              if (step.text.trim()) {
-                turnReasoning.push({ text: step.text, afterTools: toolOffset + step.afterTools })
-              }
-            }
           }
         }
         const firstMsgId = turn.messages[0]?.id || `turn-${turnIdx}`
@@ -2069,20 +2114,27 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
 
         return (
           <Fragment key={firstMsgId}>
-            {(turnTools.length > 0 || turnReasoning.length > 0) && (
-              <div className="tool-standalone">
-                <ToolGroup tools={turnTools} reasoning={turnReasoning} showReasoning={showReasoning} live={isLiveTurn} />
-              </div>
-            )}
-            {(() => {
-              const todos = extractTodoItems(turnTools)
-              return todos.length > 0 ? <div className="tool-todo-standalone"><TodoChecklist todos={todos} /></div> : null
-            })()}
             {turn.messages.map((message, msgIdx) => {
               const parts = orderedParts(message)
+              // One activity group per assistant message, the way Hermes mobile
+              // interleaves Thought + tool rows between the reply bubbles.
+              const msgTools: ToolCall[] = []
+              for (const part of parts) if (part.tools.length) msgTools.push(...part.tools)
+              const msgReasoning: ReasoningStep[] = []
+              if (showReasoning) {
+                const steps = message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
+                for (const step of steps) {
+                  if (step.text.trim()) msgReasoning.push({ text: step.text, afterTools: step.afterTools })
+                }
+              }
               const botTime = msgIdx === turn.messages.length - 1 ? formatBubbleTime(message.timestamp) : null
               return (
                 <Fragment key={message.id}>
+                  {(msgTools.length > 0 || msgReasoning.length > 0) && (
+                    <div className="tool-standalone">
+                      <ToolGroup tools={msgTools} reasoning={msgReasoning} showReasoning={showReasoning} live={isLiveTurn && msgIdx === turn.messages.length - 1} />
+                    </div>
+                  )}
                   {parts.map((part, i) => {
                     const media = splitMedia(part.text)
                     const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
@@ -2202,12 +2254,54 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                 </Fragment>
               )
             })}
+            {(() => {
+              const todos = extractTodoItems(turnTools)
+              return todos.length > 0 ? <div className="tool-todo-standalone"><TodoChecklist todos={todos} /></div> : null
+            })()}
           </Fragment>
         )
       })}
+      {showRetained && retainedTodo && (
+        <div className="tool-todo-standalone retained-todo">
+          <TodoChecklist todos={retainedTodo.todos} />
+        </div>
+      )}
     </>
   )
 })
+
+/** Prompt-cache warmth as a thermometer: the mercury follows the time left in the tier. */
+function CacheMeter({ warmUntil, tier, confidence, warmingOff = false, readTokens }: {
+  warmUntil: number
+  tier?: string
+  confidence?: string
+  warmingOff?: boolean
+  readTokens?: number
+}) {
+  const windowSecs = tier === '5m' ? 300 : 3600
+  const left = Math.max(0, warmUntil - Date.now() / 1000)
+  const ratio = Math.max(0.05, Math.min(1, left / windowSecs))
+  const time = left >= 3600 ? `${(left / 3600).toFixed(1)}h` : `${Math.max(1, Math.round(left / 60))}m`
+  const mercuryBottom = 11.6
+  const mercuryTop = mercuryBottom - 8.2 * ratio
+  const tokens = readTokens == null ? '' : readTokens >= 1e6 ? `${(readTokens / 1e6).toFixed(1)}M` : readTokens >= 1e3 ? `${Math.round(readTokens / 1e3)}k` : String(readTokens)
+  return (
+    <p
+      className={`session-cache${warmingOff ? ' off' : ''}`}
+      title={`Prompt cache window · tier ${tier || 'unknown'} · confidence ${confidence || 'unknown'}`}
+    >
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6.6 2.4a1.4 1.4 0 0 1 2.8 0v6.2a2.7 2.7 0 1 1-2.8 0Z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        <rect x="7.25" y={mercuryTop} width="1.5" height={mercuryBottom - mercuryTop + 0.6} rx="0.75" fill="currentColor" />
+        <circle cx="8" cy="12.1" r="1.6" fill="currentColor" />
+      </svg>
+      <span>
+        <strong>Prompt cache:</strong> {warmingOff ? 'keep-alive off' : `warm ~${time}`}
+        {tier ? ` · ${tier} tier` : ''}{tokens ? ` · ${tokens} read` : ''}
+      </span>
+    </p>
+  )
+}
 
 type PhaseKind = 'thinking' | 'working' | 'writing' | 'replying'
 
@@ -2300,17 +2394,30 @@ function toolSummary(tools: ToolCall[], running: boolean, now: number, reasoning
 }
 
 function toolLabel(name: string): string {
-  if (['terminal', 'bash', 'shell', 'run_command'].includes(name)) return 'Ran command'
-  if (name === 'clarify') return 'Clarify'
-  if (name === 'patch') return 'Patch'
-  if (name === 'write_file') return 'Write file'
-  if (name === 'read_file') return 'Read file'
+  const key = name.toLowerCase().replace(/[_-]+/g, '')
+  if (['terminal', 'bash', 'shell', 'runcommand'].includes(key)) return 'Ran command'
+  if (key === 'executecode') return 'Ran code'
+  if (key === 'clarify') return 'Clarify'
+  if (key === 'patch') return 'Patch'
+  if (key === 'writefile') return 'Write file'
+  if (key === 'editfile') return 'Edit file'
+  if (key === 'readfile') return 'Read file'
+  if (key === 'searchfiles') return 'Searched files'
+  if (key === 'websearch') return 'Web search'
+  if (key === 'webextract') return 'Read web page'
+  if (key === 'visionanalyze') return 'Looked at image'
+  if (key === 'memory') return 'Memory'
+  if (key === 'cronjobmanage') return 'Scheduled job'
+  if (key === 'todolist') return 'Todo list'
+  if (key === 'processmanage') return 'Process'
+  if (key === 'delegatetask') return 'Subagent'
+  if (key === 'imagegenerate') return 'Image'
+  if (['skillslist', 'skillview', 'skillmanage'].includes(key)) return 'Skills'
   return name.replace(/[_-]+/g, ' ')
 }
 
 function toolPreviewText(tool: ToolCall): string {
-  const raw = tool.argsText || tool.resultText
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 110)
+  return toolDisplayText(tool).slice(0, 110)
 }
 
 function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false }: {
@@ -2418,35 +2525,43 @@ function ReasoningRow({ step, live = false }: { step: ReasoningStep; live?: bool
   )
 }
 
+type ToolGlyphKind = 'terminal' | 'edit' | 'file' | 'files' | 'search' | 'globe' | 'eye' | 'brain' | 'clock' | 'question' | 'image' | 'checklist' | 'tools'
+
+/** Which glyph a tool row shows: the same families the Hermes webapp's TOOL_META uses. */
+function toolGlyphKind(name: string): ToolGlyphKind {
+  const key = name.toLowerCase().replace(/[_-]+/g, '')
+  if (['terminal', 'bash', 'shell', 'runcommand', 'executecode', 'processmanage'].includes(key)) return 'terminal'
+  if (['patch', 'writefile', 'editfile'].includes(key)) return 'edit'
+  if (key === 'readfile') return 'file'
+  if (['listfiles', 'searchfiles'].includes(key)) return 'files'
+  if (['websearch', 'sessionsearchrecall', 'skillview', 'skillslist', 'skillmanage'].includes(key)) return 'search'
+  if (['webextract', 'browserexec', 'browsercdp', 'browsernavigate', 'browserclick'].includes(key)) return 'globe'
+  if (['visionanalyze', 'museedit'].includes(key)) return 'eye'
+  if (key === 'memory') return 'brain'
+  if (['cronjobmanage', 'todo', 'todolist'].includes(key)) return 'clock'
+  if (['clarify', 'askuser'].includes(key)) return 'question'
+  if (['imagegenerate', 'imggenerate'].includes(key)) return 'image'
+  if (key === 'delegatetask') return 'tools'
+  return 'tools'
+}
+
 function ToolIcon({ name }: { name: string }) {
-  if (name === 'terminal' || name === 'bash' || name === 'shell' || name === 'run_command') {
-    return (
-      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" />
-        <path d="M7 9l3 3-3 3M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (name === 'clarify') {
-    return (
-      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-        <path d="M4 5h16v10H9l-5 4z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-        <path d="M8 10h8M8 13h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (name === 'patch' || name === 'write_file') {
-    return (
-      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-        <path d="M5 4h9l4 4v12H5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-        <path d="M14 4v5h5M8 13h7M8 17h5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      </svg>
-    )
-  }
+  const kind = toolGlyphKind(name)
   return (
-    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <path d="M14.5 4.5l5 5-9.5 9.5H5v-5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-      <path d="M12.5 6.5l5 5" fill="none" stroke="currentColor" strokeWidth="1.7" />
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {kind === 'terminal' && <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3M12 15h5" /></>}
+      {kind === 'edit' && <><path d="M5 4h9l4 4v12H5z" strokeLinejoin="round" /><path d="M14 4v5h5M8 13h7M8 17h5" /></>}
+      {kind === 'file' && <><path d="M6 3h8l4 4v14H6z" strokeLinejoin="round" /><path d="M14 3v5h5" /></>}
+      {kind === 'files' && <><path d="M4 6h10l3 3v10H4z" strokeLinejoin="round" /><path d="M8 3h8l3 3M7 12h7M7 16h5" /></>}
+      {kind === 'search' && <><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l5 5" /></>}
+      {kind === 'globe' && <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18" /></>}
+      {kind === 'eye' && <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></>}
+      {kind === 'brain' && <><path d="M9.5 4a3 3 0 0 0-3 3 3 3 0 0 0-1.5 5.6A3 3 0 0 0 8 18a2.8 2.8 0 0 0 4 1.6V5.4A2.4 2.4 0 0 0 9.5 4Z" strokeLinejoin="round" /><path d="M14.5 4a3 3 0 0 1 3 3 3 3 0 0 1 1.5 5.6A3 3 0 0 1 16 18a2.8 2.8 0 0 1-4 1.6" strokeLinejoin="round" /></>}
+      {kind === 'clock' && <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></>}
+      {kind === 'question' && <><path d="M4 5h16v10H9l-5 4z" strokeLinejoin="round" /><path d="M9.5 8.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .8-1 1.7M12 14.6v.1" /></>}
+      {kind === 'image' && <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.5" /><path d="M4 17l5-5 4 4 3-3 4 4" /></>}
+      {kind === 'checklist' && <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17" /></>}
+      {kind === 'tools' && <><path d="M14.5 4.5l5 5-9.5 9.5H5v-5z" strokeLinejoin="round" /><path d="M12.5 6.5l5 5" /></>}
     </svg>
   )
 }
@@ -2455,12 +2570,19 @@ function ToolRow({ tool, now }: { tool: ToolCall; now: number }) {
   const [open, setOpen] = useState(false)
   const elapsed = toolDuration(tool, now)
   const preview = toolPreviewText(tool)
+  const diff = tool.status === 'done' ? toolDiffStats(tool) : null
   return (
     <div className={`tool ${tool.status === 'running' ? 'running' : 'done'}`}>
       <button onClick={() => setOpen(value => !value)} type="button" aria-expanded={open}>
         <span className="tool-row-icon" aria-hidden="true"><ToolIcon name={tool.name} /></span>
         <strong>{toolLabel(tool.name)}</strong>
         {preview && <span className="tool-row-preview">{preview}</span>}
+        {diff && (
+          <span className="tool-row-diff" aria-label={`${diff.added} baris ditambah, ${diff.removed} dihapus`}>
+            {diff.added > 0 && <span className="add">+{diff.added}</span>}
+            {diff.removed > 0 && <span className="del">−{diff.removed}</span>}
+          </span>
+        )}
         <span className="tool-row-time">{tool.status === 'running' ? <ToolStatus running /> : elapsed > 0 ? durationLabel(elapsed) : null}</span>
         <span className="tool-row-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
       </button>

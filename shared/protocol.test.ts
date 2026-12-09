@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, errorText, extractTodoItems } from './protocol'
+  sourceLabel, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -539,4 +539,80 @@ test('extractTodoItems reads todo_list results, prefers the full list over a mer
   assert.deepEqual(merged.map(item => [item.id, item.status]), [['todo-t1', 'done'], ['todo-t2', 'done'], ['todo-t3', 'running']])
   // The tool name is todo_list, not todo: it must still be recognised.
   assert.equal(extractTodoItems([tool({ argsText: JSON.stringify({ todos: [{ content: 'x' }] }) })]).length, 1)
+})
+
+test('inline media refs become attachments and leave the bubble text', () => {
+  const raw = [
+    'oke sekalian ma yang ini',
+    '',
+    '<konteks>',
+    '@image:/home/ubuntu/.hermes/cache/images/upload_a.png',
+    '',
+    '@file:/home/ubuntu/docs/laporan.pdf',
+    '',
+    'itu paling yang agak aneh',
+    '@image:/home/ubuntu/.hermes/cache/documents/native-inputs/abc/upload_a.png',
+    '</konteks>',
+  ].join('\n')
+  const { text, attachments } = splitInlineMedia(raw)
+  // The native-inputs copy shares a file name with the cache copy: one attachment, the first path.
+  assert.deepEqual(attachments.map(a => [a.name, a.image]), [['upload_a.png', true], ['laporan.pdf', false]])
+  assert.equal(attachments[0].path, '/home/ubuntu/.hermes/cache/images/upload_a.png')
+  assert.ok(!text.includes('@image:') && !text.includes('@file:') && !text.includes('konteks'))
+  assert.ok(text.includes('itu paling yang agak aneh'))
+})
+
+test('plain text is left alone by splitInlineMedia', () => {
+  const raw = 'kirim email ke a@b.c dan lihat @user:halo'
+  assert.deepEqual(splitInlineMedia(raw), { text: raw, attachments: [] })
+})
+
+test('toolDisplayText names what each tool actually ran', () => {
+  assert.equal(toolDisplayText({ name: 'terminal', argsText: JSON.stringify({ command: 'ss -ltnp | grep hermes' }) }), 'ss -ltnp | grep hermes')
+  assert.equal(toolDisplayText({ name: 'read_file', argsText: JSON.stringify({ path: '/home/ubuntu/icyteru/src/ChatScreen.tsx', offset: 532 }) }), 'ChatScreen.tsx:532')
+  assert.equal(toolDisplayText({ name: 'patch', argsText: JSON.stringify({ path: '/home/ubuntu/icyteru/src/styles.css' }) }), 'styles.css')
+  assert.equal(toolDisplayText({ name: 'web_search', argsText: JSON.stringify({ query: 'hermes v1.0.0 release' }) }), 'hermes v1.0.0 release')
+  assert.equal(toolDisplayText({ name: 'memory', argsText: JSON.stringify({ action: 'add', content: 'user prefers SVG icons' }) }), 'add: user prefers SVG icons')
+  // Args yang terpotong bukan JSON valid: teks mentahnya tetap dipakai, bukan output.
+  assert.match(toolDisplayText({ name: 'terminal', argsText: '{"command": "npm run bui' }), /npm run bui/)
+  // Tanpa args, baris pertama hasil yang bermakna.
+  assert.equal(toolDisplayText({ name: 'terminal', argsText: '', resultText: '\nline satu\nline dua' }), 'line satu')
+})
+
+test('toolDiffStats counts a file edit diff and ignores everything else', () => {
+  const diff = '--- a/x.ts\n+++ b/x.ts\n@@ -1 +1,2 @@\n-old line\n+new line\n+another line\n context'
+  // patch answers with JSON that carries the unified diff
+  assert.deepEqual(toolDiffStats({ name: 'patch', resultText: JSON.stringify({ success: true, diff }) }), { added: 2, removed: 1 })
+  // a bare diff text is accepted too
+  assert.deepEqual(toolDiffStats({ name: 'patch', resultText: diff }), { added: 2, removed: 1 })
+  // no diff at all
+  assert.equal(toolDiffStats({ name: 'patch', resultText: JSON.stringify({ success: true }) }), null)
+  // only file-edit tools carry the badge
+  assert.equal(toolDiffStats({ name: 'terminal', resultText: diff }), null)
+})
+
+test('latestTodoItems keeps the newest todo list of a transcript', () => {
+  const todoTool = (todos: unknown[]) => ({ id: `tool-${todos.length}`, textOffset: 0, name: 'todo_list', argsText: '', resultText: JSON.stringify({ todos }), status: 'done' as const })
+  const messages = [
+    { id: 'u', role: 'user' as const, text: 'x', tools: [], pending: false },
+    { id: 'a1', role: 'assistant' as const, text: '', tools: [todoTool([{ id: 't1', content: 'A', status: 'completed' }])], pending: false },
+    { id: 'a2', role: 'assistant' as const, text: '', tools: [todoTool([{ id: 't1', content: 'A', status: 'completed' }, { id: 't2', content: 'B', status: 'in_progress' }])], pending: false }
+  ]
+  assert.deepEqual(latestTodoItems(messages).map(item => item.status), ['done', 'running'])
+  assert.deepEqual(latestTodoItems([messages[0]]), [])
+})
+
+test('retainedTodoOf keeps only the last turn list, keyed by its first message', () => {
+  const todoTool = (id: string, todos: unknown[]) => ({ id, textOffset: 0, name: 'todo_list', argsText: '', resultText: JSON.stringify({ todos }), status: 'done' as const })
+  const messages = [
+    { id: 'u1', role: 'user' as const, text: 'a', tools: [], pending: false },
+    { id: 'a1', role: 'assistant' as const, text: '', tools: [todoTool('x1', [{ id: 't1', content: 'A', status: 'completed' }])], pending: false },
+    { id: 'u2', role: 'user' as const, text: 'b', tools: [], pending: false },
+    { id: 'a2', role: 'assistant' as const, text: 'jawaban biasa', tools: [], pending: false }
+  ]
+  // An older list must never reappear under a newer turn.
+  assert.equal(retainedTodoOf(messages), null)
+  const entry = retainedTodoOf(messages.slice(0, 2))
+  assert.equal(entry?.key, 'a1')
+  assert.deepEqual(entry?.todos.map(item => item.label), ['A'])
 })

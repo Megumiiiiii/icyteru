@@ -1082,13 +1082,22 @@ test('sessionInfo reads live context and transcript estimate, and /usage is clie
   c.sessions = [{ id: 's1', title: 'Session One', preview: '', source: 'telegram', model: 'deepseek', updatedAt: null, messageCount: 30, running: false, pinned: false }]
   c.socket = { isOpen: true }
   c.rpc = async (method: string) => {
+    if (method === 'session.context_breakdown') {
+      return { prompt_cache: { guaranteed_until: 1797000000, estimated_until: 1797002400, tier: '1h', confidence: 'proven', warming_off: false } }
+    }
     assert.equal(method, 'session.stats')
-    return { context_tokens: 24817, context_length: 200000, model: 'deepseek-v4.1-flash', input_tokens: 1000, output_tokens: 200, total_tokens: 1200, api_calls: 3 }
+    return { context_tokens: 24817, context_length: 200000, model: 'deepseek-v4.1-flash', input_tokens: 1000, output_tokens: 200, total_tokens: 1200, api_calls: 3, cache_read_tokens: 120000, cache_write_tokens: 4000 }
   }
   c.getJson = async () => Array.from({ length: 30 }, (_, index) => ({ role: 'user', content: `message ${index} ${'x'.repeat(40)}` }))
   const info = await c.sessionInfo('s1')
   assert.equal(info.messages, 30)
   assert.equal(info.estimatedTokens, 24817)
+  // The prompt-cache window and its counters ride along when the gateway reports them.
+  assert.equal(info.cacheWarmUntil, 1797000000)
+  assert.equal(info.cacheTier, '1h')
+  assert.equal(info.cacheConfidence, 'proven')
+  assert.equal(info.cacheReadTokens, 120000)
+  assert.equal(info.cacheWriteTokens, 4000)
   const usage = await c.slash('/usage')
   assert.match(usage, /📊 Usage/)
   assert.match(usage, /Context: 24,817/)
@@ -1103,6 +1112,20 @@ test('sessionInfo falls back to the transcript estimate without live stats', asy
   const info = await c.sessionInfo('s1')
   assert.equal(info.messages, 2)
   assert.equal(info.estimatedTokens, 200)
+})
+
+test('sessionInfo skips the cache row on a gateway without context_breakdown', async () => {
+  const c = client()
+  c.sessions = [{ id: 's1', title: 'Old', preview: '', source: 'local', model: '', updatedAt: null, messageCount: 1, running: false, pinned: false }]
+  c.socket = { isOpen: true }
+  c.rpc = async (method: string) => {
+    if (method === 'session.context_breakdown') throw new Error('unknown method')
+    return { context_tokens: 1000, context_length: 100000 }
+  }
+  c.getJson = async () => []
+  const info = await c.sessionInfo('s1')
+  assert.equal(info.estimatedTokens, 1000)
+  assert.equal(info.cacheWarmUntil, undefined)
 })
 
 test('disconnect stops polling and clears ephemeral session state', () => {

@@ -1240,6 +1240,12 @@ export class HermesClient {
     let estimatedTokens = 0
     let contextLimit = 0
     let contextPercent: number | undefined
+    let cacheWarmUntil: number | undefined
+    let cacheTier: string | undefined
+    let cacheConfidence: string | undefined
+    let cacheWarmingOff: boolean | undefined
+    let cacheReadTokens: number | undefined
+    let cacheWriteTokens: number | undefined
     if (this.socket?.isOpen) {
       try {
         const stats = asRecord(await this.rpc('session.stats', this.scope({ session_id: id })))
@@ -1253,8 +1259,23 @@ export class HermesClient {
         if (Number.isFinite(limit) && limit > 0) contextLimit = Math.round(limit)
         const pct = Number(stats.context_percent ?? usage.context_percent)
         if (Number.isFinite(pct) && pct >= 0) contextPercent = Math.min(100, Math.round(pct))
+        const cacheRead = Number(stats.cache_read_tokens ?? usage.cache_read_tokens)
+        if (Number.isFinite(cacheRead) && cacheRead > 0) cacheReadTokens = Math.round(cacheRead)
+        const cacheWrite = Number(stats.cache_write_tokens ?? usage.cache_write_tokens)
+        if (Number.isFinite(cacheWrite) && cacheWrite > 0) cacheWriteTokens = Math.round(cacheWrite)
       } catch {
         // History mounts have no live agent; the message estimate below still answers.
+      }
+      try {
+        const breakdown = asRecord(await this.rpc('session.context_breakdown', this.scope({ session_id: id })))
+        const cache = asRecord(breakdown.prompt_cache)
+        const until = Number(cache.guaranteed_until ?? cache.estimated_until)
+        if (Number.isFinite(until) && until > 0) cacheWarmUntil = Math.round(until)
+        if (typeof cache.tier === 'string' && cache.tier) cacheTier = cache.tier
+        if (typeof cache.confidence === 'string' && cache.confidence) cacheConfidence = cache.confidence
+        if (cache.warming_off === true) cacheWarmingOff = true
+      } catch {
+        // A gateway older than v1.0.0 has no context breakdown: no cache row.
       }
     }
     try {
@@ -1277,7 +1298,13 @@ export class HermesClient {
       messages,
       estimatedTokens,
       ...(contextLimit > 0 ? { contextLimit } : {}),
-      ...(contextPercent != null ? { contextPercent } : {})
+      ...(contextPercent != null ? { contextPercent } : {}),
+      ...(cacheWarmUntil != null ? { cacheWarmUntil } : {}),
+      ...(cacheTier ? { cacheTier } : {}),
+      ...(cacheConfidence ? { cacheConfidence } : {}),
+      ...(cacheWarmingOff ? { cacheWarmingOff } : {}),
+      ...(cacheReadTokens != null ? { cacheReadTokens } : {}),
+      ...(cacheWriteTokens != null ? { cacheWriteTokens } : {})
     }
   }
 
@@ -1712,20 +1739,24 @@ export class HermesClient {
     throw new Error('Hermes did not confirm the cancel. Check the chat before trying again.')
   }
 
-  /** Send a queued message into the running turn, or straight away when it is idle. */
-  async sendQueuedNow(id: string): Promise<void> {
+  /** Send a queued message into the running turn, or straight away when it is idle.
+   *  Resolves with the steer note when it was steered (so the chat can show its card),
+   *  or null when it went out as a normal turn. */
+  async sendQueuedNow(id: string): Promise<string | null> {
     const entry = this.queued.find(item => item.id === id)
-    if (!entry) return
+    if (!entry) return null
     const text = entry.text
     await this.removeQueued(id)
     try {
       // steer() resolves with 'not_running' (instead of throwing) when the turn
       // ended in between; sending as the next turn keeps the text from vanishing.
-      if (await this.steer(text) !== 'not_running') return
+      const note = await this.steer(text)
+      if (note !== 'not_running') return note
     } catch {
       // fall through to a normal send
     }
     await this.send(text)
+    return null
   }
 
   private startQueuePolling(): void {
