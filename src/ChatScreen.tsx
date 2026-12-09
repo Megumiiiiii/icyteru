@@ -677,6 +677,25 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (thinking) setThinkingStartedAt(current => current ?? Date.now())
     else setThinkingStartedAt(null)
   }, [thinking])
+  const liveProgressItems = useMemo(() => {
+    if (!streaming) return []
+    const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
+    const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
+    return [
+      ...turnTools.map(t => ({
+        id: `tool-${t.id}`,
+        label: t.name.replace(/_/g, ' '),
+        status: (t.status === 'running' ? 'running' : 'done') as 'done' | 'running' | 'pending'
+      })),
+      ...snapshot.subagents.map(s => ({
+        id: `sub-${s.id}`,
+        label: s.goal || 'Background task',
+        status: (isTerminalSubagentStatus(s.status) ? 'done' : 'running') as 'done' | 'running' | 'pending'
+      }))
+    ]
+  }, [streaming, snapshot.transcript.messages, snapshot.subagents])
+  const hasLiveProgress = liveProgressItems.length > 0
+
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
   const phaseEmoji = toolRunning ? (writingTool ? '✍️' : '⚔️') : '🔮'
@@ -1311,7 +1330,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
           />
           <SubagentGroup subagents={snapshot.subagents} />
-          {streaming && (
+          {streaming && !hasLiveProgress && (
             thinking || toolRunning
               ? <WorkingPhase startedAt={phaseStartedAt} emoji={phaseEmoji} label={phaseLabel} />
               : <p className="working">{snapshot.profileName} is working…</p>
@@ -1484,24 +1503,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             )}
           </div>
         )}
-        {streaming && (() => {
-          const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
-          const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
-          const items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> = [
-            ...turnTools.map(t => ({
-              id: `tool-${t.id}`,
-              label: t.name.replace(/_/g, ' '),
-              status: (t.status === 'running' ? 'running' : 'done') as 'done' | 'running' | 'pending'
-            })),
-            ...snapshot.subagents.map(s => ({
-              id: `sub-${s.id}`,
-              label: s.goal || 'Background task',
-              status: (isTerminalSubagentStatus(s.status) ? 'done' : 'running') as 'done' | 'running' | 'pending'
-            }))
-          ]
-          if (items.length === 0) return null
-          return <LiveProgressCard items={items} statusLabel={phaseLabel} startedAt={phaseStartedAt} />
-        })()}
+        {hasLiveProgress && (
+          <LiveProgressCard items={liveProgressItems} statusLabel={phaseLabel} startedAt={phaseStartedAt} />
+        )}
         {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
           <div className="long-session-notice" role="status">
             <span>Context is at <strong>{Math.round(contextPct)}%</strong> — compress older turns to keep replies sharp.</span>
