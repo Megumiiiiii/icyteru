@@ -677,22 +677,22 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (thinking) setThinkingStartedAt(current => current ?? Date.now())
     else setThinkingStartedAt(null)
   }, [thinking])
-  const liveProgressItems = useMemo(() => {
+  const activeTodos = useMemo(() => {
     const allTools = snapshot.transcript.messages.flatMap(m => m.tools)
     const todoItems = extractTodoItems(allTools)
-    const activeTodos = todoItems.length > 0 && (streaming || todoItems.some(t => t.status !== 'done'))
+    return todoItems.length > 0 && (streaming || todoItems.some(t => t.status !== 'done'))
       ? todoItems
       : []
-    const bgTasks = streaming
-      ? extractBackgroundTasks(
-          snapshot.transcript.messages
-            .slice(snapshot.transcript.messages.map(m => m.role).lastIndexOf('user') + 1)
-            .flatMap(m => m.tools)
-        )
-      : []
-    return [...activeTodos, ...bgTasks]
   }, [streaming, snapshot.transcript.messages])
-  const hasLiveProgress = liveProgressItems.length > 0
+
+  const bgTasks = useMemo(() => {
+    if (!streaming) return []
+    const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
+    const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
+    return extractBackgroundTasks(turnTools)
+  }, [streaming, snapshot.transcript.messages])
+
+  const hasLiveProgress = activeTodos.length > 0 || bgTasks.length > 0
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
@@ -1328,6 +1328,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
           />
           <SubagentGroup subagents={snapshot.subagents} />
+          {activeTodos.length > 0 && (
+            <LiveProgressCard
+              items={activeTodos}
+              statusLabel={phaseLabel}
+              startedAt={phaseStartedAt}
+              streaming={streaming}
+              inChat
+            />
+          )}
           {streaming && !hasLiveProgress && (
             thinking || toolRunning
               ? <WorkingPhase startedAt={phaseStartedAt} emoji={phaseEmoji} label={phaseLabel} />
@@ -1501,8 +1510,14 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             )}
           </div>
         )}
-        {hasLiveProgress && (
-          <LiveProgressCard items={liveProgressItems} statusLabel={phaseLabel} startedAt={phaseStartedAt} streaming={streaming} />
+        {bgTasks.length > 0 && (
+          <LiveProgressCard
+            items={bgTasks}
+            title="Background Task"
+            statusLabel={phaseLabel}
+            startedAt={phaseStartedAt}
+            streaming={streaming && activeTodos.length === 0}
+          />
         )}
         {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
           <div className="long-session-notice" role="status">
@@ -1869,11 +1884,13 @@ function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: s
   return tasks
 }
 
-function LiveProgressCard({ items, statusLabel, startedAt, streaming }: {
+function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inChat }: {
   items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
+  title?: string
   statusLabel: string
   startedAt: number | null
   streaming: boolean
+  inChat?: boolean
 }) {
   const [open, setOpen] = useState(true)
   const [elapsed, setElapsed] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0)
@@ -1891,7 +1908,7 @@ function LiveProgressCard({ items, statusLabel, startedAt, streaming }: {
   const elapsedText = elapsed >= 60 ? `${Math.floor(elapsed / 60)} min` : `${elapsed}s`
 
   return (
-    <div className="live-progress-wrap">
+    <div className={`live-progress-wrap${inChat ? ' in-chat' : ''}`}>
       {streaming && (
         <div className="live-progress-status">
           <span className="live-progress-dot" aria-hidden="true" />
@@ -1905,9 +1922,19 @@ function LiveProgressCard({ items, statusLabel, startedAt, streaming }: {
               <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.4" opacity="0.7" />
               <path d="M8 4.6v3.6l2.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span className="live-progress-count">{currentIdx} of {items.length}</span>
-            <span className="live-progress-sep">·</span>
-            <strong>{current?.label || statusLabel}</strong>
+            {title ? (
+              <>
+                <strong>{title}</strong>
+                <span className="live-progress-sep">·</span>
+                <span className="live-progress-count">{items.length}</span>
+              </>
+            ) : (
+              <>
+                <span className="live-progress-count">{currentIdx} of {items.length}</span>
+                <span className="live-progress-sep">·</span>
+                <strong>{current?.label || statusLabel}</strong>
+              </>
+            )}
           </span>
           <svg className={`live-progress-chevron${open ? ' open' : ''}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M4.5 6.25 8 9.75l3.5-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

@@ -4467,6 +4467,11 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
   display: grid;
   gap: 6px;
 }
+.live-progress-wrap.in-chat {
+  width: 100%;
+  max-width: 680px;
+  margin: 6px 0 8px;
+}
 .live-progress-status {
   display: inline-flex;
   align-items: center;
