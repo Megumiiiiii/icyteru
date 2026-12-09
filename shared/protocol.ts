@@ -904,6 +904,50 @@ export function readCreateContract(describe: unknown): CreateContract | null {
   return { sources, parameters }
 }
 
+/** Steps of the latest todo/plan tool call, newest state first.
+ *
+ *  The tool is `todo_list` on this gateway, and a `merge` call only carries the
+ *  steps it changed — so the tool's RESULT (the whole list) is read before its
+ *  arguments, and any name mentioning todo/plan/steps is accepted. */
+export function extractTodoItems(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
+  const isTodoTool = (name: string) => /todo|plan|steps/i.test(name.trim())
+  const listOf = (parsed: Record<string, unknown>) => {
+    for (const key of ['todos', 'items', 'steps', 'plan']) {
+      if (Array.isArray(parsed[key])) return parsed[key] as unknown[]
+    }
+    return null
+  }
+  for (let index = tools.length - 1; index >= 0; index -= 1) {
+    const tool = tools[index]
+    if (!isTodoTool(tool.name)) continue
+    for (const text of [tool.resultText, tool.argsText]) {
+      if (!text) continue
+      try {
+        const rawList = listOf(JSON.parse(text) as Record<string, unknown>)
+        if (!rawList || rawList.length === 0) continue
+        const mapped = rawList.flatMap((entry, idx) => {
+          if (!entry || typeof entry !== 'object') return []
+          const rec = entry as Record<string, unknown>
+          const label = String(rec.content ?? rec.title ?? rec.text ?? rec.label ?? rec.task ?? '').trim()
+          if (!label) return []
+          const rawStatus = String(rec.status ?? 'pending').toLowerCase()
+          const status: 'done' | 'running' | 'pending' =
+            rawStatus === 'completed' || rawStatus === 'done'
+              ? 'done'
+              : rawStatus === 'in_progress' || rawStatus === 'running' || rawStatus === 'active'
+                ? 'running'
+                : 'pending'
+          return [{ id: `todo-${String(rec.id ?? idx)}`, label, status }]
+        })
+        if (mapped.length > 0) return mapped
+      } catch {
+        // partial/non-JSON while streaming
+      }
+    }
+  }
+  return []
+}
+
 /** A message for anything a call can reject with: Tauri's invoke() rejects with the Rust
  *  string, so `error instanceof Error` alone would hide it behind a generic fallback. */
 export function errorText(error: unknown, fallback: string): string {

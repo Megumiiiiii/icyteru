@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
-import { errorText, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
+import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
 import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
@@ -721,13 +721,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
   const phaseEmoji = toolRunning ? (writingTool ? '✍️' : '⚔️') : '🔮'
-  const phaseLabel = toolRunning
-    ? writingTool
-      ? 'Writing file'
-      : runningTool
-        ? `Using ${toolLabel(runningTool.name)}`
-        : 'Running tools'
-    : 'Thinking'
+  // The chat line names the phase only: the sidebar row already says which tool
+  // is running ("Using terminal…"), and doubling it read as "Using Ran command".
+  const phaseLabel = toolRunning ? (writingTool ? 'Writing file' : 'Working') : 'Thinking'
   const toolCount = useMemo(
     () => snapshot.transcript.messages.reduce((count, message) => count + message.tools.length, 0),
     [snapshot.transcript.messages]
@@ -1829,48 +1825,6 @@ function formatDayDivider(ms?: number): { key: string; label: string } | null {
   return { key, label }
 }
 
-function extractTodoItems(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
-  const isTodoTool = (name: string) => /^(todo|todo_write|write_todos|update_plan|update_steps)$/i.test(name.trim())
-  for (let i = tools.length - 1; i >= 0; i--) {
-    const tool = tools[i]
-    if (!isTodoTool(tool.name) || !tool.argsText) continue
-    try {
-      const parsed = JSON.parse(tool.argsText) as Record<string, unknown>
-      const rawList = Array.isArray(parsed.todos)
-        ? parsed.todos
-        : Array.isArray(parsed.items)
-          ? parsed.items
-          : Array.isArray(parsed.steps)
-            ? parsed.steps
-            : null
-      if (!rawList || rawList.length === 0) continue
-      const mapped = rawList
-        .map((entry, idx) => {
-          if (!entry || typeof entry !== 'object') return null
-          const rec = entry as Record<string, unknown>
-          const label = String(rec.content ?? rec.title ?? rec.text ?? rec.label ?? rec.task ?? '').trim()
-          if (!label) return null
-          const rawStatus = String(rec.status ?? 'pending').toLowerCase()
-          const status: 'done' | 'running' | 'pending' =
-            rawStatus === 'completed' || rawStatus === 'done'
-              ? 'done'
-              : rawStatus === 'in_progress' || rawStatus === 'running' || rawStatus === 'active'
-                ? 'running'
-                : 'pending'
-          return {
-            id: `todo-${String(rec.id ?? idx)}`,
-            label,
-            status
-          }
-        })
-        .filter((x): x is { id: string; label: string; status: 'done' | 'running' | 'pending' } => x !== null)
-      if (mapped.length > 0) return mapped
-    } catch {
-      // Ignore partial/non-JSON argsText while streaming
-    }
-  }
-  return []
-}
 
 function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
   const tasks: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> = []

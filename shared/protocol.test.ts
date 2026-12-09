@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { acceptAvatar,
+import {  acceptAvatar,
   applyDelta,
   applyGatewayEvent,
   applySubagentEvent,
@@ -28,7 +28,7 @@ import { acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, errorText } from './protocol'
+  sourceLabel, errorText, extractTodoItems } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -521,4 +521,22 @@ test('historyFromRows keeps the reasoning of a stored assistant row', () => {
   ])
   assert.equal(transcript.messages[1].reasoning, 'Greet first.')
   assert.equal(transcript.messages[2].reasoning, undefined)
+})
+
+test('extractTodoItems reads todo_list results, prefers the full list over a merge delta', () => {
+  const tool = (over: Partial<{ name: string; argsText: string; resultText: string }>) => ({
+    id: 't1', name: 'todo_list', argsText: '', resultText: '', status: 'done' as const, ...over
+  })
+  // A merge call carries only the steps it changed; the result is the whole list.
+  const merged = extractTodoItems([tool({
+    argsText: JSON.stringify({ merge: true, todos: [{ id: 't2', content: 'Hapus A', status: 'completed' }] }),
+    resultText: JSON.stringify({ todos: [
+      { id: 't1', content: 'Tulis A', status: 'completed' },
+      { id: 't2', content: 'Hapus A', status: 'completed' },
+      { id: 't3', content: 'Hapus B', status: 'in_progress' }
+    ] })
+  })])
+  assert.deepEqual(merged.map(item => [item.id, item.status]), [['todo-t1', 'done'], ['todo-t2', 'done'], ['todo-t3', 'running']])
+  // The tool name is todo_list, not todo: it must still be recognised.
+  assert.equal(extractTodoItems([tool({ argsText: JSON.stringify({ todos: [{ content: 'x' }] }) })]).length, 1)
 })
