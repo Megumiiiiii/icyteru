@@ -1,3 +1,27 @@
+## v0.0.104
+
+### Added
+
+- **The todo / plan checklist is part of the turn.** It is read from `todo_list` (its
+  RESULT, so a merge call still shows the whole list), rendered right below that turn's
+  activity group, and stays in the transcript as history instead of popping back on the
+  next turn.
+- **Background Task reads the gateway registry** (`process.list`) while a turn streams,
+  so a process started by a script or daemon is listed with its real status; the tool-call
+  scan remains only as the fallback for a gateway that does not serve it.
+- The working phase marks are SVG icons now (sparkle, prompt arrow, pencil), and the
+  fallback that shows while text already streams says **Replying** instead of Thinking.
+
+### Fixed
+
+- The todo detector only matched names like `todo`/`update_plan`; this gateway's
+  `todo_list` produced nothing, so the checklist never appeared.
+- A finished checklist no longer reappears on every following turn.
+- The reasoning chip keeps its label width (Vivid had set 240px on the container, which
+  pushed the model and history buttons away), and its popover stays under the button.
+- The Sakuga textarea styles its own scrollbar inside its shadow root, so a long draft no
+  longer draws a hard full-height bar beside the context ring.
+
 ## v0.0.103
 
 ### Added

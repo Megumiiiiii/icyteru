@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "icyteru-desktop"
-version = "0.0.103"
+version = "0.0.104"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
