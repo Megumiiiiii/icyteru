@@ -680,10 +680,10 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const activeTodos = useMemo(() => {
     const allTools = snapshot.transcript.messages.flatMap(m => m.tools)
     const todoItems = extractTodoItems(allTools)
-    return todoItems.length > 0 && (streaming || todoItems.some(t => t.status !== 'done'))
-      ? todoItems
-      : []
-  }, [streaming, snapshot.transcript.messages])
+    // A finished checklist is history: it must not pop back on the next turn.
+    // An unfinished one persists across turns until its last step is done.
+    return todoItems.some(item => item.status !== 'done') ? todoItems : []
+  }, [snapshot.transcript.messages])
 
   // The gateway's process registry is the truth; the tool-call scan is only the
   // fallback for a gateway that does not serve process.list.
