@@ -11,7 +11,15 @@ import { autoFocusSearch } from '../shared/model-choice'
 import { Avatar } from './Avatar'
 import { HtmlPreviewBlock, Markdown, copyText, splitPreviewSegments } from './Markdown'
 import { AssistantContent } from './VividUi'
-import { getResponseStyle, RESPONSE_STYLE_EVENT, type ResponseStyle } from './presentation'
+import {
+  getLinkPreviews,
+  getMemoryUpdates,
+  getResponseStyle,
+  LINK_PREVIEWS_EVENT,
+  MEMORY_UPDATES_EVENT,
+  RESPONSE_STYLE_EVENT,
+  type ResponseStyle,
+} from './presentation'
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
@@ -489,10 +497,20 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [compressElapsed, setCompressElapsed] = useState(0)
   const sakugaOn = useSakugaEnabled()
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  const [linkPreviews, setLinkPreviewsState] = useState<boolean>(getLinkPreviews)
+  const [memoryUpdates, setMemoryUpdatesState] = useState<boolean>(getMemoryUpdates)
   useEffect(() => {
-    const sync = () => setResponseStyleState(getResponseStyle())
-    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
-    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+    const syncStyle = () => setResponseStyleState(getResponseStyle())
+    const syncLinks = () => setLinkPreviewsState(getLinkPreviews())
+    const syncMem = () => setMemoryUpdatesState(getMemoryUpdates())
+    window.addEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+    window.addEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+    window.addEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    return () => {
+      window.removeEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+      window.removeEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+      window.removeEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    }
   }, [])
 
   const [steerPending, setSteerPending] = useState<{ toolCount: number } | null>(null)
@@ -1256,6 +1274,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             showReasoning={showReasoning}
             streaming={streaming}
             responseStyle={responseStyle}
+            linkPreviews={linkPreviews}
+            memoryUpdates={memoryUpdates}
             onAsk={question => {
               setDraftValue(question)
               composer.current?.focus()
@@ -1653,25 +1673,61 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   )
 }
 
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+const MEMORY_NOTE_LINE_RE = /^\s*(?:💾\s*|Self-improvement review:|Memory updated:|Skill ['"`][^'"`]+['"`] (?:patched|updated|created))/i
+
+function stripMemoryNotes(text: string): string {
+  return text
+    .split('\n')
+    .filter(line => !MEMORY_NOTE_LINE_RE.test(line))
+    .join('\n')
+    .trim()
+}
+
+function extractPreviewLinks(text: string): Array<{ url: string; host: string; path: string }> {
+  const matches = text.match(/https:\/\/[^\s<>)\]"'`]+/g)
+  if (!matches) return []
+  const seen = new Set<string>()
+  const out: Array<{ url: string; host: string; path: string }> = []
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;:!?]+$/, '')
+    if (seen.has(cleaned)) continue
+    try {
+      const parsed = new URL(cleaned)
+      if (parsed.protocol !== 'https:') continue
+      seen.add(cleaned)
+      const path = `${parsed.pathname}${parsed.search}`.replace(/^\/$/, '')
+      out.push({ url: cleaned, host: parsed.hostname.replace(/^www\./, ''), path: path || parsed.hostname })
+      if (out.length >= 3) break
+    } catch { /* ignore */ }
+  }
+  return out
+}
+
 function formatBubbleTime(ms?: number): { short: string; full: string; iso: string } | null {
   if (!ms || !Number.isFinite(ms)) return null
   const date = new Date(ms)
   if (Number.isNaN(date.getTime())) return null
+  const day = date.getDate()
+  const month = MONTHS_SHORT[date.getMonth()]
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
+  const sameYear = date.getFullYear() === new Date().getFullYear()
   return {
-    short: `${hh}:${mm}`,
+    short: sameYear ? `${day} ${month} at ${hh}:${mm}` : `${day} ${month} ${date.getFullYear()} at ${hh}:${mm}`,
     full: date.toLocaleString(),
     iso: date.toISOString(),
   }
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, onAsk, onRetry, retryDisabled }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, onAsk, onRetry, retryDisabled }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
   streaming: boolean
   responseStyle: ResponseStyle
+  linkPreviews: boolean
+  memoryUpdates: boolean
   onAsk: (question: string) => void
   onRetry: (promptText: string) => void
   retryDisabled: boolean
@@ -1802,17 +1858,46 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                           }
                           const showAttach = hasMediaAttachments && segIdx === lastTextIdx
                           const showTime = Boolean(botTime && isLastPart && segIdx === lastTextIdx)
+                          const displayText = memoryUpdates ? seg.text : stripMemoryNotes(seg.text)
+                          if (!displayText.trim() && !showAttach) return null
+                          const links = linkPreviews && displayText.trim() ? extractPreviewLinks(displayText) : []
                           return (
                             <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
                               <MessageActions
                                 id={`${message.id}:${i}:${segIdx}`}
                                 role="assistant"
-                                text={seg.text}
+                                text={displayText}
                                 onRetry={prevUserText ? () => onRetry(prevUserText) : undefined}
                                 retryDisabled={retryDisabled}
                               />
-                              {seg.text.trim() && (
-                                <AssistantContent text={seg.text} style={responseStyle} streaming={isLiveTurn} onAsk={onAsk} />
+                              {displayText.trim() && (
+                                <AssistantContent text={displayText} style={responseStyle} streaming={isLiveTurn} onAsk={onAsk} />
+                              )}
+                              {links.length > 0 && (
+                                <div className="link-preview-list">
+                                  {links.map(link => (
+                                    <a
+                                      key={link.url}
+                                      className="link-preview-card"
+                                      href={link.url}
+                                      target="_blank"
+                                      rel="noreferrer noopener"
+                                    >
+                                      <img
+                                        className="link-preview-icon"
+                                        src={`https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(link.host)}`}
+                                        alt=""
+                                        width="16"
+                                        height="16"
+                                      />
+                                      <span className="link-preview-meta">
+                                        <strong>{link.host}</strong>
+                                        <small>{link.path}</small>
+                                      </span>
+                                      <span className="link-preview-ext" aria-hidden="true">↗</span>
+                                    </a>
+                                  ))}
+                                </div>
                               )}
                               {showAttach && media.attachments.length > 0 && (
                                 <div className="incoming-attachments">
@@ -2093,10 +2178,20 @@ function SubagentGroup({ subagents }: { subagents: SubagentProgress[] }) {
   const [open, setOpen] = useState(false)
   const sakugaOn = useSakugaEnabled()
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  const [linkPreviews, setLinkPreviewsState] = useState<boolean>(getLinkPreviews)
+  const [memoryUpdates, setMemoryUpdatesState] = useState<boolean>(getMemoryUpdates)
   useEffect(() => {
-    const sync = () => setResponseStyleState(getResponseStyle())
-    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
-    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+    const syncStyle = () => setResponseStyleState(getResponseStyle())
+    const syncLinks = () => setLinkPreviewsState(getLinkPreviews())
+    const syncMem = () => setMemoryUpdatesState(getMemoryUpdates())
+    window.addEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+    window.addEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+    window.addEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    return () => {
+      window.removeEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+      window.removeEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+      window.removeEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    }
   }, [])
   const live = subagents.filter(item => !isTerminalSubagentStatus(item.status))
   if (live.length === 0) return null
@@ -2172,10 +2267,20 @@ function QuestionCard({ question }: { question: NonNullable<Snapshot['question']
   const sendingRef = useRef(false)
   const sakugaOn = useSakugaEnabled()
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
+  const [linkPreviews, setLinkPreviewsState] = useState<boolean>(getLinkPreviews)
+  const [memoryUpdates, setMemoryUpdatesState] = useState<boolean>(getMemoryUpdates)
   useEffect(() => {
-    const sync = () => setResponseStyleState(getResponseStyle())
-    window.addEventListener(RESPONSE_STYLE_EVENT, sync)
-    return () => window.removeEventListener(RESPONSE_STYLE_EVENT, sync)
+    const syncStyle = () => setResponseStyleState(getResponseStyle())
+    const syncLinks = () => setLinkPreviewsState(getLinkPreviews())
+    const syncMem = () => setMemoryUpdatesState(getMemoryUpdates())
+    window.addEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+    window.addEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+    window.addEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    return () => {
+      window.removeEventListener(RESPONSE_STYLE_EVENT, syncStyle)
+      window.removeEventListener(LINK_PREVIEWS_EVENT, syncLinks)
+      window.removeEventListener(MEMORY_UPDATES_EVENT, syncMem)
+    }
   }, [])
   const [sakugaButton, setSakugaButton] = useState(() => sakugaOn && Boolean(customElements.get('sakuga-button')))
 

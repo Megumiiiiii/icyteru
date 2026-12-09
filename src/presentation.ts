@@ -32,11 +32,15 @@ const CHAT_LAYOUT_KEY = 'icyteru-chat-layout'
 const RESPONSE_STYLE_KEY = 'icyteru-response-style'
 const FONT_PROFILE_KEY = 'icyteru-font-profile'
 const TEXT_ZOOM_KEY = 'icyteru-text-zoom'
+const LINK_PREVIEWS_KEY = 'icyteru-link-previews'
+const MEMORY_UPDATES_KEY = 'icyteru-memory-updates'
 
 export const CHAT_LAYOUT_EVENT = 'icyteru:chat-layout'
 export const RESPONSE_STYLE_EVENT = 'icyteru:response-style'
 export const FONT_PROFILE_EVENT = 'icyteru:font-profile'
 export const TEXT_ZOOM_EVENT = 'icyteru:text-zoom'
+export const LINK_PREVIEWS_EVENT = 'icyteru:link-previews'
+export const MEMORY_UPDATES_EVENT = 'icyteru:memory-updates'
 
 export function normalizeChatLayout(value: unknown): ChatLayout {
   return value === 'user-bubble' ? 'user-bubble' : 'bubbles'
@@ -110,6 +114,28 @@ export function setTextZoom(percent: number): number {
   try { localStorage.setItem(TEXT_ZOOM_KEY, String(next)) } catch { /* ignore */ }
   document.documentElement.style.setProperty('--text-zoom', String(next / 100))
   window.dispatchEvent(new Event(TEXT_ZOOM_EVENT))
+  return next
+}
+
+export function getLinkPreviews(): boolean {
+  try { return localStorage.getItem(LINK_PREVIEWS_KEY) !== '0' } catch { return true }
+}
+
+export function setLinkPreviews(enabled: boolean): boolean {
+  const next = Boolean(enabled)
+  try { localStorage.setItem(LINK_PREVIEWS_KEY, next ? '1' : '0') } catch { /* ignore */ }
+  window.dispatchEvent(new Event(LINK_PREVIEWS_EVENT))
+  return next
+}
+
+export function getMemoryUpdates(): boolean {
+  try { return localStorage.getItem(MEMORY_UPDATES_KEY) !== '0' } catch { return true }
+}
+
+export function setMemoryUpdates(enabled: boolean): boolean {
+  const next = Boolean(enabled)
+  try { localStorage.setItem(MEMORY_UPDATES_KEY, next ? '1' : '0') } catch { /* ignore */ }
+  window.dispatchEvent(new Event(MEMORY_UPDATES_EVENT))
   return next
 }
 

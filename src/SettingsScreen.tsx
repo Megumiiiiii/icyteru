@@ -16,10 +16,14 @@ import {
   TEXT_ZOOM_PRESETS,
   getChatLayout,
   getFontProfile,
+  getLinkPreviews,
+  getMemoryUpdates,
   getResponseStyle,
   getTextZoom,
   setChatLayout,
   setFontProfile,
+  setLinkPreviews,
+  setMemoryUpdates,
   setResponseStyle,
   setTextZoom,
   type ChatLayout,
@@ -56,6 +60,8 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
   const [fontProfile, setFontProfileState] = useState<FontProfile>(getFontProfile)
   const [textZoom, setTextZoomState] = useState<number>(getTextZoom)
+  const [linkPreviews, setLinkPreviewsState] = useState<boolean>(getLinkPreviews)
+  const [memoryUpdates, setMemoryUpdatesState] = useState<boolean>(getMemoryUpdates)
   const [liquidTint, setLiquidTint] = useState(() => {
     try {
       const raw = Number(localStorage.getItem('icyteru-liquid-tint'))
@@ -522,6 +528,46 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
                 value={textZoom}
                 onChange={event => setTextZoomState(setTextZoom(Number(event.target.value)))}
               />
+            </div>
+          </div>
+          <div className="appearance-toggles">
+            <div className="toggle-row">
+              <div className="toggle-info">
+                <span className="toggle-icon" aria-hidden="true">🔗</span>
+                <div>
+                  <strong>Link previews</strong>
+                  <small>Shows a preview card for each web page a reply links to.</small>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={linkPreviews}
+                aria-label="Link previews"
+                className={`toggle-switch${linkPreviews ? ' on' : ''}`}
+                onClick={() => setLinkPreviewsState(setLinkPreviews(!linkPreviews))}
+              >
+                <span className="toggle-thumb" />
+              </button>
+            </div>
+            <div className="toggle-row">
+              <div className="toggle-info">
+                <span className="toggle-icon" aria-hidden="true">🧠</span>
+                <div>
+                  <strong>Memory updates</strong>
+                  <small>A note when Hermes updates its memory or skills after a turn.</small>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={memoryUpdates}
+                aria-label="Memory updates"
+                className={`toggle-switch${memoryUpdates ? ' on' : ''}`}
+                onClick={() => setMemoryUpdatesState(setMemoryUpdates(!memoryUpdates))}
+              >
+                <span className="toggle-thumb" />
+              </button>
             </div>
           </div>
           <div className="appearance-row-2">
