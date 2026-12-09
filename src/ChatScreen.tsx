@@ -681,12 +681,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (!streaming) return []
     const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
     const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
+    const todoItems = extractTodoItems(turnTools)
     return [
-      ...turnTools.map(t => ({
-        id: `tool-${t.id}`,
-        label: t.name.replace(/_/g, ' '),
-        status: (t.status === 'running' ? 'running' : 'done') as 'done' | 'running' | 'pending'
-      })),
+      ...todoItems,
       ...snapshot.subagents.map(s => ({
         id: `sub-${s.id}`,
         label: s.goal || 'Background task',
@@ -1786,6 +1783,49 @@ function formatDayDivider(ms?: number): { key: string; label: string } | null {
   return { key, label }
 }
 
+function extractTodoItems(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
+  const isTodoTool = (name: string) => /^(todo|todo_write|write_todos|update_plan|update_steps)$/i.test(name.trim())
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const tool = tools[i]
+    if (!isTodoTool(tool.name) || !tool.argsText) continue
+    try {
+      const parsed = JSON.parse(tool.argsText) as Record<string, unknown>
+      const rawList = Array.isArray(parsed.todos)
+        ? parsed.todos
+        : Array.isArray(parsed.items)
+          ? parsed.items
+          : Array.isArray(parsed.steps)
+            ? parsed.steps
+            : null
+      if (!rawList || rawList.length === 0) continue
+      const mapped = rawList
+        .map((entry, idx) => {
+          if (!entry || typeof entry !== 'object') return null
+          const rec = entry as Record<string, unknown>
+          const label = String(rec.content ?? rec.title ?? rec.text ?? rec.label ?? rec.task ?? '').trim()
+          if (!label) return null
+          const rawStatus = String(rec.status ?? 'pending').toLowerCase()
+          const status: 'done' | 'running' | 'pending' =
+            rawStatus === 'completed' || rawStatus === 'done'
+              ? 'done'
+              : rawStatus === 'in_progress' || rawStatus === 'running' || rawStatus === 'active'
+                ? 'running'
+                : 'pending'
+          return {
+            id: `todo-${String(rec.id ?? idx)}`,
+            label,
+            status
+          }
+        })
+        .filter((x): x is { id: string; label: string; status: 'done' | 'running' | 'pending' } => x !== null)
+      if (mapped.length > 0) return mapped
+    } catch {
+      // Ignore partial/non-JSON argsText while streaming
+    }
+  }
+  return []
+}
+
 function LiveProgressCard({ items, statusLabel, startedAt }: {
   items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
   statusLabel: string
@@ -1802,7 +1842,7 @@ function LiveProgressCard({ items, statusLabel, startedAt }: {
   }, [startedAt])
 
   const doneCount = items.filter(i => i.status === 'done').length
-  const current = items.find(i => i.status === 'running') ?? items[items.length - 1]
+  const current = items.find(i => i.status === 'running') ?? items.find(i => i.status === 'pending') ?? items[items.length - 1]
   const currentIdx = Math.min(items.length, doneCount + (items.some(i => i.status === 'running') ? 1 : 0))
   const elapsedText = elapsed >= 60 ? `${Math.floor(elapsed / 60)} min` : `${elapsed}s`
 
@@ -1815,11 +1855,17 @@ function LiveProgressCard({ items, statusLabel, startedAt }: {
       <div className="live-progress-card">
         <button type="button" className="live-progress-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           <span className="live-progress-title">
+            <svg className="live-progress-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.4" opacity="0.7" />
+              <path d="M8 4.6v3.6l2.3 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             <span className="live-progress-count">{currentIdx} of {items.length}</span>
             <span className="live-progress-sep">·</span>
             <strong>{current?.label || statusLabel}</strong>
           </span>
-          <span className="live-progress-chevron" aria-hidden="true">{open ? '⌄' : '›'}</span>
+          <svg className={`live-progress-chevron${open ? ' open' : ''}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 6.25 8 9.75l3.5-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
         {open && (
           <ul className="live-progress-list">

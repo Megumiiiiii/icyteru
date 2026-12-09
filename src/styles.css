@@ -4506,9 +4506,13 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
 }
 .live-progress-title {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.live-progress-icon {
+  color: var(--muted);
+  flex: none;
 }
 .live-progress-title strong {
   overflow: hidden;
@@ -4520,6 +4524,13 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
 .live-progress-chevron {
   color: var(--muted);
   flex: none;
+}
+.live-progress-chevron {
+  transition: transform 0.16s ease;
+  transform: rotate(-90deg);
+}
+.live-progress-chevron.open {
+  transform: rotate(0deg);
 }
 .live-progress-list {
   list-style: none;
