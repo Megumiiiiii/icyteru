@@ -4561,6 +4561,27 @@ html.app-hidden *::after {
   -webkit-backdrop-filter: none !important;
 }
 
+/* ── Subtle tok/s readout below composer (zero textarea shift) ────────────── */
+.composer-tok-line {
+  width: min(760px, calc(100% - 28px));
+  margin: -6px auto 6px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  opacity: 0.82;
+  user-select: none;
+}
+.composer-tok-line svg {
+  color: var(--accent);
+  flex: none;
+}
+
 .font-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

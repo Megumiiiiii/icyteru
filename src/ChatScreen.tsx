@@ -1570,12 +1570,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             >
               <Paperclip />
             </button>
-            {showTokensPerSecond && (
-              <span className="tok-pill" title="Live output speed" aria-label="Tokens per second">
-                <span className="tok-emoji" aria-hidden="true">⌨️</span>
-                {`${snapshot.tokensPerSecond} Tok/s`}
-              </span>
-            )}
           </div>
           <div className="composer-field">
             {contextPct > 0 && (
@@ -1661,6 +1655,14 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             ? <button className="solid" onClick={() => void window.icyteru.interrupt()} type="button">Stop</button>
             : <button className="solid" disabled={snapshot.phase !== 'ready' || sending || (!hasDraft && files.length === 0)} type="submit">Send</button>}
         </form>
+        {showTokensPerSecond && (
+          <div className="composer-tok-line" title="Live output speed" aria-label="Tokens per second">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+            </svg>
+            <span>{`${snapshot.tokensPerSecond} tok/s`}</span>
+          </div>
+        )}
         {desktopPreview && !showDesktopPreview && (
           <button className="preview-reopen" type="button" onClick={() => setDismissedPreview('')}>
             <span aria-hidden="true">▣</span> Preview: {desktopPreview.label}
