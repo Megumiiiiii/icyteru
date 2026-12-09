@@ -4551,6 +4551,16 @@ html[data-chat-layout="user-bubble"] .bubble.assistant .bubble-time {
   flex: none;
 }
 
+/* ── Low-power tray/background mode: pause animations & GPU blur while hidden */
+html.app-hidden *,
+html.app-hidden *::before,
+html.app-hidden *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .font-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

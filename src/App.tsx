@@ -23,7 +23,7 @@ import { GalaxyBackdrop } from './GalaxyBackdrop'
 import { SeaBackdrop } from './SeaBackdrop'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
-import { ago, isRecent } from './time'
+import { isRecent } from './time'
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 
@@ -41,6 +41,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   })
   const [leftTitle, setLeftTitle] = useState(() => localStorage.getItem('icyteru-left-title') || 'Agents')
   const [homeOpen, setHomeOpen] = useState(false)
+  const [appHidden, setAppHidden] = useState(() => typeof document !== 'undefined' && document.hidden)
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null)
   const [muted, setMuted] = useState(() => {
     try {
@@ -233,6 +234,20 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   }, [])
 
   useEffect(() => {
+    const syncVisibility = () => {
+      const hidden = document.hidden
+      setAppHidden(hidden)
+      document.documentElement.classList.toggle('app-hidden', hidden)
+    }
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
+      document.documentElement.classList.remove('app-hidden')
+    }
+  }, [])
+
+  useEffect(() => {
     const openFromNotification = () => setPhoneView('chat')
     window.addEventListener('icyteru:open-session', openFromNotification)
     return () => window.removeEventListener('icyteru:open-session', openFromNotification)
@@ -315,11 +330,11 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   return (
     <>
       <div className="sky" aria-hidden="true">
-        {mode === 'dark' && !image && <Starfield />}
-        {mode === 'sakura' && !image && <SakuraPetals />}
-        {mode === 'antartika' && !image && <Snowflakes />}
-        {mode === 'galaxy' && !image && <GalaxyBackdrop />}
-        {mode === 'sea' && !image && <SeaBackdrop />}
+        {!appHidden && mode === 'dark' && !image && <Starfield />}
+        {!appHidden && mode === 'sakura' && !image && <SakuraPetals />}
+        {!appHidden && mode === 'antartika' && !image && <Snowflakes />}
+        {!appHidden && mode === 'galaxy' && !image && <GalaxyBackdrop />}
+        {!appHidden && mode === 'sea' && !image && <SeaBackdrop />}
         {image && <div className="sky-photo" style={{ backgroundImage: `url("${image}")` }} />}
         <div className="sky-dim" />
       </div>
@@ -622,16 +637,11 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
             ? snapshot.transcript.messages.flatMap(m => m.tools).find(t => t.status === 'running')
             : undefined
           const isWorking = selected && (snapshot.transcript.streaming || Boolean(activeTool))
-          const statusText = needsApproval
+          const liveNote = needsApproval
             ? 'Waiting for your approval'
             : isWorking
               ? (activeTool ? `Running ${activeTool.name}…` : 'Thinking…')
-              : selected && snapshot.sessions[0]?.preview
-                ? snapshot.sessions[0].preview
-                : profile.lastActive
-                  ? 'Ready'
-                  : 'No messages yet'
-          const statusClass = needsApproval ? 'bot-sub approval' : isWorking ? 'bot-sub live' : 'bot-sub'
+              : ''
           return (
             <div className={selected ? 'bot-row active' : 'bot-row'} key={`${profile.gatewayId}:${profile.name}`}>
               <button
@@ -646,14 +656,13 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
               >
                 <Avatar label={profile.label} initial={profile.initial} src={profile.avatar} />
                 <span className="bot-copy">
-                  <span className="bot-name-row">
-                    <span className="bot-name">
-                      <i className={online ? 'presence live' : 'presence'} />
-                      {profile.label}
-                    </span>
-                    {profile.lastActive && <time className="bot-time">{ago(profile.lastActive)}</time>}
+                  <span className="bot-name">
+                    <i className={online ? 'presence live' : 'presence'} />
+                    {profile.label}
                   </span>
-                  <span className={statusClass}>{statusText}</span>
+                  {liveNote && (
+                    <span className={needsApproval ? 'bot-sub approval' : 'bot-sub live'}>{liveNote}</span>
+                  )}
                 </span>
               </button>
               <button
