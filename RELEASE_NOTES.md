@@ -1,3 +1,32 @@
+## v0.0.105
+
+### Added
+
+- **One activity group per assistant message.** Thought and tool rows interleave
+  between the reply bubbles instead of folding a whole turn into one card.
+- **Tool rows say what ran**: the real command, `file:line`, search query or path,
+  each with its own glyph (terminal, file, files, search, globe, eye, brain, clock,
+  question, image, checklist, tools).
+- **A file edit shows `+N −M`** line counts, read from its unified diff.
+- **Prompt cache in Session Info**: an SVG thermometer whose mercury follows the
+  time left in the tier, with the tier and tokens read from cache.
+- **Inline media in the user bubble**: `@image:` / `@file:` refs (and a
+  `<konteks>` wrapper) render as attachments instead of raw text.
+
+### Fixed
+
+- **A reopened chat names each tool call again.** The call's arguments live in the
+  assistant row's `tool_calls`, not on the tool row, so history showed output only;
+  they are indexed now (the stored JSON string form included). On real rows:
+  93/93 tools carry their args.
+- **The newest todo card no longer vanishes.** Its list is retained client-side
+  and redrawn only when the message that carried it left the loaded page; older
+  turns keep their own cards as history, and a live card still updates in place.
+- **Send now from the queue shows the steer card** when the message was steered.
+- The streaming fallback says **Typing**, not Replying.
+- Session Info and the Link previews / Memory updates toggles use SVG glyphs
+  instead of emoji.
+
 ## v0.0.104
 
 ### Added
