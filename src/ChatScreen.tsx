@@ -720,7 +720,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
-  const phaseEmoji = toolRunning ? (writingTool ? '✍️' : '⚔️') : '🔮'
+  const phaseIcon: PhaseKind = toolRunning ? (writingTool ? 'writing' : 'working') : 'thinking'
   // The chat line names the phase only: the sidebar row already says which tool
   // is running ("Using terminal…"), and doubling it read as "Using Ran command".
   const phaseLabel = toolRunning ? (writingTool ? 'Writing file' : 'Working') : 'Thinking'
@@ -1365,8 +1365,16 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           )}
           {streaming && !hasLiveProgress && (
             thinking || toolRunning
-              ? <WorkingPhase startedAt={phaseStartedAt} emoji={phaseEmoji} label={phaseLabel} />
-              : <p className="working">{phaseLabel}…</p>
+              ? <WorkingPhase startedAt={phaseStartedAt} icon={phaseIcon} label={phaseLabel} />
+              : (
+                <p className="working">
+                  <span className="working-emoji" aria-hidden="true"><PhaseIcon kind="replying" /></span>
+                  <span>
+                    Replying
+                    <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
+                  </span>
+                </p>
+              )
           )}
         </div>
         {!atBottom && (
@@ -2213,7 +2221,48 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   )
 })
 
-function WorkingPhase({ startedAt, emoji, label }: { startedAt: number | null; emoji: string; label: string }) {
+type PhaseKind = 'thinking' | 'working' | 'writing' | 'replying'
+
+/** The phase marks as SVGs: emoji rendered differently on every platform. */
+function PhaseIcon({ kind }: { kind: PhaseKind }) {
+  const common = {
+    width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 1.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true
+  }
+  if (kind === 'thinking') {
+    return (
+      <svg {...common}>
+        <path d="M7.4 1.9 8.7 5.5l3.6 1.3-3.6 1.3-1.3 3.6-1.3-3.6L2.5 6.8l3.6-1.3 1.3-3.6Z" />
+        <path d="M12.6 10.9l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5Z" />
+      </svg>
+    )
+  }
+  if (kind === 'writing') {
+    return (
+      <svg {...common}>
+        <path d="M10.8 2.4 13.6 5.2 5.9 12.9l-3.4.6.6-3.4Z" />
+        <path d="M9.4 3.8l2.8 2.8" />
+      </svg>
+    )
+  }
+  if (kind === 'working') {
+    return (
+      <svg {...common}>
+        <path d="M5.6 3.1 2.7 6l2.9 2.9" />
+        <path d="M2.7 6h6.1c2.6 0 4.2 1.6 4.6 4.1" />
+        <circle cx="13.6" cy="11.9" r="1.2" />
+      </svg>
+    )
+  }
+  return (
+    <svg {...common}>
+      <path d="M2.6 3.6h10.8v6.6H6.4L3.7 12.6v-2.4H2.6Z" />
+      <path d="M5 6.3h6M5 8.4h4" />
+    </svg>
+  )
+}
+
+function WorkingPhase({ startedAt, icon, label }: { startedAt: number | null; icon: PhaseKind; label: string }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!startedAt) return
@@ -2224,7 +2273,7 @@ function WorkingPhase({ startedAt, emoji, label }: { startedAt: number | null; e
   const seconds = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
   return (
     <p className="working">
-      <span className="working-emoji" aria-hidden="true">{emoji}</span>
+      <span className="working-emoji" aria-hidden="true"><PhaseIcon kind={icon} /></span>
       <span>
         {label}
         <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
