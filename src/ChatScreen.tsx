@@ -867,6 +867,33 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     }
     if (event.key !== 'Enter' || event.shiftKey || isAndroid) return
     event.preventDefault()
+    if (streaming && draftRef.current.trim()) {
+      const text = draftRef.current.trim()
+      if (event.ctrlKey || event.metaKey) {
+        setDraftValue('')
+        setSending(true)
+        setNotice('')
+        void window.icyteru.steer(text)
+          .then(note => {
+            if (/^Steered|^Steer sent/.test(note)) beginSteer(note)
+            else if (note !== 'not_running') setNotice(note)
+          })
+          .catch(error => {
+            if (!draftRef.current) setDraftValue(text)
+            setNotice(errorText(error, 'Steer failed.'))
+          })
+          .finally(() => setSending(false))
+        return
+      }
+      const pendingFiles = files
+      setDraftValue('')
+      setFiles([])
+      void window.icyteru.queue(text, pendingFiles).catch(error => {
+        if (!draftRef.current) setDraftValue(text)
+        setNotice(error instanceof Error ? error.message : 'Could not queue the message.')
+      })
+      return
+    }
     // Enter submits without a click, so the send button's burst has to be played here.
     const form = event.currentTarget.closest('form')
     playSendEffect(form?.querySelector('button[type="submit"]') ?? null)
@@ -1457,6 +1484,24 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             )}
           </div>
         )}
+        {streaming && (() => {
+          const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
+          const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
+          const items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> = [
+            ...turnTools.map(t => ({
+              id: `tool-${t.id}`,
+              label: t.name.replace(/_/g, ' '),
+              status: (t.status === 'running' ? 'running' : 'done') as 'done' | 'running' | 'pending'
+            })),
+            ...snapshot.subagents.map(s => ({
+              id: `sub-${s.id}`,
+              label: s.goal || 'Background task',
+              status: (isTerminalSubagentStatus(s.status) ? 'done' : 'running') as 'done' | 'running' | 'pending'
+            }))
+          ]
+          if (items.length === 0) return null
+          return <LiveProgressCard items={items} statusLabel={phaseLabel} startedAt={phaseStartedAt} />
+        })()}
         {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
           <div className="long-session-notice" role="status">
             <span>Context is at <strong>{Math.round(contextPct)}%</strong> — compress older turns to keep replies sharp.</span>
@@ -1549,7 +1594,13 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                 // field chrome, so the element must not draw a card of its own.
                 data-plain=""
                 data-liquid={contextPct > 0 ? '' : undefined}
-                placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
+                placeholder={
+                  snapshot.phase !== 'ready'
+                    ? 'Connect to Hermes to send a message'
+                    : streaming
+                      ? `Message ${snapshot.profileName}: ↵ queues it, Ctrl+↵ steers it in`
+                      : `Message ${snapshot.profileName}`
+                }
                 disabled={snapshot.phase !== 'ready'}
                 rows={1}
                 label={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Message'}
@@ -1561,7 +1612,13 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               <textarea
                 ref={composer}
                 defaultValue=""
-                placeholder={snapshot.phase === 'ready' ? `Message ${snapshot.profileName}` : 'Connect to Hermes to send a message'}
+                placeholder={
+                  snapshot.phase !== 'ready'
+                    ? 'Connect to Hermes to send a message'
+                    : streaming
+                      ? `Message ${snapshot.profileName}: ↵ queues it, Ctrl+↵ steers it in`
+                      : `Message ${snapshot.profileName}`
+                }
                 disabled={snapshot.phase !== 'ready'}
                 rows={1}
                 onInput={event => syncDraftFromDom(event.currentTarget.value)}
@@ -1704,6 +1761,77 @@ function extractPreviewLinks(text: string): Array<{ url: string; host: string; p
   return out
 }
 
+function formatDayDivider(ms?: number): { key: string; label: string } | null {
+  if (!ms || !Number.isFinite(ms)) return null
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return null
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+  const now = new Date()
+  const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`
+  const yest = new Date(now)
+  yest.setDate(now.getDate() - 1)
+  const yestKey = `${yest.getFullYear()}-${yest.getMonth()}-${yest.getDate()}`
+  if (key === todayKey) return { key, label: 'Today' }
+  if (key === yestKey) return { key, label: 'Yesterday' }
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const label = sameYear
+    ? `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`
+    : `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]} ${date.getFullYear()}`
+  return { key, label }
+}
+
+function LiveProgressCard({ items, statusLabel, startedAt }: {
+  items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
+  statusLabel: string
+  startedAt: number | null
+}) {
+  const [open, setOpen] = useState(true)
+  const [elapsed, setElapsed] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0)
+  useEffect(() => {
+    if (!startedAt) return
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+
+  const doneCount = items.filter(i => i.status === 'done').length
+  const current = items.find(i => i.status === 'running') ?? items[items.length - 1]
+  const currentIdx = Math.min(items.length, doneCount + (items.some(i => i.status === 'running') ? 1 : 0))
+  const elapsedText = elapsed >= 60 ? `${Math.floor(elapsed / 60)} min` : `${elapsed}s`
+
+  return (
+    <div className="live-progress-wrap">
+      <div className="live-progress-status">
+        <span className="live-progress-dot" aria-hidden="true" />
+        <span>{statusLabel}{startedAt ? ` · ${elapsedText}` : ''}</span>
+      </div>
+      <div className="live-progress-card">
+        <button type="button" className="live-progress-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <span className="live-progress-title">
+            <span className="live-progress-count">{currentIdx} of {items.length}</span>
+            <span className="live-progress-sep">·</span>
+            <strong>{current?.label || statusLabel}</strong>
+          </span>
+          <span className="live-progress-chevron" aria-hidden="true">{open ? '⌄' : '›'}</span>
+        </button>
+        {open && (
+          <ul className="live-progress-list">
+            {items.map(item => (
+              <li key={item.id} className={`live-progress-item ${item.status}`}>
+                <span className="live-progress-mark" aria-hidden="true">
+                  {item.status === 'done' ? '✓' : item.status === 'running' ? '•' : '○'}
+                </span>
+                <span>{item.label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function formatBubbleTime(ms?: number): { short: string; full: string; iso: string } | null {
   if (!ms || !Number.isFinite(ms)) return null
   const date = new Date(ms)
@@ -1754,9 +1882,16 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
     }
   }
 
+  let lastDayKey = ''
+
   return (
     <>
       {turns.map((turn, turnIdx) => {
+        const turnTs = turn.kind === 'user' ? turn.message.timestamp : turn.messages[0]?.timestamp
+        const day = formatDayDivider(turnTs)
+        const showDay = Boolean(day && day.key !== lastDayKey)
+        if (day) lastDayKey = day.key
+
         if (turn.kind === 'user') {
           const message = turn.message
           const media = splitMedia(message.text)
@@ -1765,6 +1900,9 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           if (!media.text.trim() && !hasAttach && !message.error) return null
           return (
             <Fragment key={message.id}>
+              {showDay && day && (
+                <div className="date-divider" role="separator"><span>{day.label}</span></div>
+              )}
               {(media.text.trim() || hasAttach) && (
                 <article className="bubble user">
                   <MessageActions

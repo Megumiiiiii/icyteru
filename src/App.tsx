@@ -23,7 +23,7 @@ import { GalaxyBackdrop } from './GalaxyBackdrop'
 import { SeaBackdrop } from './SeaBackdrop'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
-import { isRecent } from './time'
+import { ago, isRecent } from './time'
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 
@@ -615,6 +615,23 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
         {visibleProfiles.map(profile => {
           const selected = profile.gatewayId === snapshot.activeGatewayId && profile.name === snapshot.activeProfile
           const online = selected || isRecent(profile.lastActive)
+          const needsApproval = selected && Boolean(
+            snapshot.question || snapshot.remoteApprovals.length > 0 || snapshot.remoteClarifies.length > 0
+          )
+          const activeTool = selected
+            ? snapshot.transcript.messages.flatMap(m => m.tools).find(t => t.status === 'running')
+            : undefined
+          const isWorking = selected && (snapshot.transcript.streaming || Boolean(activeTool))
+          const statusText = needsApproval
+            ? 'Waiting for your approval'
+            : isWorking
+              ? (activeTool ? `Running ${activeTool.name}…` : 'Thinking…')
+              : selected && snapshot.sessions[0]?.preview
+                ? snapshot.sessions[0].preview
+                : profile.lastActive
+                  ? 'Ready'
+                  : 'No messages yet'
+          const statusClass = needsApproval ? 'bot-sub approval' : isWorking ? 'bot-sub live' : 'bot-sub'
           return (
             <div className={selected ? 'bot-row active' : 'bot-row'} key={`${profile.gatewayId}:${profile.name}`}>
               <button
@@ -629,10 +646,14 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
               >
                 <Avatar label={profile.label} initial={profile.initial} src={profile.avatar} />
                 <span className="bot-copy">
-                  <span className="bot-name">
-                    <i className={online ? 'presence live' : 'presence'} />
-                    {profile.label}
+                  <span className="bot-name-row">
+                    <span className="bot-name">
+                      <i className={online ? 'presence live' : 'presence'} />
+                      {profile.label}
+                    </span>
+                    {profile.lastActive && <time className="bot-time">{ago(profile.lastActive)}</time>}
                   </span>
+                  <span className={statusClass}>{statusText}</span>
                 </span>
               </button>
               <button
