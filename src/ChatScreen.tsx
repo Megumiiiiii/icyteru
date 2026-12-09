@@ -677,13 +677,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (thinking) setThinkingStartedAt(current => current ?? Date.now())
     else setThinkingStartedAt(null)
   }, [thinking])
-  const activeTodos = useMemo(() => {
-    const allTools = snapshot.transcript.messages.flatMap(m => m.tools)
-    const todoItems = extractTodoItems(allTools)
-    // A finished checklist is history: it must not pop back on the next turn.
-    // An unfinished one persists across turns until its last step is done.
-    return todoItems.some(item => item.status !== 'done') ? todoItems : []
-  }, [snapshot.transcript.messages])
 
   // The gateway's process registry is the truth; the tool-call scan is only the
   // fallback for a gateway that does not serve process.list.
@@ -716,7 +709,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     return extractBackgroundTasks(turnTools)
   }, [streaming, registryTasks, snapshot.transcript.messages])
 
-  const hasLiveProgress = activeTodos.length > 0 || bgTasks.length > 0
+  const hasLiveProgress = bgTasks.length > 0
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
@@ -1354,15 +1347,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
           />
           <SubagentGroup subagents={snapshot.subagents} />
-          {activeTodos.length > 0 && (
-            <LiveProgressCard
-              items={activeTodos}
-              statusLabel={phaseLabel}
-              startedAt={phaseStartedAt}
-              streaming={streaming}
-              inChat
-            />
-          )}
           {streaming && !hasLiveProgress && (
             thinking || toolRunning
               ? <WorkingPhase startedAt={phaseStartedAt} icon={phaseIcon} label={phaseLabel} />
@@ -1550,7 +1534,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             title="Background Task"
             statusLabel={phaseLabel}
             startedAt={phaseStartedAt}
-            streaming={streaming && activeTodos.length === 0}
+            streaming={streaming}
           />
         )}
         {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
@@ -2087,7 +2071,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           <Fragment key={firstMsgId}>
             {(turnTools.length > 0 || turnReasoning.length > 0) && (
               <div className="tool-standalone">
-                <ToolGroup tools={turnTools} reasoning={turnReasoning} showReasoning={showReasoning} live={isLiveTurn} />
+                <ToolGroup tools={turnTools} reasoning={turnReasoning} todos={extractTodoItems(turnTools)} showReasoning={showReasoning} live={isLiveTurn} />
               </div>
             )}
             {turn.messages.map((message, msgIdx) => {
@@ -2325,18 +2309,24 @@ function toolPreviewText(tool: ToolCall): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 110)
 }
 
-function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false }: { tools: ToolCall[]; reasoning?: ReasoningStep[]; showReasoning?: boolean; live?: boolean }) {
-  const [open, setOpen] = useState(() => live && showReasoning && reasoning.length > 0)
+function ToolGroup({ tools, reasoning = [], todos = [], showReasoning = false, live = false }: {
+  tools: ToolCall[]
+  reasoning?: ReasoningStep[]
+  todos?: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
+  showReasoning?: boolean
+  live?: boolean
+}) {
+  const [open, setOpen] = useState(() => todos.length > 0 || (live && showReasoning && reasoning.length > 0))
   const caretTouched = useRef(false)
   const prevLive = useRef(live)
   useEffect(() => {
-    if (live && showReasoning && reasoning.length > 0 && !caretTouched.current) {
+    if (!caretTouched.current && (todos.length > 0 || (live && showReasoning && reasoning.length > 0))) {
       setOpen(true)
     } else if (prevLive.current && !live && !caretTouched.current) {
       setOpen(false)
     }
     prevLive.current = live
-  }, [live, showReasoning, reasoning.length])
+  }, [live, showReasoning, reasoning.length, todos.length])
   const [now, setNow] = useState(() => Date.now())
   const running = live || tools.some(tool => tool.status === 'running')
   useEffect(() => {
@@ -2374,9 +2364,33 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false 
       </button>
       {open && (
         <div className="tool-list">
+          {todos.length > 0 && <TodoChecklist todos={todos} />}
           {rows}
         </div>
       )}
+    </div>
+  )
+}
+
+function TodoChecklist({ todos }: { todos: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> }) {
+  const done = todos.filter(item => item.status === 'done').length
+  const current = todos.find(item => item.status === 'running') ?? todos.find(item => item.status === 'pending')
+  return (
+    <div className="tool-todo">
+      <div className="tool-todo-head">
+        <strong>{done} of {todos.length}</strong>
+        {current && <span className="tool-todo-current">· {current.label}</span>}
+      </div>
+      <ul className="tool-todo-list">
+        {todos.map(item => (
+          <li key={item.id} className={`tool-todo-item ${item.status}`}>
+            <span className="tool-todo-mark" aria-hidden="true">
+              {item.status === 'done' ? '✓' : item.status === 'running' ? <span className="tool-status running" /> : '○'}
+            </span>
+            <span>{item.label}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
