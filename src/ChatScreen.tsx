@@ -681,16 +681,11 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (!streaming) return []
     const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
     const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
-    const todoItems = extractTodoItems(turnTools)
     return [
-      ...todoItems,
-      ...snapshot.subagents.map(s => ({
-        id: `sub-${s.id}`,
-        label: s.goal || 'Background task',
-        status: (isTerminalSubagentStatus(s.status) ? 'done' : 'running') as 'done' | 'running' | 'pending'
-      }))
+      ...extractTodoItems(turnTools),
+      ...extractBackgroundTasks(turnTools)
     ]
-  }, [streaming, snapshot.transcript.messages, snapshot.subagents])
+  }, [streaming, snapshot.transcript.messages])
   const hasLiveProgress = liveProgressItems.length > 0
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
@@ -1824,6 +1819,48 @@ function extractTodoItems(tools: ToolCall[]): Array<{ id: string; label: string;
     }
   }
   return []
+}
+
+function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
+  const tasks: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> = []
+  const killedIds = new Set<string>()
+  for (const tool of tools) {
+    if (!tool.argsText) continue
+    try {
+      const parsed = JSON.parse(tool.argsText) as Record<string, unknown>
+      if (/^(process|process_manage)$/i.test(tool.name.trim())) {
+        const action = String(parsed.action ?? '').toLowerCase()
+        const sid = String(parsed.session_id ?? parsed.id ?? '')
+        if (sid && (action === 'kill' || action === 'stop' || action === 'terminate')) {
+          killedIds.add(sid)
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const tool of tools) {
+    if (!tool.argsText) continue
+    try {
+      const parsed = JSON.parse(tool.argsText) as Record<string, unknown>
+      const isBgTerminal = /^(terminal|run_command|bash|shell)$/i.test(tool.name.trim()) && parsed.background === true
+      const isBgProcess = /^(process|process_manage)$/i.test(tool.name.trim()) && /^(start|spawn|poll|wait|log)$/i.test(String(parsed.action ?? ''))
+      if (!isBgTerminal && !isBgProcess) continue
+      const sid = String(parsed.session_id ?? parsed.id ?? '')
+      if (sid && killedIds.has(sid)) continue
+      const cmd = String(parsed.command ?? parsed.cmd ?? parsed.action ?? tool.name).trim()
+      const shortCmd = cmd.length > 64 ? `${cmd.slice(0, 61)}…` : cmd
+      const done = tool.status === 'done' && /exited|completed|finished|stopped/i.test(tool.resultText || '')
+      tasks.push({
+        id: `bg-${sid || tool.id}`,
+        label: shortCmd || 'Background task',
+        status: done ? 'done' : 'running'
+      })
+    } catch {
+      // ignore
+    }
+  }
+  return tasks
 }
 
 function LiveProgressCard({ items, statusLabel, startedAt }: {
