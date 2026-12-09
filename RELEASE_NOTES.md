@@ -1,3 +1,27 @@
+## v0.0.103
+
+### Added
+
+- **Icy's Pixel House**: a home screen with a pixel house, animated chibi sprites
+  inspired by Ineffa, a Life Log tab and a small Tetris minigame.
+- **Sidebar live agent status** with date dividers, plus a live progress checklist card
+  for the running turn.
+- **Ctrl+Enter steers** the running turn from the composer.
+- Bubble timestamps carry the date, and Appearance gained **Link previews** and
+  **Memory updates** toggles.
+
+### Fixed
+
+- The tok/s readout moved below the composer with a crisp SVG bolt, so the textarea no
+  longer shifts when it appears.
+- The duplicate "working" indicator is hidden while the live progress card shows.
+- Sidebar footer icons sit in a tight 2×2 grid, left-aligned, with hover labels that no
+  longer clip.
+- The reasoning icon follows the theme's ink colour and lines up with the pin icon.
+- Copy and retry actions for a user bubble sit horizontally below it.
+- Animations and GPU blur pause while the window is in the tray, and agent rows are
+  cleaned up.
+
 ## v0.0.102
 
 ### Added
