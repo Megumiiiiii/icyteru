@@ -1130,7 +1130,16 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   z-index: 3;
 }
 .bubble.assistant .msg-actions { right: -26px; align-items: flex-start; }
-.bubble.user .msg-actions { left: -26px; align-items: flex-end; }
+.bubble.user { margin-bottom: 34px; }
+.bubble.user .msg-actions {
+  left: auto;
+  right: 4px;
+  top: calc(100% + 4px);
+  transform: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
 .bubble:hover .msg-actions,
 .msg-actions:hover,
 .bubble:focus-within .msg-actions { opacity: 1; }
