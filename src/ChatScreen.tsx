@@ -2284,7 +2284,7 @@ function CacheMeter({ warmUntil, tier, confidence, warmingOff = false, readToken
       className={`session-cache${warmingOff ? ' off' : ''}`}
       title={`Prompt cache window · tier ${tier || 'unknown'} · confidence ${confidence || 'unknown'}`}
     >
-      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M6.6 2.4a1.4 1.4 0 0 1 2.8 0v6.2a2.7 2.7 0 1 1-2.8 0Z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
         <rect x="7.25" y={mercuryTop} width="1.5" height={mercuryBottom - mercuryTop + 0.6} rx="0.75" fill="currentColor" />
         <circle cx="8" cy="12.1" r="1.6" fill="currentColor" />
