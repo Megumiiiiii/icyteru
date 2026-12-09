@@ -678,13 +678,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     else setThinkingStartedAt(null)
   }, [thinking])
   const liveProgressItems = useMemo(() => {
-    if (!streaming) return []
-    const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
-    const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
-    return [
-      ...extractTodoItems(turnTools),
-      ...extractBackgroundTasks(turnTools)
-    ]
+    const allTools = snapshot.transcript.messages.flatMap(m => m.tools)
+    const todoItems = extractTodoItems(allTools)
+    const activeTodos = todoItems.length > 0 && (streaming || todoItems.some(t => t.status !== 'done'))
+      ? todoItems
+      : []
+    const bgTasks = streaming
+      ? extractBackgroundTasks(
+          snapshot.transcript.messages
+            .slice(snapshot.transcript.messages.map(m => m.role).lastIndexOf('user') + 1)
+            .flatMap(m => m.tools)
+        )
+      : []
+    return [...activeTodos, ...bgTasks]
   }, [streaming, snapshot.transcript.messages])
   const hasLiveProgress = liveProgressItems.length > 0
 
@@ -1496,7 +1502,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           </div>
         )}
         {hasLiveProgress && (
-          <LiveProgressCard items={liveProgressItems} statusLabel={phaseLabel} startedAt={phaseStartedAt} />
+          <LiveProgressCard items={liveProgressItems} statusLabel={phaseLabel} startedAt={phaseStartedAt} streaming={streaming} />
         )}
         {contextPct >= 80 && !streaming && compress?.status !== 'running' && snapshot.activeSessionId && dismissedLongSession !== snapshot.activeSessionId && (
           <div className="long-session-notice" role="status">
@@ -1863,20 +1869,21 @@ function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: s
   return tasks
 }
 
-function LiveProgressCard({ items, statusLabel, startedAt }: {
+function LiveProgressCard({ items, statusLabel, startedAt, streaming }: {
   items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
   statusLabel: string
   startedAt: number | null
+  streaming: boolean
 }) {
   const [open, setOpen] = useState(true)
   const [elapsed, setElapsed] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0)
   useEffect(() => {
-    if (!startedAt) return
+    if (!streaming || !startedAt) return
     const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
     tick()
     const timer = window.setInterval(tick, 1000)
     return () => window.clearInterval(timer)
-  }, [startedAt])
+  }, [streaming, startedAt])
 
   const doneCount = items.filter(i => i.status === 'done').length
   const current = items.find(i => i.status === 'running') ?? items.find(i => i.status === 'pending') ?? items[items.length - 1]
@@ -1885,10 +1892,12 @@ function LiveProgressCard({ items, statusLabel, startedAt }: {
 
   return (
     <div className="live-progress-wrap">
-      <div className="live-progress-status">
-        <span className="live-progress-dot" aria-hidden="true" />
-        <span>{statusLabel}{startedAt ? ` · ${elapsedText}` : ''}</span>
-      </div>
+      {streaming && (
+        <div className="live-progress-status">
+          <span className="live-progress-dot" aria-hidden="true" />
+          <span>{statusLabel}{startedAt ? ` · ${elapsedText}` : ''}</span>
+        </div>
+      )}
       <div className="live-progress-card">
         <button type="button" className="live-progress-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           <span className="live-progress-title">
