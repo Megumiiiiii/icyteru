@@ -640,7 +640,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
           const liveNote = needsApproval
             ? 'Waiting for your approval'
             : isWorking
-              ? (activeTool ? `Running ${activeTool.name}…` : 'Thinking…')
+              ? (activeTool ? `Using ${activeTool.name}…` : 'Thinking…')
               : ''
           return (
             <div className={selected ? 'bot-row active' : 'bot-row'} key={`${profile.gatewayId}:${profile.name}`}>

@@ -626,6 +626,7 @@ export async function installTauriHost(): Promise<void> {
     answerRemoteApproval: (sessionKey: string, requestId: string, choice: string, reason = '', commandDigest = '') => client.answerRemoteApproval(sessionKey, requestId, choice, reason, commandDigest),
     setModel: (model: string, provider: string, confirm = false) => client.setModel(model, provider, confirm),
     setReasoningVisible: (enabled: boolean) => client.setReasoningVisible(enabled),
+    listProcesses: () => client.listProcesses(),
     setFallbackModels: (entries: FallbackModelEntry[]) => client.setFallbackModels(entries),
     setSessionModel: (model: string, provider: string, confirm = false) => client.setSessionModel(model, provider, confirm),
     cancelSessionModel: () => client.cancelSessionModel(),

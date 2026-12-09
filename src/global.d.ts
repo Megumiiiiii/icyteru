@@ -53,6 +53,7 @@ declare global {
       setReasoning: (value: string) => Promise<string>
       setGlobalReasoning: (value: string) => Promise<string>
       setReasoningVisible: (enabled: boolean) => Promise<void>
+      listProcesses: () => Promise<Array<{ id: string; label: string; status: 'running' | 'done'; pid?: number; startedAt?: number }> | null>
       selectProfile: (gatewayId: string, name: string) => Promise<void>
       setPinned: (gatewayId: string, name: string, pinned: boolean) => Promise<void>
       setProfileHidden: (gatewayId: string, name: string, hidden: boolean) => Promise<void>

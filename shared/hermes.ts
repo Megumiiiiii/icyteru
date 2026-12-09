@@ -102,6 +102,14 @@ export function describeRpcError(method: string, params: Record<string, unknown>
   return hint ? `${raw} — ${hint} (${where})` : `${raw} (${where})`
 }
 
+export interface BackgroundProcess {
+  id: string
+  label: string
+  status: 'running' | 'done'
+  pid?: number
+  startedAt?: number
+}
+
 interface LiveSession {
   live: string
   stored: string
@@ -2103,6 +2111,33 @@ export class HermesClient {
     return cleaned.length
       ? 'Fallback models saved on Hermes.'
       : 'Fallback models cleared on Hermes.'
+  }
+
+  /** The gateway's own background-process registry for this session.
+   *  null when the gateway does not serve process.list (older build), so the
+   *  caller can keep its tool-call heuristic instead of showing an empty card. */
+  async listProcesses(): Promise<BackgroundProcess[] | null> {
+    if (!this.live?.live) return null
+    try {
+      const result = await this.rpc('process.list', this.scope({ session_id: this.live.live }))
+      const rows = asRecord(result).processes
+      if (!Array.isArray(rows)) return null
+      return rows.flatMap(raw => {
+        const row = asRecord(raw)
+        const id = typeof row.session_id === 'string' ? row.session_id : ''
+        if (!id) return []
+        const status = String(row.status || 'running')
+        return [{
+          id,
+          label: String(row.command || 'Background task').trim().slice(0, 64) || 'Background task',
+          status: /running|started|queued|pending/i.test(status) ? 'running' as const : 'done' as const,
+          pid: typeof row.pid === 'number' ? row.pid : undefined,
+          startedAt: typeof row.started_epoch === 'number' ? row.started_epoch * 1000 : undefined
+        }]
+      })
+    } catch {
+      return null
+    }
   }
 
   /** Ask the gateway to stream this session's reasoning: the UI toggle only decides

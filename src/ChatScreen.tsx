@@ -685,19 +685,49 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       : []
   }, [streaming, snapshot.transcript.messages])
 
+  // The gateway's process registry is the truth; the tool-call scan is only the
+  // fallback for a gateway that does not serve process.list.
+  const [registryTasks, setRegistryTasks] = useState<Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> | null>(null)
+  useEffect(() => {
+    if (!streaming) {
+      setRegistryTasks(null)
+      return
+    }
+    let cancelled = false
+    const read = async () => {
+      const rows = await window.icyteru.listProcesses?.().catch(() => null)
+      if (cancelled) return
+      setRegistryTasks(rows
+        ? rows.map(row => ({ id: `bg-${row.id}`, label: row.label, status: row.status }))
+        : null)
+    }
+    void read()
+    const timer = window.setInterval(() => void read(), 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [streaming])
   const bgTasks = useMemo(() => {
     if (!streaming) return []
+    if (registryTasks) return registryTasks
     const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
     const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
     return extractBackgroundTasks(turnTools)
-  }, [streaming, snapshot.transcript.messages])
+  }, [streaming, registryTasks, snapshot.transcript.messages])
 
   const hasLiveProgress = activeTodos.length > 0 || bgTasks.length > 0
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
   const phaseEmoji = toolRunning ? (writingTool ? '✍️' : '⚔️') : '🔮'
-  const phaseLabel = toolRunning ? (writingTool ? 'Writing' : 'Running tools') : 'Thinking'
+  const phaseLabel = toolRunning
+    ? writingTool
+      ? 'Writing file'
+      : runningTool
+        ? `Using ${toolLabel(runningTool.name)}`
+        : 'Running tools'
+    : 'Thinking'
   const toolCount = useMemo(
     () => snapshot.transcript.messages.reduce((count, message) => count + message.tools.length, 0),
     [snapshot.transcript.messages]
@@ -1340,7 +1370,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           {streaming && !hasLiveProgress && (
             thinking || toolRunning
               ? <WorkingPhase startedAt={phaseStartedAt} emoji={phaseEmoji} label={phaseLabel} />
-              : <p className="working">{snapshot.profileName} is working…</p>
+              : <p className="working">{phaseLabel}…</p>
           )}
         </div>
         {!atBottom && (
