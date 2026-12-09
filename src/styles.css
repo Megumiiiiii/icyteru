@@ -4692,3 +4692,5 @@ html.app-hidden *::after {
 .tool-todo-item.done > span:last-child { text-decoration: line-through; }
 .tool-todo-mark { width: 12px; display: inline-grid; place-items: center; flex: none; color: var(--muted); }
 .tool-todo-item.done .tool-todo-mark { color: var(--ok, #2f7d52); }
+/* The checklist sits below its activity group: always readable, still per turn. */
+.tool-todo-standalone { margin: 2px 2px 10px; }

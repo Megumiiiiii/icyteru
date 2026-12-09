@@ -2071,9 +2071,13 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           <Fragment key={firstMsgId}>
             {(turnTools.length > 0 || turnReasoning.length > 0) && (
               <div className="tool-standalone">
-                <ToolGroup tools={turnTools} reasoning={turnReasoning} todos={extractTodoItems(turnTools)} showReasoning={showReasoning} live={isLiveTurn} />
+                <ToolGroup tools={turnTools} reasoning={turnReasoning} showReasoning={showReasoning} live={isLiveTurn} />
               </div>
             )}
+            {(() => {
+              const todos = extractTodoItems(turnTools)
+              return todos.length > 0 ? <div className="tool-todo-standalone"><TodoChecklist todos={todos} /></div> : null
+            })()}
             {turn.messages.map((message, msgIdx) => {
               const parts = orderedParts(message)
               const botTime = msgIdx === turn.messages.length - 1 ? formatBubbleTime(message.timestamp) : null
@@ -2309,24 +2313,23 @@ function toolPreviewText(tool: ToolCall): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 110)
 }
 
-function ToolGroup({ tools, reasoning = [], todos = [], showReasoning = false, live = false }: {
+function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false }: {
   tools: ToolCall[]
   reasoning?: ReasoningStep[]
-  todos?: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
   showReasoning?: boolean
   live?: boolean
 }) {
-  const [open, setOpen] = useState(() => todos.length > 0 || (live && showReasoning && reasoning.length > 0))
+  const [open, setOpen] = useState(() => live && showReasoning && reasoning.length > 0)
   const caretTouched = useRef(false)
   const prevLive = useRef(live)
   useEffect(() => {
-    if (!caretTouched.current && (todos.length > 0 || (live && showReasoning && reasoning.length > 0))) {
+    if (!caretTouched.current && live && showReasoning && reasoning.length > 0) {
       setOpen(true)
     } else if (prevLive.current && !live && !caretTouched.current) {
       setOpen(false)
     }
     prevLive.current = live
-  }, [live, showReasoning, reasoning.length, todos.length])
+  }, [live, showReasoning, reasoning.length])
   const [now, setNow] = useState(() => Date.now())
   const running = live || tools.some(tool => tool.status === 'running')
   useEffect(() => {
@@ -2364,7 +2367,6 @@ function ToolGroup({ tools, reasoning = [], todos = [], showReasoning = false, l
       </button>
       {open && (
         <div className="tool-list">
-          {todos.length > 0 && <TodoChecklist todos={todos} />}
           {rows}
         </div>
       )}
