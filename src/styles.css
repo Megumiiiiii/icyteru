@@ -3498,17 +3498,18 @@ html[data-theme="sea"] .history-tools .ghost:active {
 /* 2x2 grid for left sidebar footer actions: Eye/Shirt on row 1, Home/Settings on row 2 */
 .side-footer {
   display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+  gap: 4px 12px;
   align-items: center;
-  justify-items: stretch;
+  justify-items: start;
 }
 .side-footer > .settings-link {
-  width: 100%;
+  width: auto;
   max-width: none;
   min-width: 0;
-  padding: 8px 6px;
-  justify-content: center;
+  padding: 6px 8px;
+  justify-content: flex-start;
   overflow: visible;
 }
 .side-footer > .settings-link:hover .settings-label,
