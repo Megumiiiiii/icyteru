@@ -738,12 +738,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [petSettings, setPetSettingsState] = useState<PetSettings>(() => getPetSettings())
   const [petTransient, setPetTransient] = useState<PetState | null>(null)
   const prevStreamingRef = useRef(false)
+  const prevSessionRef = useRef(snapshot.activeSessionId)
 
   useEffect(() => subscribePetSettings(setPetSettingsState), [])
 
   useEffect(() => {
     const wasStreaming = prevStreamingRef.current
+    const prevSession = prevSessionRef.current
     prevStreamingRef.current = streaming
+    prevSessionRef.current = snapshot.activeSessionId
+    if (prevSession !== snapshot.activeSessionId) {
+      setPetTransient(null)
+      return
+    }
     if (!wasStreaming || streaming) return
     const lastMsg = snapshot.transcript.messages[snapshot.transcript.messages.length - 1]
     const lastTodos = lastMsg ? extractTodoItems(lastMsg.tools) : []
@@ -753,7 +760,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     const ms = nextState === 'failed' ? 4000 : nextState === 'jump' ? 3500 : 3000
     const timer = window.setTimeout(() => setPetTransient(null), ms)
     return () => window.clearTimeout(timer)
-  }, [streaming, snapshot.transcript.messages])
+  }, [streaming, snapshot.activeSessionId, snapshot.transcript.messages])
 
   const petState: PetState = streaming
     ? (toolRunning ? 'run' : 'review')
@@ -2160,30 +2167,89 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
         const prevTurn = turnIdx > 0 ? turns[turnIdx - 1] : null
         const prevUserText = prevTurn && prevTurn.kind === 'user' ? splitMedia(prevTurn.message.text).text.trim() : ''
 
+        // Merge consecutive tool/reasoning-only assistant messages into ONE activity group,
+        // splitting ONLY when an assistant message has visible text/attachments (preamble or reply).
+        const blocks: Array<{
+          key: string
+          tools: ToolCall[]
+          reasoning: ReasoningStep[]
+          message: Snapshot['transcript']['messages'][number] | null
+          parts: ReturnType<typeof orderedParts>
+          isLastMsg: boolean
+          errors: string[]
+        }> = []
+        let accTools: ToolCall[] = []
+        let accReasoning: ReasoningStep[] = []
+        let accErrors: string[] = []
+        let accKey = ''
+
+        for (let msgIdx = 0; msgIdx < turn.messages.length; msgIdx += 1) {
+          const message = turn.messages[msgIdx]
+          const parts = orderedParts(message)
+          const baseToolCount = accTools.length
+          for (const part of parts) if (part.tools.length) accTools.push(...part.tools)
+          if (showReasoning) {
+            const steps = message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
+            for (const step of steps) {
+              if (step.text.trim()) accReasoning.push({ text: step.text, afterTools: baseToolCount + step.afterTools })
+            }
+          }
+          if (message.error) accErrors.push(message.error)
+          if (!accKey) accKey = message.id
+
+          const hasVisibleContent = parts.some(part => {
+            const media = splitMedia(part.text)
+            const display = memoryUpdates ? media.text : stripMemoryNotes(media.text)
+            return Boolean(display.trim()) || media.attachments.length > 0
+          }) || Boolean(message.attachments && message.attachments.length > 0)
+
+          if (hasVisibleContent) {
+            blocks.push({
+              key: accKey,
+              tools: accTools,
+              reasoning: accReasoning,
+              message,
+              parts,
+              isLastMsg: msgIdx === turn.messages.length - 1,
+              errors: accErrors
+            })
+            accTools = []
+            accReasoning = []
+            accErrors = []
+            accKey = ''
+          }
+        }
+        if (accTools.length > 0 || accReasoning.length > 0 || accErrors.length > 0) {
+          blocks.push({
+            key: accKey || `${firstMsgId}-tail`,
+            tools: accTools,
+            reasoning: accReasoning,
+            message: null,
+            parts: [],
+            isLastMsg: true,
+            errors: accErrors
+          })
+        }
+
         return (
           <Fragment key={firstMsgId}>
-            {turn.messages.map((message, msgIdx) => {
-              const parts = orderedParts(message)
-              // One activity group per assistant message, the way Hermes mobile
-              // interleaves Thought + tool rows between the reply bubbles.
-              const msgTools: ToolCall[] = []
-              for (const part of parts) if (part.tools.length) msgTools.push(...part.tools)
-              const msgReasoning: ReasoningStep[] = []
-              if (showReasoning) {
-                const steps = message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
-                for (const step of steps) {
-                  if (step.text.trim()) msgReasoning.push({ text: step.text, afterTools: step.afterTools })
-                }
-              }
-              const botTime = msgIdx === turn.messages.length - 1 ? formatBubbleTime(message.timestamp) : null
+            {blocks.map((block, blockIdx) => {
+              const message = block.message
+              const parts = block.parts
+              const botTime = message && block.isLastMsg ? formatBubbleTime(message.timestamp) : null
               return (
-                <Fragment key={message.id}>
-                  {(msgTools.length > 0 || msgReasoning.length > 0) && (
+                <Fragment key={block.key}>
+                  {(block.tools.length > 0 || block.reasoning.length > 0) && (
                     <div className="tool-standalone">
-                      <ToolGroup tools={msgTools} reasoning={msgReasoning} showReasoning={showReasoning} live={isLiveTurn && msgIdx === turn.messages.length - 1} />
+                      <ToolGroup
+                        tools={block.tools}
+                        reasoning={block.reasoning}
+                        showReasoning={showReasoning}
+                        live={isLiveTurn && blockIdx === blocks.length - 1}
+                      />
                     </div>
                   )}
-                  {parts.map((part, i) => {
+                  {message && parts.map((part, i) => {
                     const media = splitMedia(part.text)
                     const hasMediaAttachments = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
                     const segments = splitPreviewSegments(media.text)
@@ -2298,7 +2364,9 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                       </Fragment>
                     )
                   })}
-                  {message.error && <p className="inline-error standalone-error">{message.error}</p>}
+                  {block.errors.map((errText, errIdx) => (
+                    <p className="inline-error standalone-error" key={`err-${errIdx}`}>{errText}</p>
+                  ))}
                 </Fragment>
               )
             })}

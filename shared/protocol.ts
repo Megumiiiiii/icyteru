@@ -325,15 +325,23 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
     next.streaming = true
     return next
   }
-  if (type === 'reasoning.delta' || type === 'thinking.delta') {
+  if (type === 'reasoning.delta' || type === 'thinking.delta' || type === 'reasoning.complete' || type === 'thinking.complete') {
     // Keep the model's reasoning on the message; the UI decides whether to show
     // it (Settings → Show reasoning) and interleaves it with the tool rows.
     const message = ensureAssistant(next)
-    const text = typeof payload.text === 'string' ? payload.text : null
+    const rawText = payload.text ?? payload.delta ?? payload.reasoning ?? payload.thinking
+    const text = typeof rawText === 'string' ? rawText : null
     const offset = numberOrNull(payload.offset)
     const steps = message.reasoningSteps ?? []
     const last = steps[steps.length - 1]
-    if (last && last.afterTools === message.tools.length) {
+    if (type.endsWith('.complete') && text) {
+      if (last && last.afterTools === message.tools.length) {
+        last.text = text
+      } else {
+        steps.push({ text, afterTools: message.tools.length })
+        message.reasoningSteps = steps
+      }
+    } else if (last && last.afterTools === message.tools.length) {
       last.text = applyDelta(last.text, text, offset)
     } else {
       steps.push({ text: applyDelta('', text, offset), afterTools: message.tools.length })

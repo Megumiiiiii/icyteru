@@ -2870,19 +2870,61 @@ export class HermesClient {
     // stable list is what stops the scrolled view from jumping to older messages.
     const current = this.transcript.messages
     const overlap = Math.min(current.length, rebuilt.messages.length)
+    let matchedTail = true
     for (let offset = 1; offset <= overlap; offset += 1) {
       const existing = current[current.length - offset]
       const fresh = rebuilt.messages[rebuilt.messages.length - offset]
       if (existing.role !== fresh.role || existing.text !== fresh.text) {
-        // The page and the screen disagree: leave the view alone rather than guess.
-        return
+        matchedTail = false
+        break
       }
       existing.reasoning = fresh.reasoning
       existing.reasoningSteps = fresh.reasoningSteps
       if (fresh.tools.length) existing.tools = fresh.tools
     }
-    const older = rebuilt.messages.length - current.length
-    if (older > 0) current.unshift(...rebuilt.messages.slice(0, older))
+    if (matchedTail) {
+      const older = rebuilt.messages.length - current.length
+      if (older > 0) current.unshift(...rebuilt.messages.slice(0, older))
+    } else {
+      // Multi-step turns store multiple assistant/tool rows in the DB while
+      // live streaming accumulates into one pending assistant message. Anchor
+      // on the last matching user message so older rows keep stable keys and
+      // the latest turn's tool groups / reasoning always appear without a manual refresh.
+      let curUserIdx = -1
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        if (current[i].role === 'user') { curUserIdx = i; break }
+      }
+      if (curUserIdx < 0) return
+      const curUserText = current[curUserIdx].text
+      let freshUserIdx = -1
+      for (let i = rebuilt.messages.length - 1; i >= 0; i -= 1) {
+        if (rebuilt.messages[i].role === 'user' && rebuilt.messages[i].text === curUserText) {
+          freshUserIdx = i
+          break
+        }
+      }
+      if (freshUserIdx < 0) return
+      const freshTail = rebuilt.messages.slice(freshUserIdx + 1)
+      if (!freshTail.length) return
+      const curTail = current.slice(curUserIdx + 1)
+      // Preserve any live in-progress streaming assistant tail that hasn't been persisted yet.
+      if (this.transcript.streaming) {
+        const lastLocal = curTail[curTail.length - 1]
+        const lastFresh = freshTail[freshTail.length - 1]
+        const runningLocalTools = lastLocal ? lastLocal.tools.filter(t => t.status === 'running') : []
+        if (lastLocal && lastLocal.pending && (runningLocalTools.length > 0 || (lastLocal.text && lastLocal.text !== lastFresh?.text))) {
+          const freshToolIds = new Set(freshTail.flatMap(m => m.tools.map(t => t.id)))
+          const extraTools = runningLocalTools.filter(t => !freshToolIds.has(t.id))
+          if (extraTools.length > 0 || (lastLocal.text && lastLocal.text !== lastFresh?.text)) {
+            freshTail.push({
+              ...lastLocal,
+              tools: extraTools
+            })
+          }
+        }
+      }
+      current.splice(curUserIdx + 1, current.length - (curUserIdx + 1), ...freshTail)
+    }
     const merged = current
     this.transcript = { messages: merged, streaming: this.transcript.streaming }
     this.emit()
@@ -2972,7 +3014,11 @@ export class HermesClient {
       this.emit()
       return
     }
-    const interesting = event.type.startsWith('message.') || event.type.startsWith('tool.') || event.type === 'error'
+    const interesting = event.type.startsWith('message.')
+      || event.type.startsWith('tool.')
+      || event.type.startsWith('reasoning.')
+      || event.type.startsWith('thinking.')
+      || event.type === 'error'
     if (interesting) {
       // A message/tool/error event without an active matching session is from
       // another profile or a chat the user already left. Painting it into the
