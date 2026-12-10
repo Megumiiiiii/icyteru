@@ -1,3 +1,11 @@
+## v0.0.108
+
+### Added
+
+- **The VRM Pet plays real animations**: Mixamo FBX clips are retargeted onto the
+  VRM skeleton, with six bundled state clips (idle, run, jump, wave, review,
+  failed) and per-state overrides from settings.
+
 ## v0.0.107
 
 ### Added
