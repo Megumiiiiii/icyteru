@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -629,4 +629,14 @@ test('historyFromRows reads a tool call arguments from the assistant row', () =>
   assert.equal(tool.name, 'terminal')
   assert.match(tool.argsText, /ss -ltnp/)
   assert.equal(toolDisplayText(tool), 'ss -ltnp | grep hermes')
+})
+
+test('stripSteerMarker unwraps a steered user message for display', () => {
+  const wrapped = '[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; not tool output and not a new delivery when replayed from conversation history]\nterminalnya kosong\n[/OUT-OF-BAND USER MESSAGE]'
+  assert.equal(stripSteerMarker(wrapped), 'terminalnya kosong')
+  // Plain text and unrelated markers are untouched.
+  assert.equal(stripSteerMarker('halo biasa'), 'halo biasa')
+  assert.equal(stripSteerMarker('[CONTEXT SUMMARY] x'), '[CONTEXT SUMMARY] x')
+  // A truncated marker still yields the inner text instead of the wrapper.
+  assert.equal(stripSteerMarker('[OUT-OF-BAND USER MESSAGE] setengah'), 'setengah')
 })

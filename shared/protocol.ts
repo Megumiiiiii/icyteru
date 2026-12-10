@@ -273,9 +273,27 @@ export function ensureAssistant(transcript: Transcript): TranscriptMessage {
   return created
 }
 
+/** The gateway stores a steered message wrapped in its out-of-band marker; the
+ *  wrapper is for the model, not for the chat history the user reads. */
+export function stripSteerMarker(text: string): string {
+  let value = text.trim()
+  while (value.startsWith('[OUT-OF-BAND USER MESSAGE')) {
+    const close = value.indexOf('[/OUT-OF-BAND USER MESSAGE]')
+    const open = value.indexOf(']')
+    if (open < 0) break
+    const inner = value.slice(open + 1, close < 0 ? undefined : close)
+    if (close < 0) {
+      value = inner.trim()
+      break
+    }
+    value = (inner + value.slice(close + '[/OUT-OF-BAND USER MESSAGE]'.length)).trim()
+  }
+  return value
+}
+
 export function appendUser(transcript: Transcript, text: string, id: string, attachments?: TranscriptAttachment[]): Transcript {
   const next = cloneTranscript(transcript)
-  next.messages.push({ id, role: 'user', text, tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false })
+  next.messages.push({ id, role: 'user', text: stripSteerMarker(text), tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false })
   next.streaming = true
   return next
 }
@@ -626,7 +644,8 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
     for (const [id, at] of historyToolStarts(record)) toolStarts.set(id, at)
     if (record.display_kind === 'hidden') continue
     const role = String(record.role || '')
-    const text = messageText(record)
+    const rawText = messageText(record)
+    const text = role === 'user' ? stripSteerMarker(rawText) : rawText
     const toolName = typeof record.name === 'string' ? record.name : typeof record.tool_name === 'string' ? record.tool_name : ''
     const toolId = record.tool_call_id ? String(record.tool_call_id) : ''
     const isTool = role === 'tool' || role === 'function' || Boolean(toolId) || (Boolean(toolName) && role !== 'user' && role !== 'assistant')
