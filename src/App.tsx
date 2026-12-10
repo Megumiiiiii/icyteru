@@ -568,6 +568,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
       <div className="bots-head">
         <span>{title.trim() || 'Agents'}</span>
         <span className="bots-tools">
+          <HandsButton />
           <button
             className="icon-button"
             type="button"
@@ -1003,6 +1004,113 @@ function Gear() {
       <path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" fill="none" stroke="currentColor" strokeWidth="1.7" />
       <path d="M19.4 13.2a7.8 7.8 0 0 0 0-2.4l2-1.5-2-3.4-2.4 1a8 8 0 0 0-2-1.2L14.6 3h-4l-.4 2.7a8 8 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.4l-2 1.5 2 3.4 2.4-1a8 8 0 0 0 2 1.2l.4 2.7h4l.4-2.7a8 8 0 0 0 2-1.2l2.4 1 2-3.4-2-1.5Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
+  )
+}
+
+function HandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 12V5.8a1.6 1.6 0 0 1 3.2 0V11" />
+      <path d="M11.2 11V4.6a1.6 1.6 0 0 1 3.2 0V11" />
+      <path d="M14.4 11V6a1.6 1.6 0 0 1 3.2 0v6.4" />
+      <path d="M8 12.2 6.6 10a1.7 1.7 0 0 0-2.8 1.9l3.4 5A6 6 0 0 0 12.3 20h1.2a5.6 5.6 0 0 0 5.6-5.6V12a1.6 1.6 0 0 0-3.2 0" />
+    </svg>
+  )
+}
+
+/** The hermes-hands node: connect/stop plus its live log, in the agents header. */
+function HandsButton() {
+  const available = typeof window.icyteru.handsStart === 'function'
+  const [open, setOpen] = useState(false)
+  const [url, setUrl] = useState(() => localStorage.getItem('icyteru-hands-url') || '')
+  const [token, setToken] = useState(() => localStorage.getItem('icyteru-hands-token') || '')
+  const [running, setRunning] = useState(false)
+  const [lines, setLines] = useState<string[]>([])
+  const [note, setNote] = useState('')
+  useEffect(() => {
+    if (!open || !available) return
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const status = await window.icyteru.handsStatus?.()
+        if (!cancelled && status) {
+          setRunning(status.running)
+          setLines(status.lines.slice(-40))
+        }
+      } catch {
+        // Keep the last known state; the panel is a view over the child process.
+      }
+    }
+    void tick()
+    const timer = window.setInterval(tick, 1500)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [open, available])
+  if (!available) return null
+
+  async function start(): Promise<void> {
+    setNote('')
+    const target = url.trim()
+    const secret = token.trim()
+    if (!target || !secret) { setNote('URL dan token wajib diisi.'); return }
+    localStorage.setItem('icyteru-hands-url', target)
+    localStorage.setItem('icyteru-hands-token', secret)
+    try {
+      const result = await window.icyteru.handsStart?.(target, secret)
+      setNote(result === 'already running' ? 'Node sudah berjalan.' : 'Node dimulai.')
+      setRunning(true)
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Gagal memulai node.')
+    }
+  }
+
+  async function stop(): Promise<void> {
+    setNote('')
+    try {
+      await window.icyteru.handsStop?.()
+      setRunning(false)
+      setNote('Node dihentikan.')
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Gagal menghentikan node.')
+    }
+  }
+
+  return (
+    <>
+      <button
+        className={open ? 'icon-button on' : 'icon-button'}
+        type="button"
+        title="Hermes hands"
+        aria-label="Hermes hands"
+        aria-pressed={open}
+        onClick={() => setOpen(value => !value)}
+      >
+        <HandIcon />
+      </button>
+      {open && (
+        <div className="hands-panel" role="dialog" aria-label="Hermes hands">
+          <div className="hands-head">
+            <strong>Hermes hands</strong>
+            <span className={`hands-dot${running ? ' on' : ''}`} aria-hidden="true" />
+            <span className="hands-state">{running ? 'connected' : 'off'}</span>
+          </div>
+          <label>
+            Relay URL
+            <input value={url} onChange={event => setUrl(event.target.value)} placeholder="wss://…" spellCheck={false} />
+          </label>
+          <label>
+            Token
+            <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="relay token" autoComplete="off" />
+          </label>
+          <div className="hands-actions">
+            <button className="solid tiny" type="button" onClick={() => void start()} disabled={running}>Connect</button>
+            <button className="ghost tiny" type="button" onClick={() => void stop()} disabled={!running}>Stop</button>
+          </div>
+          {note && <p className="hint">{note}</p>}
+          {lines.length > 0 && <pre className="hands-log">{lines.join('\n')}</pre>}
+          <p className="hint">Device name: <code>icyteru-hand</code> · desktop only.</p>
+        </div>
+      )}
+    </>
   )
 }
 

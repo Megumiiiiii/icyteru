@@ -1220,6 +1220,49 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 .icon-button.on, .icon-button:hover { background: var(--surface); color: var(--ink); }
 .add-bot { display: flex; gap: 8px; padding: 0 12px 8px; }
 .add-bot input { flex: 1; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 10px; }
+.hands-panel {
+  position: fixed;
+  top: 52px;
+  left: 12px;
+  z-index: 45;
+  width: min(320px, calc(100vw - 24px));
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+}
+.hands-head { display: flex; align-items: center; gap: 7px; }
+.hands-head strong { flex: 1; }
+.hands-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.hands-dot.on { background: var(--ok, #2e9e63); }
+.hands-state { color: var(--muted); font-size: 11px; }
+.hands-panel label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.hands-panel input {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 9px;
+  padding: 8px 10px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.hands-actions { display: flex; gap: 8px; }
+.hands-log {
+  max-height: 150px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .bot-list { overflow: auto; padding: 4px 8px; flex: 1; }
 .bot-row { display: flex; align-items: stretch; border-radius: 12px; }
 .bot-row.active, .bot-row:hover { background: color-mix(in srgb, var(--surface) 78%, transparent); }

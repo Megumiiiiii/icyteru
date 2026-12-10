@@ -1,6 +1,7 @@
 mod bridge;
 mod feed;
 mod files;
+mod hands;
 mod notify;
 mod vault;
 mod window;
@@ -40,6 +41,7 @@ pub fn run() {
         .manage(bridge)
         .manage(feed::Feed::default())
         .manage(window::WindowPrefs::default())
+        .manage(hands::Hands::default())
         .invoke_handler(tauri::generate_handler![
             bridge::gateway_request,
             bridge::ws_open,
@@ -59,6 +61,9 @@ pub fn run() {
             workspace::workspace_save,
             window::get_close_behavior,
             window::set_close_behavior,
+            hands::hands_start,
+            hands::hands_stop,
+            hands::hands_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Icyteru");

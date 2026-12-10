@@ -643,6 +643,9 @@ export async function installTauriHost(): Promise<void> {
     getCloseBehavior: async () => (await invoke<string>('get_close_behavior')) === 'tray' ? 'tray' as const : 'quit' as const,
     setCloseBehavior: async (value: 'quit' | 'tray') =>
       (await invoke<string>('set_close_behavior', { value })) === 'tray' ? 'tray' as const : 'quit' as const,
+    handsStart: (url: string, token: string) => invoke<string>('hands_start', { url, token }),
+    handsStop: () => invoke<string>('hands_stop'),
+    handsStatus: () => invoke<{ running: boolean; lines: string[] }>('hands_status'),
     setBackground: async (mode: BackdropMode, image: string) => {
       if (mode !== 'light' && mode !== 'dark') throw new Error('Choose light or dark.')
       if (!image) throw new Error('That file was empty.')
