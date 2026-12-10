@@ -65,6 +65,11 @@ pub fn run() {
             hands::hands_stop,
             hands::hands_status,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Icyteru");
+        .build(tauri::generate_context!())
+        .expect("error while building Icyteru")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                hands::stop_on_exit(app);
+            }
+        });
 }

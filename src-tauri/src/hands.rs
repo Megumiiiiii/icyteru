@@ -68,6 +68,18 @@ fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
     ))
 }
 
+/// Console children of a GUI app get a console window unless the flag says otherwise.
+fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// The interpreter to run the node with: the user's own Python, first one that answers.
 fn python_command() -> Option<(String, Vec<String>)> {
     let candidates: Vec<(String, Vec<String>)> = if cfg!(windows) {
@@ -80,11 +92,14 @@ fn python_command() -> Option<(String, Vec<String>)> {
         vec![("python3".into(), vec![]), ("python".into(), vec![])]
     };
     for (program, prefix) in candidates {
-        let ok = Command::new(&program)
+        let mut command = Command::new(&program);
+        command
             .args(&prefix)
             .arg("--version")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        hide_console(&mut command);
+        let ok = command
             .status()
             .map(|status| status.success())
             .unwrap_or(false);
@@ -93,6 +108,19 @@ fn python_command() -> Option<(String, Vec<String>)> {
         }
     }
     None
+}
+
+pub fn stop_on_exit(app: &AppHandle) {
+    let Some(state) = app.try_state::<Hands>() else { return };
+    let child = state
+        .child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 #[tauri::command]
@@ -140,12 +168,7 @@ pub async fn hands_start(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start the node: {error}"))?;
