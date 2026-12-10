@@ -2168,8 +2168,9 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
         const prevTurn = turnIdx > 0 ? turns[turnIdx - 1] : null
         const prevUserText = prevTurn && prevTurn.kind === 'user' ? splitMedia(prevTurn.message.text).text.trim() : ''
 
-        // Merge consecutive tool/reasoning-only assistant messages into ONE activity group,
-        // splitting ONLY when an assistant message has visible text/attachments (preamble or reply).
+        // Merge consecutive tool/reasoning-only steps into ONE activity group,
+        // splitting ONLY when visible text/attachments appear (preamble or reply),
+        // while keeping each part's tools AFTER its own preamble text!
         const blocks: Array<{
           key: string
           tools: ToolCall[]
@@ -2187,9 +2188,11 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
         for (let msgIdx = 0; msgIdx < turn.messages.length; msgIdx += 1) {
           const message = turn.messages[msgIdx]
           const parts = orderedParts(message)
-          const baseToolCount = accTools.length
-          for (const part of parts) if (part.tools.length) accTools.push(...part.tools)
+          const isLastMsg = msgIdx === turn.messages.length - 1
+          const hasMsgAttachments = Boolean(message.attachments && message.attachments.length > 0)
+
           if (showReasoning) {
+            const baseToolCount = accTools.length
             const steps = message.reasoningSteps ?? (message.reasoning ? [{ text: message.reasoning, afterTools: 0 }] : [])
             for (const step of steps) {
               if (step.text.trim()) accReasoning.push({ text: step.text, afterTools: baseToolCount + step.afterTools })
@@ -2198,26 +2201,32 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           if (message.error) accErrors.push(message.error)
           if (!accKey) accKey = message.id
 
-          const hasVisibleContent = parts.some(part => {
+          for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+            const part = parts[partIdx]
+            const isLastPart = partIdx === parts.length - 1
             const media = splitMedia(part.text)
             const display = memoryUpdates ? media.text : stripMemoryNotes(media.text)
-            return Boolean(display.trim()) || media.attachments.length > 0
-          }) || Boolean(message.attachments && message.attachments.length > 0)
+            const hasVisiblePart = Boolean(display.trim()) || media.attachments.length > 0 || (isLastPart && hasMsgAttachments)
 
-          if (hasVisibleContent) {
-            blocks.push({
-              key: accKey,
-              tools: accTools,
-              reasoning: accReasoning,
-              message,
-              parts,
-              isLastMsg: msgIdx === turn.messages.length - 1,
-              errors: accErrors
-            })
-            accTools = []
-            accReasoning = []
-            accErrors = []
-            accKey = ''
+            if (hasVisiblePart) {
+              blocks.push({
+                key: `${accKey || message.id}:${partIdx}`,
+                tools: accTools,
+                reasoning: accReasoning,
+                message,
+                parts: [{ text: part.text, tools: [] }],
+                isLastMsg: isLastMsg && isLastPart,
+                errors: isLastPart ? accErrors : []
+              })
+              accTools = []
+              accReasoning = []
+              if (isLastPart) accErrors = []
+              accKey = ''
+            }
+            if (part.tools.length) {
+              if (!accKey) accKey = `${message.id}:t${partIdx}`
+              accTools.push(...part.tools)
+            }
           }
         }
         if (accTools.length > 0 || accReasoning.length > 0 || accErrors.length > 0) {
