@@ -1018,6 +1018,13 @@ function HandIcon() {
   )
 }
 
+/** Tauri rejects with the Rust error string, which is not an Error instance. */
+function handsError(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'string' && error) return error
+  return fallback
+}
+
 /** The hermes-hands node: connect/stop plus its live log, in the agents header. */
 function HandsButton() {
   const available = typeof window.icyteru.handsStart === 'function'
@@ -1059,7 +1066,7 @@ function HandsButton() {
       setNote(result === 'already running' ? 'Node sudah berjalan.' : 'Node dimulai.')
       setRunning(true)
     } catch (error) {
-      setNote(error instanceof Error ? error.message : 'Gagal memulai node.')
+      setNote(handsError(error, 'Gagal memulai node.'))
     }
   }
 
@@ -1070,7 +1077,7 @@ function HandsButton() {
       setRunning(false)
       setNote('Node dihentikan.')
     } catch (error) {
-      setNote(error instanceof Error ? error.message : 'Gagal menghentikan node.')
+      setNote(handsError(error, 'Gagal menghentikan node.'))
     }
   }
 

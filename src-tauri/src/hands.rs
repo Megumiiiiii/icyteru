@@ -46,9 +46,26 @@ fn read_stream<R: Read + Send + 'static>(stream: R, log: Arc<Mutex<VecDeque<Stri
     });
 }
 
-fn script_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app.path().resource_dir().map_err(|error| error.to_string())?;
-    Ok(base.join("hands"))
+fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let name = "hands_node.py";
+    let mut candidates = Vec::new();
+    if let Ok(base) = app.path().resource_dir() {
+        // Tauri keeps the configured relative path, so both layouts are possible
+        // depending on how `bundle.resources` is read.
+        candidates.push(base.join("hands").join(name));
+        candidates.push(base.join("resources").join("hands").join(name));
+    }
+    // Development builds do not copy resources next to the binary.
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("hands").join(name));
+    for candidate in &candidates {
+        if candidate.exists() {
+            return Ok(candidate.clone());
+        }
+    }
+    Err(format!(
+        "Node script not found. Looked in: {}",
+        candidates.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+    ))
 }
 
 /// The interpreter to run the node with: the user's own Python, first one that answers.
@@ -93,7 +110,7 @@ pub async fn hands_start(
     if token.is_empty() {
         return Err("Relay token is empty".into());
     }
-    let script = script_dir(&app)?.join("hands_node.py");
+    let script = script_path(&app)?;
     if !script.exists() {
         return Err(format!("Node script not found: {}", script.display()));
     }
