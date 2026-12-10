@@ -132,8 +132,8 @@ export default function VrmPetOverlay({
 
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(28, width / height, 0.1, 20)
-    camera.position.set(0, 1.15, 2.35)
-    camera.lookAt(0, 1.05, 0)
+    camera.position.set(0, 0.84, 3.75)
+    camera.lookAt(0, 0.8, 0)
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.35)
     keyLight.position.set(1.2, 2.2, 2.0)
@@ -191,15 +191,15 @@ export default function VrmPetOverlay({
 
         // Natural relaxed arms (out of T-pose)
         if (lArm) {
-          lArm.rotation.z = 1.18 + breath * 0.03
-          lArm.rotation.x = 0.06
+          lArm.rotation.z = 1.26 + breath * 0.025
+          lArm.rotation.x = 0.05
         }
         if (rArm) {
-          rArm.rotation.z = -1.18 - breath * 0.03
-          rArm.rotation.x = 0.06
+          rArm.rotation.z = -1.26 - breath * 0.025
+          rArm.rotation.x = 0.05
         }
-        if (lFore) lFore.rotation.z = 0.14
-        if (rFore) rFore.rotation.z = -0.14
+        if (lFore) lFore.rotation.z = 0.12
+        if (rFore) rFore.rotation.z = -0.12
 
         // Reset root bounce
         vrm.scene.position.y = baseY
