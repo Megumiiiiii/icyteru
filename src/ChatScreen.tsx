@@ -1772,6 +1772,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               position={petSettings.position}
               x={petSettings.x}
               y={petSettings.y}
+              animKey={JSON.stringify(petSettings.customAnims)}
             />
           </Suspense>
         )}

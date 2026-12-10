@@ -7,7 +7,7 @@ import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
-import { clearVrmFile, getPetSettings, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings } from './pet/petStore'
+import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
@@ -873,6 +873,50 @@ function VrmPetCard() {
             onChange={event => setPet(setPetSettings({ scale: Number(event.target.value) }))}
           />
         </label>
+      </div>
+      <div className="pet-anim-grid">
+        {PET_STATES.map(st => {
+          const customName = pet.customAnims[st]
+          const labels: Record<PetState, string> = {
+            idle: 'Idle',
+            review: 'Thinking',
+            run: 'Working',
+            wave: 'Turn done',
+            jump: 'Todo done',
+            failed: 'Failed',
+          }
+          return (
+            <div className="pet-anim-slot" key={st}>
+              <span className="pet-anim-label">{labels[st]}</span>
+              <span className="pet-anim-file">{customName || `Built-in (${st}.fbx)`}</span>
+              <div className="pet-anim-actions">
+                <label className="ghost tiny pet-anim-pick">
+                  Change .fbx
+                  <input
+                    type="file"
+                    accept=".fbx"
+                    style={{ display: 'none' }}
+                    onChange={event => {
+                      const f = event.target.files?.[0]
+                      event.target.value = ''
+                      if (!f) return
+                      void savePetAnimFile(st, f).then(next => { setPet(next); setNote(`Updated ${labels[st]} animation (${f.name}).`) })
+                    }}
+                  />
+                </label>
+                {customName && (
+                  <button
+                    className="ghost tiny"
+                    type="button"
+                    onClick={() => void clearPetAnimFile(st).then(next => { setPet(next); setNote(`Reset ${labels[st]} to built-in animation.`) })}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })}
       </div>
       {note && <p className="hint">{note}</p>}
     </section>

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
-import { loadVrmBuffer, setPetSettings, type PetPosition, type PetState } from './petStore'
+import { loadPetAnimBuffer, loadVrmBuffer, PET_STATES, setPetSettings, type PetPosition, type PetState } from './petStore'
+import { retargetMixamoBuffer } from './mixamoRetarget'
 
 const STATE_LABELS: Record<PetState, string> = {
   idle: 'Idle',
@@ -20,6 +21,7 @@ export default function VrmPetOverlay({
   position,
   x,
   y,
+  animKey,
 }: {
   state: PetState
   fileName: string
@@ -27,6 +29,7 @@ export default function VrmPetOverlay({
   position: PetPosition
   x: number | null
   y: number | null
+  animKey?: string
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -117,6 +120,10 @@ export default function VrmPetOverlay({
     let disposed = false
     let rafId = 0
     let vrm: VRM | null = null
+    let mixer: THREE.AnimationMixer | null = null
+    const actions = new Map<PetState, THREE.AnimationAction>()
+    let activeAction: THREE.AnimationAction | null = null
+    let activeActionState: PetState | null = null
     let objectUrl: string | null = null
 
     const width = Math.round(210 * scale)
@@ -173,84 +180,65 @@ export default function VrmPetOverlay({
       if (vrm) {
         const cur = stateRef.current
         const st = stateTimeRef.current
-        const h = vrm.humanoid
 
-        const head = h?.getNormalizedBoneNode('head')
-        const neck = h?.getNormalizedBoneNode('neck')
-        const spine = h?.getNormalizedBoneNode('spine')
-        const chest = h?.getNormalizedBoneNode('chest')
-        const lArm = h?.getNormalizedBoneNode('leftUpperArm')
-        const rArm = h?.getNormalizedBoneNode('rightUpperArm')
-        const lFore = h?.getNormalizedBoneNode('leftLowerArm')
-        const rFore = h?.getNormalizedBoneNode('rightLowerArm')
-
-        // Gentle breathing baseline
-        const breath = Math.sin(elapsed * 2.1)
-        if (chest) chest.rotation.x = breath * 0.025
-        if (spine) spine.rotation.z = Math.sin(elapsed * 0.9) * 0.015
-
-        // Natural relaxed arms (out of T-pose)
-        if (lArm) {
-          lArm.rotation.z = 1.26 + breath * 0.025
-          lArm.rotation.x = 0.05
+        // Switch Mixamo AnimationAction cleanly with crossfade when state changes
+        const targetAction = actions.get(cur) ?? actions.get('idle') ?? null
+        if (targetAction && activeAction !== targetAction) {
+          if (activeAction) activeAction.fadeOut(0.22)
+          targetAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.22).play()
+          activeAction = targetAction
+          activeActionState = cur
+        } else if (!targetAction && activeAction) {
+          activeAction.fadeOut(0.2)
+          activeAction = null
+          activeActionState = null
         }
-        if (rArm) {
-          rArm.rotation.z = -1.26 - breath * 0.025
-          rArm.rotation.x = 0.05
-        }
-        if (lFore) lFore.rotation.z = 0.12
-        if (rFore) rFore.rotation.z = -0.12
 
-        // Reset root bounce
-        vrm.scene.position.y = baseY
+        if (mixer && activeAction) {
+          mixer.update(delta)
+          vrm.scene.position.y = baseY
+        } else {
+          const h = vrm.humanoid
+          const head = h?.getNormalizedBoneNode('head')
+          const neck = h?.getNormalizedBoneNode('neck')
+          const spine = h?.getNormalizedBoneNode('spine')
+          const chest = h?.getNormalizedBoneNode('chest')
+          const lArm = h?.getNormalizedBoneNode('leftUpperArm')
+          const rArm = h?.getNormalizedBoneNode('rightUpperArm')
+          const lFore = h?.getNormalizedBoneNode('leftLowerArm')
+          const rFore = h?.getNormalizedBoneNode('rightLowerArm')
 
-        // State-specific procedural motion
-        if (cur === 'idle') {
-          if (head) {
+          const breath = Math.sin(elapsed * 2.1)
+          if (chest) chest.rotation.x = breath * 0.025
+          if (spine) spine.rotation.z = Math.sin(elapsed * 0.9) * 0.015
+          if (lArm) { lArm.rotation.z = 1.26 + breath * 0.025; lArm.rotation.x = 0.05 }
+          if (rArm) { rArm.rotation.z = -1.26 - breath * 0.025; rArm.rotation.x = 0.05 }
+          if (lFore) lFore.rotation.z = 0.12
+          if (rFore) rFore.rotation.z = -0.12
+          vrm.scene.position.y = baseY
+
+          if (cur === 'idle' && head) {
             head.rotation.y = Math.sin(elapsed * 0.65) * 0.1
             head.rotation.z = Math.sin(elapsed * 0.45) * 0.04
             head.rotation.x = Math.sin(elapsed * 0.8) * 0.03
-          }
-        } else if (cur === 'review') {
-          if (head) {
-            head.rotation.z = 0.16 + Math.sin(elapsed * 1.4) * 0.04
-            head.rotation.x = -0.08 + Math.sin(elapsed * 1.1) * 0.03
-            head.rotation.y = 0.12
-          }
-          if (neck) neck.rotation.z = 0.05
-        } else if (cur === 'run') {
-          const bounce = Math.abs(Math.sin(elapsed * 7.5))
-          vrm.scene.position.y = baseY + bounce * 0.045
-          if (head) {
-            head.rotation.x = 0.06 + Math.sin(elapsed * 7.5) * 0.04
-            head.rotation.y = Math.sin(elapsed * 3.75) * 0.08
-            head.rotation.z = 0
-          }
-          if (lArm) lArm.rotation.x = Math.sin(elapsed * 7.5) * 0.35
-          if (rArm) rArm.rotation.x = -Math.sin(elapsed * 7.5) * 0.35
-        } else if (cur === 'wave') {
-          if (rArm) {
-            rArm.rotation.z = -0.35
-            rArm.rotation.x = -0.25
-          }
-          if (rFore) {
-            rFore.rotation.z = -0.9 + Math.sin(st * 9) * 0.45
-          }
-          if (head) {
-            head.rotation.z = -0.1
-            head.rotation.y = Math.sin(st * 3) * 0.08
-          }
-        } else if (cur === 'jump') {
-          const hop = Math.abs(Math.sin(st * 6.5))
-          vrm.scene.position.y = baseY + hop * 0.12
-          if (lArm) lArm.rotation.z = 0.55 - hop * 0.3
-          if (rArm) rArm.rotation.z = -0.55 + hop * 0.3
-          if (head) head.rotation.x = -0.06
-        } else if (cur === 'failed') {
-          if (head) {
+          } else if (cur === 'review') {
+            if (head) { head.rotation.z = 0.16 + Math.sin(elapsed * 1.4) * 0.04; head.rotation.x = -0.08; head.rotation.y = 0.12 }
+            if (neck) neck.rotation.z = 0.05
+          } else if (cur === 'run') {
+            vrm.scene.position.y = baseY + Math.abs(Math.sin(elapsed * 7.5)) * 0.045
+            if (lArm) lArm.rotation.x = Math.sin(elapsed * 7.5) * 0.35
+            if (rArm) rArm.rotation.x = -Math.sin(elapsed * 7.5) * 0.35
+          } else if (cur === 'wave') {
+            if (rArm) { rArm.rotation.z = -0.35; rArm.rotation.x = -0.25 }
+            if (rFore) rFore.rotation.z = -0.9 + Math.sin(st * 9) * 0.45
+          } else if (cur === 'jump') {
+            const hop = Math.abs(Math.sin(st * 6.5))
+            vrm.scene.position.y = baseY + hop * 0.12
+            if (lArm) lArm.rotation.z = 0.55 - hop * 0.3
+            if (rArm) rArm.rotation.z = -0.55 + hop * 0.3
+          } else if (cur === 'failed' && head) {
             head.rotation.y = Math.sin(st * 8) * 0.22 * Math.exp(-st * 0.6)
             head.rotation.x = 0.12
-            head.rotation.z = 0.08
           }
         }
 
@@ -268,7 +256,7 @@ export default function VrmPetOverlay({
 
         // Facial expressions mapped to state
         setExpr(vrm, 'happy', cur === 'wave' || cur === 'jump' ? 0.85 : 0)
-        setExpr(vrm, 'relaxed', cur === 'review' ? 0.5 : 0)
+        setExpr(vrm, 'relaxed', cur === 'review' ? 0.45 : 0)
         setExpr(vrm, 'sad', cur === 'failed' ? 0.75 : 0)
 
         vrm.update(delta)
@@ -325,8 +313,36 @@ export default function VrmPetOverlay({
 
         scene.add(loadedVrm.scene)
         vrm = loadedVrm
+        mixer = new THREE.AnimationMixer(loadedVrm.scene)
         setLoading(false)
         animate()
+
+        // Load Mixamo FBX clips in parallel (IndexedDB custom override -> bundled /pet/<state>.fbx)
+        await Promise.all(
+          PET_STATES.map(async stName => {
+            try {
+              let buf = await loadPetAnimBuffer(stName)
+              if (!buf) {
+                const res = await fetch(`./pet/${stName}.fbx`)
+                if (res.ok) buf = await res.arrayBuffer()
+              }
+              if (!buf || disposed || !mixer || !vrm) return
+              const clip = retargetMixamoBuffer(buf, vrm, stName)
+              if (!clip || disposed) return
+              const act = mixer.clipAction(clip)
+              act.setLoop(THREE.LoopRepeat, Infinity)
+              actions.set(stName, act)
+              if (stateRef.current === stName && activeActionState !== stName) {
+                if (activeAction) activeAction.fadeOut(0.22)
+                act.reset().fadeIn(0.22).play()
+                activeAction = act
+                activeActionState = stName
+              }
+            } catch {
+              // ignore individual animation load failure; procedural fallback remains
+            }
+          })
+        )
       } catch (err) {
         if (!disposed) {
           setLoading(false)
@@ -340,6 +356,7 @@ export default function VrmPetOverlay({
       if (rafId) window.cancelAnimationFrame(rafId)
       document.removeEventListener('visibilitychange', onVisibility)
       if (objectUrl) URL.revokeObjectURL(objectUrl)
+      if (mixer) mixer.stopAllAction()
       if (vrm) {
         scene.remove(vrm.scene)
         VRMUtils.deepDispose(vrm.scene)
@@ -347,7 +364,7 @@ export default function VrmPetOverlay({
       renderer.dispose()
       if (container) container.innerHTML = ''
     }
-  }, [fileName, scale])
+  }, [fileName, scale, animKey])
 
   return (
     <div

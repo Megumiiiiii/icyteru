@@ -1,6 +1,8 @@
 export type PetPosition = 'bottom-right' | 'bottom-left'
 export type PetState = 'idle' | 'review' | 'run' | 'wave' | 'jump' | 'failed'
 
+export const PET_STATES: readonly PetState[] = ['idle', 'review', 'run', 'wave', 'jump', 'failed'] as const
+
 export interface PetSettings {
   enabled: boolean
   fileName: string
@@ -8,6 +10,7 @@ export interface PetSettings {
   position: PetPosition
   x: number | null
   y: number | null
+  customAnims: Partial<Record<PetState, string>>
 }
 
 const SETTINGS_KEY = 'icyteru.vrmPet.v1'
@@ -23,13 +26,21 @@ const DEFAULT_SETTINGS: PetSettings = {
   position: 'bottom-right',
   x: null,
   y: null,
+  customAnims: {},
 }
 
 export function getPetSettings(): PetSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
-    if (!raw) return { ...DEFAULT_SETTINGS }
+    if (!raw) return { ...DEFAULT_SETTINGS, customAnims: {} }
     const parsed = JSON.parse(raw) as Partial<PetSettings>
+    const customAnims: Partial<Record<PetState, string>> = {}
+    if (parsed.customAnims && typeof parsed.customAnims === 'object') {
+      for (const st of PET_STATES) {
+        const val = (parsed.customAnims as Record<string, unknown>)[st]
+        if (typeof val === 'string' && val) customAnims[st] = val
+      }
+    }
     return {
       enabled: Boolean(parsed.enabled),
       fileName: typeof parsed.fileName === 'string' ? parsed.fileName : '',
@@ -39,9 +50,10 @@ export function getPetSettings(): PetSettings {
       position: parsed.position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
       x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
       y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
+      customAnims,
     }
   } catch {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, customAnims: {} }
   }
 }
 
@@ -127,4 +139,53 @@ export async function clearVrmFile(): Promise<PetSettings> {
     // ignore
   }
   return setPetSettings({ fileName: '', enabled: false })
+}
+
+export async function savePetAnimFile(state: PetState, file: File): Promise<PetSettings> {
+  const buffer = await file.arrayBuffer()
+  const db = await openDb()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite')
+    tx.objectStore(STORE_NAME).put(buffer, `anim:${state}`)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to store animation file'))
+  })
+  db.close()
+  const cur = getPetSettings()
+  return setPetSettings({ customAnims: { ...cur.customAnims, [state]: file.name } })
+}
+
+export async function loadPetAnimBuffer(state: PetState): Promise<ArrayBuffer | null> {
+  try {
+    const db = await openDb()
+    const data = await new Promise<ArrayBuffer | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly')
+      const req = tx.objectStore(STORE_NAME).get(`anim:${state}`)
+      req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null)
+      req.onerror = () => reject(req.error)
+    })
+    db.close()
+    return data
+  } catch {
+    return null
+  }
+}
+
+export async function clearPetAnimFile(state: PetState): Promise<PetSettings> {
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).delete(`anim:${state}`)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  } catch {
+    // ignore
+  }
+  const cur = getPetSettings()
+  const nextAnims = { ...cur.customAnims }
+  delete nextAnims[state]
+  return setPetSettings({ customAnims: nextAnims })
 }
