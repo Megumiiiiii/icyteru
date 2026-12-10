@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
-import { loadVrmBuffer, type PetPosition, type PetState } from './petStore'
+import { loadVrmBuffer, setPetSettings, type PetPosition, type PetState } from './petStore'
 
 const STATE_LABELS: Record<PetState, string> = {
   idle: 'Idle',
@@ -18,17 +18,90 @@ export default function VrmPetOverlay({
   fileName,
   scale,
   position,
+  x,
+  y,
 }: {
   state: PetState
   fileName: string
   scale: number
   position: PetPosition
+  x: number | null
+  y: number | null
 }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const stateRef = useRef<PetState>(state)
   const stateTimeRef = useRef<number>(0)
+  const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
+  const [coords, setCoords] = useState<{ x: number; y: number } | null>(() =>
+    x != null && y != null ? { x, y } : null
+  )
+  const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setCoords(x != null && y != null ? { x, y } : null)
+  }, [x, y])
+
+  useEffect(() => {
+    const onResize = () => {
+      setCoords(prev => {
+        if (!prev) return prev
+        const el = wrapRef.current
+        const w = el?.offsetWidth ?? Math.round(210 * scale)
+        const h = el?.offsetHeight ?? Math.round(270 * scale)
+        const nx = Math.min(Math.max(0, prev.x), Math.max(0, window.innerWidth - w))
+        const ny = Math.min(Math.max(0, prev.y), Math.max(0, window.innerHeight - h))
+        return nx === prev.x && ny === prev.y ? prev : { x: nx, y: ny }
+      })
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [scale])
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    const el = wrapRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    dragRef.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+    }
+    setDragging(true)
+    try { el.setPointerCapture(event.pointerId) } catch { /* ignore */ }
+  }
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    const el = wrapRef.current
+    if (!drag || !el || drag.pointerId !== event.pointerId) return
+    const w = el.offsetWidth || Math.round(210 * scale)
+    const h = el.offsetHeight || Math.round(270 * scale)
+    const nx = Math.min(Math.max(0, event.clientX - drag.offsetX), Math.max(0, window.innerWidth - w))
+    const ny = Math.min(Math.max(0, event.clientY - drag.offsetY), Math.max(0, window.innerHeight - h))
+    setCoords({ x: Math.round(nx), y: Math.round(ny) })
+  }
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    const el = wrapRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+    if (el) {
+      try { el.releasePointerCapture(event.pointerId) } catch { /* ignore */ }
+      const rect = el.getBoundingClientRect()
+      setPetSettings({ x: Math.round(rect.left), y: Math.round(rect.top) })
+    }
+  }
+
+  const onDoubleClick = () => {
+    setCoords(null)
+    setPetSettings({ x: null, y: null })
+  }
 
   useEffect(() => {
     if (stateRef.current !== state) {
@@ -278,9 +351,16 @@ export default function VrmPetOverlay({
 
   return (
     <div
-      className={`vrm-pet-overlay ${position}`}
+      ref={wrapRef}
+      className={`vrm-pet-overlay ${position}${dragging ? ' dragging' : ''}`}
+      style={coords ? { left: coords.x, top: coords.y, right: 'auto', bottom: 'auto' } : undefined}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onDoubleClick={onDoubleClick}
       aria-label={`3D Pet: ${STATE_LABELS[state]}`}
-      title={`${fileName || 'VRM Pet'} · ${STATE_LABELS[state]}`}
+      title={`${fileName || 'VRM Pet'} · ${STATE_LABELS[state]} (drag to move, double-click to reset)`}
     >
       <div className="vrm-pet-canvas" ref={hostRef} />
       {loading && <span className="vrm-pet-badge">Loading VRM…</span>}

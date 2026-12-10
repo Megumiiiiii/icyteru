@@ -1763,6 +1763,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
               fileName={petSettings.fileName}
               scale={petSettings.scale}
               position={petSettings.position}
+              x={petSettings.x}
+              y={petSettings.y}
             />
           </Suspense>
         )}

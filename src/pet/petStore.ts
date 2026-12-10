@@ -6,6 +6,8 @@ export interface PetSettings {
   fileName: string
   scale: number
   position: PetPosition
+  x: number | null
+  y: number | null
 }
 
 const SETTINGS_KEY = 'icyteru.vrmPet.v1'
@@ -19,6 +21,8 @@ const DEFAULT_SETTINGS: PetSettings = {
   fileName: '',
   scale: 1,
   position: 'bottom-right',
+  x: null,
+  y: null,
 }
 
 export function getPetSettings(): PetSettings {
@@ -33,6 +37,8 @@ export function getPetSettings(): PetSettings {
         ? Math.min(1.6, Math.max(0.6, parsed.scale))
         : 1,
       position: parsed.position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
+      x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

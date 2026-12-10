@@ -854,8 +854,8 @@ function VrmPetCard() {
               <button
                 key={pos}
                 type="button"
-                className={pet.position === pos ? 'solid' : 'ghost'}
-                onClick={() => setPet(setPetSettings({ position: pos }))}
+                className={pet.position === pos && pet.x == null ? 'solid' : 'ghost'}
+                onClick={() => setPet(setPetSettings({ position: pos, x: null, y: null }))}
               >
                 {pos === 'bottom-right' ? 'Bottom right' : 'Bottom left'}
               </button>
