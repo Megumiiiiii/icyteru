@@ -602,7 +602,7 @@ test('latestTodoItems keeps the newest todo list of a transcript', () => {
   assert.deepEqual(latestTodoItems([messages[0]]), [])
 })
 
-test('retainedTodoOf keeps the newest list anywhere, keyed by its message', () => {
+test('retainedTodoOf only keeps a list from the last turn', () => {
   const todoTool = (id: string, todos: unknown[]) => ({ id, textOffset: 0, name: 'todo_list', argsText: '', resultText: JSON.stringify({ todos }), status: 'done' as const })
   const messages = [
     { id: 'u1', role: 'user' as const, text: 'a', tools: [], pending: false },
@@ -610,8 +610,10 @@ test('retainedTodoOf keeps the newest list anywhere, keyed by its message', () =
     { id: 'u2', role: 'user' as const, text: 'b', tools: [], pending: false },
     { id: 'a2', role: 'assistant' as const, text: 'jawaban biasa', tools: [], pending: false }
   ]
-  // The newest list survives even when a later turn has no todo of its own.
-  const entry = retainedTodoOf(messages)
+  // A list from an earlier turn must not resurface under the newest one.
+  assert.equal(retainedTodoOf(messages), null)
+  // Within the last turn it is still found, keyed by its message.
+  const entry = retainedTodoOf(messages.slice(0, 2))
   assert.equal(entry?.key, 'a1')
   assert.deepEqual(entry?.todos.map(item => item.label), ['A'])
   assert.equal(retainedTodoOf([messages[0]]), null)

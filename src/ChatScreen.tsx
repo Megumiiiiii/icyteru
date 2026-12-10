@@ -514,7 +514,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     }
   }, [])
 
-  const [steerPending, setSteerPending] = useState<{ toolCount: number } | null>(null)
+  const [steerPending, setSteerPending] = useState<{ toolCount: number; startedAt: number } | null>(null)
   const [steerNote, setSteerNote] = useState<{ text: string; age: number } | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const [queueEdit, setQueueEdit] = useState<{ id: string; text: string } | null>(null)
@@ -545,9 +545,14 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     const id = snapshot.activeSessionId
     if (!id) return
     const entry = retainedTodoOf(snapshot.transcript.messages)
-    if (!entry) return
     setRetainedTodos(current => {
       const previous = current[id]
+      if (!entry) {
+        if (!previous) return current
+        const next = { ...current }
+        delete next[id]
+        return next
+      }
       if (previous && previous.key === entry.key && previous.todos.length === entry.todos.length && previous.todos.every((item, index) => item.id === entry.todos[index].id && item.status === entry.todos[index].status)) return current
       return { ...current, [id]: entry }
     })
@@ -737,6 +742,10 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     () => snapshot.transcript.messages.reduce((count, message) => count + message.tools.length, 0),
     [snapshot.transcript.messages]
   )
+  // beginSteer runs after an await, so the render-time toolCount it closed over
+  // may already be stale; read the latest one through a ref.
+  const toolCountRef = useRef(toolCount)
+  toolCountRef.current = toolCount
 
   useEffect(() => {
     const shot = new URLSearchParams(location.search).get('shot') || ''
@@ -1040,13 +1049,18 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   }, [notice])
 
   // A steer is read at the agent's next tool call, not on a timer. Keep the
-  // notice until a new tool row appears or the turn ends.
+  // notice until a new tool row appears or the turn ends, but never less than
+  // three seconds: a row can land a frame after the steer resolves, which used
+  // to clear the card before it was ever painted.
   useEffect(() => {
     if (!steerPending) return
-    if (toolCount > steerPending.toolCount || !streaming) {
+    if (!(toolCount > steerPending.toolCount || !streaming)) return
+    const wait = Math.max(0, 3000 - (Date.now() - steerPending.startedAt))
+    const timer = setTimeout(() => {
       setSteerPending(null)
       setSteerNote(null)
-    }
+    }, wait)
+    return () => clearTimeout(timer)
   }, [toolCount, streaming, steerPending])
 
   useEffect(() => {
@@ -1136,7 +1150,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   function beginSteer(text: string): void {
     setNotice('')
     setSteerNote({ text, age: 0 })
-    setSteerPending({ toolCount })
+    setSteerPending({ toolCount: toolCountRef.current, startedAt: Date.now() })
   }
 
   async function send() {
@@ -1522,6 +1536,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
                               onClick={() => queueAction(async () => {
                                 const note = await window.icyteru.sendQueuedNow?.(entry.id)
                                 if (note) beginSteer(note)
+                                else if (note === null) setNotice('Steer tidak tersedia — pesan dikirim sebagai turn baru.')
                               })}
                             >↑</button>
                             <button

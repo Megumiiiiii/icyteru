@@ -683,7 +683,10 @@ export function latestTodoItems(messages: TranscriptMessage[]) {
  * per-turn card while that turn is still present.
  */
 export function retainedTodoOf(messages: TranscriptMessage[]): { key: string; todos: ReturnType<typeof latestTodoItems> } | null {
+  // Only the last turn: scanning past its opening user message would carry a
+  // todo from an earlier turn under the newest one.
   for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') return null
     const todos = extractTodoItems(messages[index].tools)
     if (todos.length) return { key: messages[index].id, todos }
   }
