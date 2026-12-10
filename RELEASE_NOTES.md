@@ -1,3 +1,25 @@
+## v0.0.107
+
+### Added
+
+- **A 3D VRM Pet in the app**: a lazy-loaded overlay that reacts to the Hermes
+  agent states, can be dragged anywhere in the window, and has its own settings
+  section and store.
+
+### Changed
+
+- **The todo checklist card follows the minimal Antigravity step style.**
+- **Consecutive activity groups merge** into one, and reasoning streams live
+  instead of arriving at the end of a step.
+
+### Fixed
+
+- **A steered message shows what was typed**, without the out-of-band wrapper the
+  gateway stores for the model (display only; stored text untouched).
+- **Missing tool groups are reconciled** when the transcript is rebuilt.
+- **Switching the pet's session is guarded**, and the full-body VRM is framed from
+  head to toe without clipping the feet.
+
 ## v0.0.106
 
 ### Added
