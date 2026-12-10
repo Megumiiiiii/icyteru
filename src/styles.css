@@ -4657,6 +4657,39 @@ html.app-hidden *::after {
   flex: none;
 }
 
+/* ── 3D VRM Pet Overlay (Hermes Pets style) ───────────────────────────────── */
+.vrm-pet-overlay {
+  position: fixed;
+  bottom: 18px;
+  z-index: 25;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.28));
+}
+.vrm-pet-overlay.bottom-right {
+  right: 18px;
+}
+.vrm-pet-overlay.bottom-left {
+  left: 252px;
+}
+.vrm-pet-canvas canvas {
+  display: block;
+}
+.vrm-pet-badge {
+  margin-top: -8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.vrm-pet-badge.error {
+  color: var(--danger);
+}
+
 .font-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

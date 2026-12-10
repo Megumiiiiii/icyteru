@@ -1,0 +1,290 @@
+import { useEffect, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
+import { loadVrmBuffer, type PetPosition, type PetState } from './petStore'
+
+const STATE_LABELS: Record<PetState, string> = {
+  idle: 'Idle',
+  review: 'Thinking',
+  run: 'Working',
+  wave: 'Done!',
+  jump: 'Plan complete!',
+  failed: 'Oops…',
+}
+
+export default function VrmPetOverlay({
+  state,
+  fileName,
+  scale,
+  position,
+}: {
+  state: PetState
+  fileName: string
+  scale: number
+  position: PetPosition
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const stateRef = useRef<PetState>(state)
+  const stateTimeRef = useRef<number>(0)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (stateRef.current !== state) {
+      stateRef.current = state
+      stateTimeRef.current = 0
+    }
+  }, [state])
+
+  useEffect(() => {
+    const container = hostRef.current
+    if (!container) return
+
+    let disposed = false
+    let rafId = 0
+    let vrm: VRM | null = null
+    let objectUrl: string | null = null
+
+    const width = Math.round(210 * scale)
+    const height = Math.round(270 * scale)
+
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.setSize(width, height)
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.setClearColor(0x000000, 0)
+    container.innerHTML = ''
+    container.appendChild(renderer.domElement)
+
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(28, width / height, 0.1, 20)
+    camera.position.set(0, 1.15, 2.35)
+    camera.lookAt(0, 1.05, 0)
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35)
+    keyLight.position.set(1.2, 2.2, 2.0)
+    scene.add(keyLight)
+
+    const fillLight = new THREE.DirectionalLight(0xc8dcff, 0.55)
+    fillLight.position.set(-1.5, 1.2, 1.2)
+    scene.add(fillLight)
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.65)
+    scene.add(ambient)
+
+    const clock = new THREE.Clock()
+    let blinkTimer = 2.8
+    let blinkProgress = 0
+    let baseY = 0
+
+    const setExpr = (target: VRM, name: string, value: number) => {
+      try {
+        target.expressionManager?.setValue(name, value)
+      } catch {
+        // expression not present on this VRM
+      }
+    }
+
+    const animate = () => {
+      if (disposed) return
+      if (document.hidden) {
+        rafId = 0
+        return
+      }
+      rafId = window.requestAnimationFrame(animate)
+      const delta = Math.min(clock.getDelta(), 0.05)
+      const elapsed = clock.elapsedTime
+      stateTimeRef.current += delta
+
+      if (vrm) {
+        const cur = stateRef.current
+        const st = stateTimeRef.current
+        const h = vrm.humanoid
+
+        const head = h?.getNormalizedBoneNode('head')
+        const neck = h?.getNormalizedBoneNode('neck')
+        const spine = h?.getNormalizedBoneNode('spine')
+        const chest = h?.getNormalizedBoneNode('chest')
+        const lArm = h?.getNormalizedBoneNode('leftUpperArm')
+        const rArm = h?.getNormalizedBoneNode('rightUpperArm')
+        const lFore = h?.getNormalizedBoneNode('leftLowerArm')
+        const rFore = h?.getNormalizedBoneNode('rightLowerArm')
+
+        // Gentle breathing baseline
+        const breath = Math.sin(elapsed * 2.1)
+        if (chest) chest.rotation.x = breath * 0.025
+        if (spine) spine.rotation.z = Math.sin(elapsed * 0.9) * 0.015
+
+        // Natural relaxed arms (out of T-pose)
+        if (lArm) {
+          lArm.rotation.z = 1.18 + breath * 0.03
+          lArm.rotation.x = 0.06
+        }
+        if (rArm) {
+          rArm.rotation.z = -1.18 - breath * 0.03
+          rArm.rotation.x = 0.06
+        }
+        if (lFore) lFore.rotation.z = 0.14
+        if (rFore) rFore.rotation.z = -0.14
+
+        // Reset root bounce
+        vrm.scene.position.y = baseY
+
+        // State-specific procedural motion
+        if (cur === 'idle') {
+          if (head) {
+            head.rotation.y = Math.sin(elapsed * 0.65) * 0.1
+            head.rotation.z = Math.sin(elapsed * 0.45) * 0.04
+            head.rotation.x = Math.sin(elapsed * 0.8) * 0.03
+          }
+        } else if (cur === 'review') {
+          if (head) {
+            head.rotation.z = 0.16 + Math.sin(elapsed * 1.4) * 0.04
+            head.rotation.x = -0.08 + Math.sin(elapsed * 1.1) * 0.03
+            head.rotation.y = 0.12
+          }
+          if (neck) neck.rotation.z = 0.05
+        } else if (cur === 'run') {
+          const bounce = Math.abs(Math.sin(elapsed * 7.5))
+          vrm.scene.position.y = baseY + bounce * 0.045
+          if (head) {
+            head.rotation.x = 0.06 + Math.sin(elapsed * 7.5) * 0.04
+            head.rotation.y = Math.sin(elapsed * 3.75) * 0.08
+            head.rotation.z = 0
+          }
+          if (lArm) lArm.rotation.x = Math.sin(elapsed * 7.5) * 0.35
+          if (rArm) rArm.rotation.x = -Math.sin(elapsed * 7.5) * 0.35
+        } else if (cur === 'wave') {
+          if (rArm) {
+            rArm.rotation.z = -0.35
+            rArm.rotation.x = -0.25
+          }
+          if (rFore) {
+            rFore.rotation.z = -0.9 + Math.sin(st * 9) * 0.45
+          }
+          if (head) {
+            head.rotation.z = -0.1
+            head.rotation.y = Math.sin(st * 3) * 0.08
+          }
+        } else if (cur === 'jump') {
+          const hop = Math.abs(Math.sin(st * 6.5))
+          vrm.scene.position.y = baseY + hop * 0.12
+          if (lArm) lArm.rotation.z = 0.55 - hop * 0.3
+          if (rArm) rArm.rotation.z = -0.55 + hop * 0.3
+          if (head) head.rotation.x = -0.06
+        } else if (cur === 'failed') {
+          if (head) {
+            head.rotation.y = Math.sin(st * 8) * 0.22 * Math.exp(-st * 0.6)
+            head.rotation.x = 0.12
+            head.rotation.z = 0.08
+          }
+        }
+
+        // Auto eye blink
+        blinkTimer -= delta
+        if (blinkTimer <= 0) {
+          blinkProgress += delta * 9
+          const blinkVal = blinkProgress < 1 ? blinkProgress : Math.max(0, 2 - blinkProgress)
+          setExpr(vrm, 'blink', blinkVal)
+          if (blinkProgress >= 2) {
+            blinkProgress = 0
+            blinkTimer = 2.6 + Math.random() * 3.2
+          }
+        }
+
+        // Facial expressions mapped to state
+        setExpr(vrm, 'happy', cur === 'wave' || cur === 'jump' ? 0.85 : 0)
+        setExpr(vrm, 'relaxed', cur === 'review' ? 0.5 : 0)
+        setExpr(vrm, 'sad', cur === 'failed' ? 0.75 : 0)
+
+        vrm.update(delta)
+      }
+
+      renderer.render(scene, camera)
+    }
+
+    const onVisibility = () => {
+      if (!document.hidden && !disposed && !rafId) {
+        clock.getDelta()
+        animate()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    void (async () => {
+      try {
+        setLoading(true)
+        setError('')
+        const buffer = await loadVrmBuffer()
+        if (disposed) return
+        if (!buffer) {
+          setLoading(false)
+          setError('No .vrm file loaded')
+          return
+        }
+        const blob = new Blob([buffer], { type: 'model/gltf-binary' })
+        objectUrl = URL.createObjectURL(blob)
+
+        const loader = new GLTFLoader()
+        loader.register(parser => new VRMLoaderPlugin(parser))
+        const gltf = await loader.loadAsync(objectUrl)
+        if (disposed) return
+
+        const loadedVrm = gltf.userData.vrm as VRM | undefined
+        if (!loadedVrm) throw new Error('Invalid VRM model')
+
+        VRMUtils.removeUnnecessaryVertices(gltf.scene)
+        VRMUtils.combineSkeletons(gltf.scene)
+        VRMUtils.rotateVRM0(loadedVrm)
+
+        // Frame model height cleanly
+        const box = new THREE.Box3().setFromObject(loadedVrm.scene)
+        const size = new THREE.Vector3()
+        const center = new THREE.Vector3()
+        box.getSize(size)
+        box.getCenter(center)
+        const targetHeight = 1.55
+        const normScale = size.y > 0.01 ? targetHeight / size.y : 1
+        loadedVrm.scene.scale.setScalar(normScale)
+        loadedVrm.scene.position.set(-center.x * normScale, -box.min.y * normScale, -center.z * normScale)
+        baseY = loadedVrm.scene.position.y
+
+        scene.add(loadedVrm.scene)
+        vrm = loadedVrm
+        setLoading(false)
+        animate()
+      } catch (err) {
+        if (!disposed) {
+          setLoading(false)
+          setError(err instanceof Error ? err.message : 'Failed to load VRM')
+        }
+      }
+    })()
+
+    return () => {
+      disposed = true
+      if (rafId) window.cancelAnimationFrame(rafId)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      if (vrm) {
+        scene.remove(vrm.scene)
+        VRMUtils.deepDispose(vrm.scene)
+      }
+      renderer.dispose()
+      if (container) container.innerHTML = ''
+    }
+  }, [fileName, scale])
+
+  return (
+    <div
+      className={`vrm-pet-overlay ${position}`}
+      aria-label={`3D Pet: ${STATE_LABELS[state]}`}
+      title={`${fileName || 'VRM Pet'} · ${STATE_LABELS[state]}`}
+    >
+      <div className="vrm-pet-canvas" ref={hostRef} />
+      {loading && <span className="vrm-pet-badge">Loading VRM…</span>}
+      {error && <span className="vrm-pet-badge error">{error}</span>}
+    </div>
+  )
+}

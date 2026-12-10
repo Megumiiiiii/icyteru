@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
+import { Fragment, Suspense, lazy, memo, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
@@ -27,6 +27,9 @@ import { SakugaField } from './SakugaField'
 import { MessageActions } from './MessageActions'
 import { ensureSakugaElement, playSendEffect, showSakugaToast } from './sakuga-ui'
 import { ago } from './time'
+import { getPetSettings, subscribePetSettings, type PetSettings, type PetState } from './pet/petStore'
+
+const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
 
 type IncomingAttachment = {
   path: string
@@ -731,6 +734,30 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   }, [streaming, registryTasks, snapshot.transcript.messages])
 
   const hasLiveProgress = bgTasks.length > 0
+
+  const [petSettings, setPetSettingsState] = useState<PetSettings>(() => getPetSettings())
+  const [petTransient, setPetTransient] = useState<PetState | null>(null)
+  const prevStreamingRef = useRef(false)
+
+  useEffect(() => subscribePetSettings(setPetSettingsState), [])
+
+  useEffect(() => {
+    const wasStreaming = prevStreamingRef.current
+    prevStreamingRef.current = streaming
+    if (!wasStreaming || streaming) return
+    const lastMsg = snapshot.transcript.messages[snapshot.transcript.messages.length - 1]
+    const lastTodos = lastMsg ? extractTodoItems(lastMsg.tools) : []
+    const allTodosDone = lastTodos.length > 0 && lastTodos.every(t => t.status === 'done')
+    const nextState: PetState = lastMsg?.error ? 'failed' : allTodosDone ? 'jump' : 'wave'
+    setPetTransient(nextState)
+    const ms = nextState === 'failed' ? 4000 : nextState === 'jump' ? 3500 : 3000
+    const timer = window.setTimeout(() => setPetTransient(null), ms)
+    return () => window.clearTimeout(timer)
+  }, [streaming, snapshot.transcript.messages])
+
+  const petState: PetState = streaming
+    ? (toolRunning ? 'run' : 'review')
+    : (petTransient ?? 'idle')
 
   const phaseStartedAt = toolRunning ? (runningTool?.startedAt ?? null) : thinkingStartedAt
   const writingTool = Boolean(runningTool && ['write_file', 'patch'].includes(runningTool.name))
@@ -1728,6 +1755,16 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             </svg>
             <span>{`${snapshot.tokensPerSecond} tok/s`}</span>
           </div>
+        )}
+        {petSettings.enabled && petSettings.fileName && (
+          <Suspense fallback={null}>
+            <VrmPetOverlay
+              state={petState}
+              fileName={petSettings.fileName}
+              scale={petSettings.scale}
+              position={petSettings.position}
+            />
+          </Suspense>
         )}
         {desktopPreview && !showDesktopPreview && (
           <button className="preview-reopen" type="button" onClick={() => setDismissedPreview('')}>

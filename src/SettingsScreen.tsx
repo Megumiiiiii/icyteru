@@ -7,6 +7,7 @@ import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
+import { clearVrmFile, getPetSettings, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings } from './pet/petStore'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
@@ -651,6 +652,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </div>
           <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
         </section>
+        <VrmPetCard />
         <WorkspaceCard />
         <BackgroundConnectionCard />
         <div className="settings-row-3">
@@ -768,6 +770,111 @@ function WorkspaceCard() {
         <button className="solid" type="button" onClick={save}>Save workspace</button>
         {note && <span className="hint">{note}</span>}
       </div>
+    </section>
+  )
+}
+
+function VrmPetCard() {
+  const [pet, setPet] = useState<PetSettings>(() => getPetSettings())
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => subscribePetSettings(setPet), [])
+
+  async function onPickFile(file: File | undefined) {
+    if (!file) return
+    if (!file.name.toLowerCase().endsWith('.vrm')) {
+      setNote('Please choose a .vrm file (VRM 0.0 or VRM 1.0, such as your HermesMate avatar).')
+      return
+    }
+    setBusy(true)
+    setNote('')
+    try {
+      const next = await saveVrmFile(file)
+      setPet(next)
+      setNote(`Loaded ${file.name}.`)
+    } catch (err) {
+      setNote(errorText(err, 'Could not save the VRM file.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section>
+      <h2>3D Pet (VRM)</h2>
+      <p className="hint">
+        Optional 3D mascot overlay using your existing <code>.vrm</code> avatar (like HermesMate). Reacts to agent states (idle, thinking, working, done, plan complete, error) and auto-pauses when hidden in the tray.
+      </p>
+      <div className="row">
+        <button
+          className={pet.enabled ? 'solid' : 'ghost'}
+          type="button"
+          role="switch"
+          aria-checked={pet.enabled}
+          disabled={!pet.fileName && !pet.enabled}
+          onClick={() => setPet(setPetSettings({ enabled: !pet.enabled }))}
+        >
+          3D Pet: {pet.enabled ? 'On' : 'Off'}
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".vrm"
+          style={{ display: 'none' }}
+          onChange={event => {
+            const f = event.target.files?.[0]
+            event.target.value = ''
+            void onPickFile(f)
+          }}
+        />
+        <button className="ghost" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
+          {busy ? 'Saving…' : pet.fileName ? 'Change .vrm' : 'Choose .vrm avatar'}
+        </button>
+        {pet.fileName && (
+          <button
+            className="ghost"
+            type="button"
+            disabled={busy}
+            onClick={() => void clearVrmFile().then(next => { setPet(next); setNote('Removed 3D pet avatar.') })}
+          >
+            Remove
+          </button>
+        )}
+      </div>
+      {pet.fileName && (
+        <p className="hint">Avatar: <strong>{pet.fileName}</strong></p>
+      )}
+      <div className="settings-pair">
+        <label>
+          Position
+          <div className="row">
+            {(['bottom-right', 'bottom-left'] as PetPosition[]).map(pos => (
+              <button
+                key={pos}
+                type="button"
+                className={pet.position === pos ? 'solid' : 'ghost'}
+                onClick={() => setPet(setPetSettings({ position: pos }))}
+              >
+                {pos === 'bottom-right' ? 'Bottom right' : 'Bottom left'}
+              </button>
+            ))}
+          </div>
+        </label>
+        <label>
+          Size ({Math.round(pet.scale * 100)}%)
+          <input
+            type="range"
+            min={0.6}
+            max={1.6}
+            step={0.05}
+            value={pet.scale}
+            onChange={event => setPet(setPetSettings({ scale: Number(event.target.value) }))}
+          />
+        </label>
+      </div>
+      {note && <p className="hint">{note}</p>}
     </section>
   )
 }
