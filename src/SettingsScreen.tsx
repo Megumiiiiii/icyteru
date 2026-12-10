@@ -821,7 +821,7 @@ function VrmPetCard() {
         <input
           ref={fileRef}
           type="file"
-          accept=".vrm"
+          accept=".vrm,.glb,application/octet-stream,*/*"
           style={{ display: 'none' }}
           onChange={event => {
             const f = event.target.files?.[0]
@@ -894,7 +894,7 @@ function VrmPetCard() {
                   Change .fbx
                   <input
                     type="file"
-                    accept=".fbx"
+                    accept=".fbx,application/octet-stream,*/*"
                     style={{ display: 'none' }}
                     onChange={event => {
                       const f = event.target.files?.[0]

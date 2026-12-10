@@ -737,10 +737,26 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   const [petSettings, setPetSettingsState] = useState<PetSettings>(() => getPetSettings())
   const [petTransient, setPetTransient] = useState<PetState | null>(null)
+  const [appHidden, setAppHidden] = useState(() =>
+    typeof document !== 'undefined' && (document.hidden || document.documentElement.classList.contains('app-hidden'))
+  )
   const prevStreamingRef = useRef(false)
   const prevSessionRef = useRef(snapshot.activeSessionId)
 
   useEffect(() => subscribePetSettings(setPetSettingsState), [])
+  useEffect(() => {
+    const onAppHidden = (event: Event) => {
+      const hidden = Boolean((event as CustomEvent<boolean>).detail)
+      setAppHidden(hidden)
+    }
+    const onVis = () => setAppHidden(document.hidden || document.documentElement.classList.contains('app-hidden'))
+    window.addEventListener('icyteru:app-hidden', onAppHidden)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener('icyteru:app-hidden', onAppHidden)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
 
   useEffect(() => {
     const wasStreaming = prevStreamingRef.current
@@ -1763,7 +1779,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             <span>{`${snapshot.tokensPerSecond} tok/s`}</span>
           </div>
         )}
-        {petSettings.enabled && petSettings.fileName && (
+        {petSettings.enabled && petSettings.fileName && !appHidden && (
           <Suspense fallback={null}>
             <VrmPetOverlay
               state={petState}

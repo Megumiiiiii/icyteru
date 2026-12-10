@@ -234,14 +234,32 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   }, [])
 
   useEffect(() => {
+    let trayHidden = false
     const syncVisibility = () => {
-      const hidden = document.hidden
+      const hidden = trayHidden || document.hidden
       setAppHidden(hidden)
       document.documentElement.classList.toggle('app-hidden', hidden)
+      window.dispatchEvent(new CustomEvent('icyteru:app-hidden', { detail: hidden }))
     }
     syncVisibility()
     document.addEventListener('visibilitychange', syncVisibility)
+    let unlisten: (() => void) | null = null
+    let cancelled = false
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      void import('@tauri-apps/api/event').then(({ listen }) =>
+        listen<boolean>('icyteru-window-visible', event => {
+          if (cancelled) return
+          trayHidden = event.payload === false
+          syncVisibility()
+        })
+      ).then(fn => {
+        if (cancelled) fn()
+        else unlisten = fn
+      }).catch(() => undefined)
+    }
     return () => {
+      cancelled = true
+      if (unlisten) unlisten()
       document.removeEventListener('visibilitychange', syncVisibility)
       document.documentElement.classList.remove('app-hidden')
     }

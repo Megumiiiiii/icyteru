@@ -33,6 +33,9 @@ export default function VrmPetOverlay({
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
+  const scaleRef = useRef<number>(scale)
   const stateRef = useRef<PetState>(state)
   const stateTimeRef = useRef<number>(0)
   const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
@@ -42,6 +45,19 @@ export default function VrmPetOverlay({
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    scaleRef.current = scale
+    const width = Math.round(210 * scale)
+    const height = Math.round(270 * scale)
+    if (rendererRef.current) {
+      rendererRef.current.setSize(width, height)
+    }
+    if (cameraRef.current) {
+      cameraRef.current.aspect = width / height
+      cameraRef.current.updateProjectionMatrix()
+    }
+  }, [scale])
 
   useEffect(() => {
     setCoords(x != null && y != null ? { x, y } : null)
@@ -126,14 +142,15 @@ export default function VrmPetOverlay({
     let activeActionState: PetState | null = null
     let objectUrl: string | null = null
 
-    const width = Math.round(210 * scale)
-    const height = Math.round(270 * scale)
+    const width = Math.round(210 * scaleRef.current)
+    const height = Math.round(270 * scaleRef.current)
 
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
     renderer.setSize(width, height)
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.setClearColor(0x000000, 0)
+    rendererRef.current = renderer
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
@@ -141,6 +158,7 @@ export default function VrmPetOverlay({
     const camera = new THREE.PerspectiveCamera(28, width / height, 0.1, 20)
     camera.position.set(0, 0.84, 3.75)
     camera.lookAt(0, 0.8, 0)
+    cameraRef.current = camera
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.35)
     keyLight.position.set(1.2, 2.2, 2.0)
@@ -166,14 +184,18 @@ export default function VrmPetOverlay({
       }
     }
 
-    const animate = () => {
+    let lastFrameAt = 0
+    const animate = (now = performance.now()) => {
       if (disposed) return
-      if (document.hidden) {
+      if (document.hidden || document.documentElement.classList.contains('app-hidden')) {
         rafId = 0
         return
       }
       rafId = window.requestAnimationFrame(animate)
-      const delta = Math.min(clock.getDelta(), 0.05)
+      // Cap to ~30fps to keep GPU & RAM light for a desktop companion
+      if (now - lastFrameAt < 32) return
+      lastFrameAt = now
+      const delta = Math.min(clock.getDelta(), 0.066)
       const elapsed = clock.elapsedTime
       stateTimeRef.current += delta
 
@@ -356,15 +378,21 @@ export default function VrmPetOverlay({
       if (rafId) window.cancelAnimationFrame(rafId)
       document.removeEventListener('visibilitychange', onVisibility)
       if (objectUrl) URL.revokeObjectURL(objectUrl)
-      if (mixer) mixer.stopAllAction()
+      if (mixer) {
+        mixer.stopAllAction()
+        if (vrm) mixer.uncacheRoot(vrm.scene)
+      }
       if (vrm) {
         scene.remove(vrm.scene)
         VRMUtils.deepDispose(vrm.scene)
       }
+      renderer.forceContextLoss()
       renderer.dispose()
+      if (rendererRef.current === renderer) rendererRef.current = null
+      if (cameraRef.current === camera) cameraRef.current = null
       if (container) container.innerHTML = ''
     }
-  }, [fileName, scale, animKey])
+  }, [fileName, animKey])
 
   return (
     <div

@@ -4680,6 +4680,11 @@ html.app-hidden *::after {
 .vrm-pet-overlay.bottom-left {
   left: 252px;
 }
+@media (max-width: 720px) {
+  .vrm-pet-overlay.bottom-left {
+    left: 12px;
+  }
+}
 .vrm-pet-canvas canvas {
   display: block;
 }

@@ -246,6 +246,7 @@ pub fn show_main(app: &AppHandle) {
             let _ = window.set_always_on_top(false);
         }
         let _ = window.set_focus();
+        let _ = app.emit("icyteru-window-visible", true);
     }
 }
 
@@ -276,6 +277,7 @@ pub fn intercept_close(window: &tauri::Window) -> bool {
     if state.quitting.load(Ordering::Relaxed) || state.behavior(app) != TRAY {
         return false;
     }
+    let _ = app.emit("icyteru-window-visible", false);
     let _ = window.hide();
     true
 }
