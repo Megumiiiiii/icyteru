@@ -2528,21 +2528,31 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false 
 }
 
 function TodoChecklist({ todos }: { todos: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> }) {
-  const done = todos.filter(item => item.status === 'done').length
-  const current = todos.find(item => item.status === 'running') ?? todos.find(item => item.status === 'pending')
   return (
-    <div className="tool-todo">
-      <div className="tool-todo-head">
-        <strong>{done} of {todos.length}</strong>
-        {current && <span className="tool-todo-current">· {current.label}</span>}
-      </div>
+    <div className="tool-todo" role="list" aria-label="Task steps">
       <ul className="tool-todo-list">
         {todos.map(item => (
-          <li key={item.id} className={`tool-todo-item ${item.status}`}>
+          <li key={item.id} className={`tool-todo-item ${item.status}`} role="listitem">
             <span className="tool-todo-mark" aria-hidden="true">
-              {item.status === 'done' ? '✓' : item.status === 'running' ? <span className="tool-status running" /> : '○'}
+              {item.status === 'done' ? (
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
+                  <path d="M5.4 8.2 7.15 9.95 10.75 6.35" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ) : item.status === 'running' ? (
+                <svg className="tool-todo-spinner" width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+                  <circle cx="5.2" cy="5.2" r="1.65" className="d1" />
+                  <circle cx="10.8" cy="5.2" r="1.65" className="d2" />
+                  <circle cx="10.8" cy="10.8" r="1.65" className="d3" />
+                  <circle cx="5.2" cy="10.8" r="1.65" className="d4" />
+                </svg>
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
+                </svg>
+              )}
             </span>
-            <span>{item.label}</span>
+            <span className="tool-todo-label">{item.label}</span>
           </li>
         ))}
       </ul>

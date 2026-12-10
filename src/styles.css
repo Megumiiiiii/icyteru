@@ -4757,32 +4757,65 @@ html.app-hidden *::after {
   background: color-mix(in srgb, var(--ink) 40%, transparent);
 }
 
-/* Todo/plan checklist, rendered inside the turn's activity group so it stays in
-   the transcript like the tool rows it came from. */
+/* Todo/plan checklist, Antigravity-style minimal rounded step card. */
 .tool-todo {
-  margin: 6px 2px 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  margin: 8px 0 10px;
+  padding: 13px 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 52%, transparent);
+  backdrop-filter: blur(var(--panel-blur, 10px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 10px));
 }
-.tool-todo-head {
+.tool-todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.tool-todo-item {
   display: flex;
-  gap: 6px;
-  align-items: baseline;
-  font-size: 12.5px;
-  color: var(--muted);
-  margin-bottom: 5px;
+  gap: 11px;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--ink) 88%, transparent);
   min-width: 0;
 }
-.tool-todo-head strong { color: var(--ink); flex: none; }
-.tool-todo-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.tool-todo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
-.tool-todo-item { display: flex; gap: 7px; align-items: baseline; font-size: 12.5px; color: var(--ink); min-width: 0; }
-.tool-todo-item > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.tool-todo-item.done { color: var(--muted); }
-.tool-todo-item.done > span:last-child { text-decoration: line-through; }
-.tool-todo-mark { width: 12px; display: inline-grid; place-items: center; flex: none; color: var(--muted); }
-.tool-todo-item.done .tool-todo-mark { color: var(--ok, #2f7d52); }
+.tool-todo-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-todo-item.done {
+  color: var(--muted);
+  opacity: 0.78;
+}
+.tool-todo-item.running {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tool-todo-mark {
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--muted);
+}
+.tool-todo-item.running .tool-todo-mark {
+  color: var(--ink);
+}
+.tool-todo-spinner circle {
+  animation: todoDotPulse 1.2s ease-in-out infinite;
+}
+.tool-todo-spinner .d1 { animation-delay: 0s; }
+.tool-todo-spinner .d2 { animation-delay: 0.2s; }
+.tool-todo-spinner .d3 { animation-delay: 0.4s; }
+.tool-todo-spinner .d4 { animation-delay: 0.6s; }
+@keyframes todoDotPulse {
+  0%, 100% { opacity: 0.28; }
+  45% { opacity: 1; }
+}
 /* The checklist sits below its activity group: always readable, still per turn. */
-.tool-todo-standalone { margin: 2px 2px 10px; }
+.tool-todo-standalone { margin: 4px 0 10px; }
