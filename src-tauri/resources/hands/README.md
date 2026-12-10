@@ -2,7 +2,8 @@
 
 These are the desktop node client of the `hermes-hands` plugin (MIT, from
 `~/.hermes/plugins/hermes-hands/client/` on the gateway): it dials the relay and
-runs the automation scripts the gateway sends.
+runs the automation scripts the gateway sends. Synced from `origin/main`
+(4848e97: COM init before UI Automation, GetChildren tree traversal).
 
 Icyteru only manages the process (start / stop / log); see `src-tauri/src/hands.rs`.
 The relay lives in the Hermes gateway, so nothing listens on this PC.
