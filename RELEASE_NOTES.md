@@ -1,3 +1,34 @@
+## v0.0.106
+
+### Added
+
+- **Hermes hands runs from Icyteru**: a hand button in the agents header opens a
+  panel with the relay URL and token (both typed by the user, stored locally),
+  Connect/Stop, a status dot and the node's live log. The node is a managed child
+  process named `icyteru-hand`; the token travels in the environment, never in
+  argv or the log.
+
+### Changed
+
+- **The desktop canary builds Windows only**: macOS runner minutes are the scarce
+  ones and the canary exists for megumii's own PC; `release.yml` still builds
+  every platform.
+- **The hands node client follows `hermes-hands` `main`**: COM is initialised
+  before UI Automation calls and the UI tree is walked with `GetChildren`.
+
+### Fixed
+
+- **Yesterday's todo card no longer reappears under a new turn.** The retained
+  list is scoped to the last turn and dropped when that turn has none; per-turn
+  cards still show as history when scrolling back.
+- **The steer card always paints**: it reads the latest tool count after the
+  await, stays at least three seconds, and a rejected steer shows a notice
+  instead of silently sending the text as a new turn.
+- **The hands panel says why it fails.** `invoke` rejects with a plain string, so
+  the real reason (missing script, no Python) was swallowed into a generic line;
+  the bundled script is also found at `<install>\resources\hands\`.
+- **Closing Icyteru stops the hands node** instead of leaving an orphan Python.
+
 ## v0.0.105
 
 ### Added
