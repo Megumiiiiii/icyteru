@@ -1375,10 +1375,11 @@ export class HermesClient {
 
   /** Fetch the pre-built offline Memory Wiki JSON for a profile from icyteru-push. */
   async getMemwiki(profileName: string): Promise<MemwikiData> {
-    const clean = (profileName || 'default').trim()
-    const path = clean && clean !== 'default'
-      ? `/api/plugins/icyteru-push/memwiki?profile=${encodeURIComponent(clean)}`
-      : '/api/plugins/icyteru-push/memwiki'
+    const clean = (profileName || 'default').trim() || 'default'
+    // Hermes gateway strips `?profile=` when forwarding to secondary plugin hosts,
+    // so pass `wiki_profile` explicitly while routing to the default host where
+    // all per-profile wiki-<name>.json cache files live.
+    const path = `/api/plugins/icyteru-push/memwiki?profile=default&wiki_profile=${encodeURIComponent(clean)}`
     const raw = await this.getJson(path)
     const rec = asRecord(raw)
     const stats = asRecord(rec.stats)
