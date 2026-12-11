@@ -64,15 +64,16 @@
   padding: 10px;
 }
 
-.subagent-list {
+.subagent-stage .subagent-list {
   list-style: none;
   margin: 0;
   padding: 0;
+  border-top: 0;
   display: grid;
   gap: 8px;
 }
 
-.subagent-list li {
+.subagent-stage .subagent-list li {
   min-width: 0;
 }
 
@@ -122,7 +123,7 @@
   overflow: hidden;
 }
 
-.subagent-row-meta {
+.subagent-stage .subagent-row-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -153,13 +154,16 @@
   background: var(--danger, #ef4444);
 }
 
-.subagent-pill {
+.subagent-stage .subagent-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  flex: none;
+  white-space: nowrap;
+  padding: 2px 9px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
   border: 1px solid var(--line);
 }
 
@@ -198,21 +202,25 @@
   word-break: break-word;
 }
 
-.subagent-detail-head {
+.subagent-stage .subagent-detail-head {
   min-width: 0;
-  display: grid;
-  gap: 8px;
-  padding-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
 
-.subagent-detail-badges {
+.subagent-stage .subagent-detail-badges {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
-.subagent-detail-title {
+.subagent-stage .subagent-detail-title {
   margin: 0;
   font-size: 15.5px;
   line-height: 1.4;
@@ -220,7 +228,7 @@
   overflow-wrap: anywhere;
 }
 
-.subagent-toolsets {
+.subagent-stage .subagent-toolsets {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;

@@ -53,7 +53,7 @@ function normalizeGoalKey(goal: string): string {
 
 function extractGoalsFromTruncated(text: string): string[] {
   const out: string[] = []
-  const re = /"goal"\s*:\s*"((?:\\.|[^"\\])*)"/g
+  const re = /"(?:goal|task|prompt)"\s*:\s*"((?:\\.|[^"\\])*)"/g
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     try {

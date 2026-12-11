@@ -650,12 +650,14 @@ export class HermesClient {
   }
 
   private startSubagentPolling(): void {
-    if (this.subagentPoll || !this.live) return
+    if (this.subagentPoll || !this.live || !this.socket?.isOpen) return
     this.subagentEmptyPolls = 0
     void this.refreshSubagents()
     this.subagentPoll = setInterval(() => {
       void this.refreshSubagents()
     }, 2000)
+    const handle = this.subagentPoll as unknown as { unref?: () => void }
+    if (typeof handle.unref === 'function') handle.unref()
   }
 
   private stopSubagentPolling(): void {
@@ -1160,6 +1162,12 @@ export class HermesClient {
     // Paint the loaded transcript immediately; reasoning and model options
     // hydrate in parallel right afterwards instead of blocking the first frame.
     this.emit()
+    const hasRunningDelegate = this.transcript.messages.some(m =>
+      m.tools.some(t => t.status === 'running' && /delegate/i.test(t.name))
+    )
+    if (body.running === true || hasRunningDelegate) {
+      this.startSubagentPolling()
+    }
     await Promise.all([
       this.readReasoning().catch(() => undefined),
       this.refreshModelOptions().catch(() => undefined)
@@ -3120,6 +3128,7 @@ export class HermesClient {
       // A closed/empty chat has no subscriber to attribute this event to.
       if (!this.live || !matchesActive) return
       this.subagents = applySubagentEvent(this.subagents, event)
+      if (event.type !== 'subagent.complete') this.startSubagentPolling()
       this.emit()
       return
     }
