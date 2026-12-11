@@ -52,7 +52,7 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(240px, 310px) minmax(0, 1fr);
+  grid-template-columns: minmax(190px, 235px) minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -61,7 +61,7 @@
   border-right: 1px solid var(--line);
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px;
+  padding: 8px;
 }
 
 .subagent-stage .subagent-list {
@@ -82,8 +82,9 @@
   min-width: 0;
   box-sizing: border-box;
   display: grid;
-  gap: 7px;
-  padding: 10px 11px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 9px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 82%, transparent);
@@ -194,12 +195,67 @@
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 18px 22px 28px;
+  padding: 16px 18px 28px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.subagent-detail-pane::-webkit-scrollbar,
+.subagent-list-pane::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+.subagent-detail-pane::-webkit-scrollbar-track,
+.subagent-list-pane::-webkit-scrollbar-track,
+.subagent-detail-pane::-webkit-scrollbar-corner,
+.subagent-list-pane::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.subagent-detail-pane::-webkit-scrollbar-thumb,
+.subagent-list-pane::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+.subagent-detail-pane::-webkit-scrollbar-thumb:hover,
+.subagent-list-pane::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.subagent-detail-pane::-webkit-scrollbar-button:single-button,
+.subagent-list-pane::-webkit-scrollbar-button:single-button {
+  display: block;
+  width: 10px;
+  height: 12px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 7px 5px;
+}
+
+.subagent-detail-pane::-webkit-scrollbar-button:single-button:vertical:decrement,
+.subagent-list-pane::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 6'%3E%3Cpath d='M4 1L7.5 5H.5Z' fill='%2394a3b8'/%3E%3C/svg%3E");
+}
+
+.subagent-detail-pane::-webkit-scrollbar-button:single-button:vertical:increment,
+.subagent-list-pane::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 6'%3E%3Cpath d='M4 5L.5 1H7.5Z' fill='%2394a3b8'/%3E%3C/svg%3E");
+}
+
+.subagent-detail-pane::-webkit-scrollbar-button:single-button:hover,
+.subagent-list-pane::-webkit-scrollbar-button:single-button:hover {
+  opacity: 1;
 }
 
 .subagent-stage .subagent-detail-head {
@@ -242,6 +298,11 @@
   color: var(--muted);
 }
 
+.subagent-section {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .subagent-section h3 {
   margin: 0 0 8px;
   font-size: 12px;
@@ -254,6 +315,9 @@
 .subagent-instruction-box,
 .subagent-result-box,
 .subagent-live-box {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -261,6 +325,8 @@
   font-size: 13px;
   line-height: 1.55;
   color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .subagent-instruction-summary {
@@ -288,17 +354,57 @@
 }
 
 .subagent-transcript {
+  min-width: 0;
+  max-width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .subagent-msg {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 11px 13px;
   border-radius: 11px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 70%, transparent);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.subagent-msg-text,
+.subagent-thought-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.subagent-stage .md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.subagent-stage .md code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: break-spaces;
+}
+
+.subagent-stage .md pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.subagent-stage .md pre code {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .subagent-msg.user {
@@ -326,11 +432,17 @@
 }
 
 .subagent-tools-list {
+  min-width: 0;
+  max-width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 
 .subagent-tool-row {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
