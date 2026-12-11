@@ -37,15 +37,26 @@ export function MemoryWikiScreen({
 }: {
   activeProfile: string
   profiles: AgentProfile[]
-  onOpenSession: (sessionId: string) => void
+  onOpenSession: (sessionId: string, profileName: string) => Promise<void> | void
   onClose: () => void
 }) {
   const [profile, setProfile] = useState(activeProfile || 'default')
   const [chapter, setChapter] = useState<Chapter>('titles')
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
+  const [openingSid, setOpeningSid] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [data, setData] = useState<MemwikiData | null>(null)
+
+  async function jumpToSession(sid: string) {
+    if (!sid || openingSid) return
+    setOpeningSid(sid)
+    try {
+      await onOpenSession(sid, profile)
+    } finally {
+      setOpeningSid(null)
+    }
+  }
 
   const [selectedTitle, setSelectedTitle] = useState<MemwikiTitle | null>(null)
   const [selectedTerm, setSelectedTerm] = useState<MemwikiTerm | null>(null)
@@ -356,9 +367,10 @@ export function MemoryWikiScreen({
                             <button
                               type="button"
                               className="book-jump-btn"
-                              onClick={() => onOpenSession(sid)}
+                              disabled={Boolean(openingSid)}
+                              onClick={() => void jumpToSession(sid)}
                             >
-                              Open in chat →
+                              {openingSid === sid ? 'Opening…' : 'Open in chat →'}
                             </button>
                           </div>
                         ))}
@@ -385,9 +397,10 @@ export function MemoryWikiScreen({
                               <button
                                 type="button"
                                 className="book-jump-btn"
-                                onClick={() => onOpenSession(m.sid)}
+                                disabled={Boolean(openingSid)}
+                                onClick={() => void jumpToSession(m.sid)}
                               >
-                                Open →
+                                {openingSid === m.sid ? 'Opening…' : 'Open →'}
                               </button>
                             </div>
                             <p className="book-excerpt-text">{m.x}</p>
@@ -424,9 +437,10 @@ export function MemoryWikiScreen({
                               <button
                                 type="button"
                                 className="book-jump-btn"
-                                onClick={() => onOpenSession(item.sid)}
+                                disabled={Boolean(openingSid)}
+                                onClick={() => void jumpToSession(item.sid)}
                               >
-                                Open →
+                                {openingSid === item.sid ? 'Opening…' : 'Open →'}
                               </button>
                             </div>
                             <p className="book-excerpt-text">{item.x}</p>
@@ -465,9 +479,10 @@ export function MemoryWikiScreen({
                       <button
                         type="button"
                         className="book-jump-btn primary"
-                        onClick={() => onOpenSession(selectedRecent.id)}
+                        disabled={Boolean(openingSid)}
+                        onClick={() => void jumpToSession(selectedRecent.id)}
                       >
-                        Open this session in chat →
+                        {openingSid === selectedRecent.id ? 'Opening session…' : 'Open this session in chat →'}
                       </button>
                     </article>
                   ) : <p className="book-empty">Pick a session on the left page.</p>

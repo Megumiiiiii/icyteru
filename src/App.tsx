@@ -401,10 +401,16 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               <MemoryWikiScreen
                 activeProfile={snapshot.activeProfile}
                 profiles={snapshot.profiles}
-                onOpenSession={sid => {
-                  setWikiOpen(false)
-                  setPhoneView('chat')
-                  void window.icyteru.openSession(sid)
+                onOpenSession={async (sid, wikiProfile) => {
+                  try {
+                    if (wikiProfile && wikiProfile !== snapshot.activeProfile) {
+                      await window.icyteru.selectProfile(snapshot.activeGatewayId, wikiProfile)
+                    }
+                    await window.icyteru.openSession(sid)
+                  } finally {
+                    setWikiOpen(false)
+                    setPhoneView('chat')
+                  }
                 }}
                 onClose={() => setWikiOpen(false)}
               />
