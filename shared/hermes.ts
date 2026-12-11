@@ -627,9 +627,7 @@ export class HermesClient {
     const gatewayId = this.activeGatewayId
     const epoch = this.profileEpoch
     try {
-      // The gateway pages by last activity, and cron sessions can fill a smaller
-      // window (200 rows once left only 18 of 115 Telegram chats listed).
-      const params = this.listStyle === 'picker' ? { limit: 1000, picker: true } : { limit: 1000 }
+      const params = this.listStyle === 'picker' ? { limit: 200, picker: true } : { limit: 200 }
       const listed = await this.listSessions(params)
       if (!listed.ok) return
       if (this.activeProfile !== profile || this.activeGatewayId !== gatewayId || this.profileEpoch !== epoch) return
@@ -899,7 +897,7 @@ export class HermesClient {
     // human session picker, so fetch them in parallel with the picker read.
     const jobsPromise = this.listJobSessions().catch(() => [])
     if (this.listStyle === 'picker') {
-      const listed = await this.listSessions({ scope: 'stored', limit: 1000, picker: true })
+      const listed = await this.listSessions({ scope: 'stored', limit: 200, picker: true })
       if (!current()) return
       if (listed.ok) {
         const next = sortSessions(normalizeSessions(listed.value))
@@ -916,8 +914,8 @@ export class HermesClient {
         // REST fallback, and one-shot jobs together instead of serially.
         const [jobs, live, rest] = await Promise.all([
           jobsPromise,
-          this.listSessions({ limit: 1000, picker: true }),
-          this.getJson(this.profileApiPath('/api/sessions?limit=100&order=recent')).catch(() => null)
+          this.listSessions({ limit: 200, picker: true }),
+          this.listRecentSessions(1000)
         ])
         if (!current()) return
         const liveRows = live.ok ? sortSessions(normalizeSessions(live.value)) : []
@@ -931,7 +929,7 @@ export class HermesClient {
       }
       if (/unsupported|unknown method|invalid params|extra inputs/i.test(listed.error || '')) this.listStyle = 'plain'
     }
-    const [jobs, fallback] = await Promise.all([jobsPromise, this.listSessions({ limit: 1000 })])
+    const [jobs, fallback] = await Promise.all([jobsPromise, this.listSessions({ limit: 200 })])
     if (!current()) return
     if (fallback.ok) {
       const next = sortSessions(normalizeSessions(fallback.value))
@@ -945,7 +943,7 @@ export class HermesClient {
       this.emit()
       return
     }
-    const rest = await this.getJson(this.profileApiPath('/api/sessions?limit=100&order=recent')).catch(() => null)
+    const rest = await this.listRecentSessions(1000)
     if (!current()) return
     if (rest) {
       const next = sortSessions(normalizeSessions(rest))
@@ -2692,6 +2690,22 @@ export class HermesClient {
     if (listed.ok || !scoped.profile) return listed
     if (/extra inputs|invalid params/i.test(listed.error)) return this.tryRpc('session.list', params)
     return listed
+  }
+
+  /** Recent sessions over REST: the WS listing refuses limit > 200, so page 100 at a time. */
+  private async listRecentSessions(maxRows: number): Promise<unknown[] | null> {
+    const pageSize = 100
+    const rows: unknown[] = []
+    for (let offset = 0; offset < maxRows; offset += pageSize) {
+      const page = await this.getJson(
+        this.profileApiPath(`/api/sessions?limit=${pageSize}&offset=${offset}&order=recent`)
+      ).catch(() => null)
+      const pageRows = Array.isArray(page) ? page : asRecord(page).sessions
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break
+      rows.push(...pageRows)
+      if (pageRows.length < pageSize) break
+    }
+    return rows.length ? rows : null
   }
 
   private withProfile(path: string): string {
