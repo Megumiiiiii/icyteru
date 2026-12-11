@@ -899,7 +899,7 @@ export class HermesClient {
     // human session picker, so fetch them in parallel with the picker read.
     const jobsPromise = this.listJobSessions().catch(() => [])
     if (this.listStyle === 'picker') {
-      const listed = await this.listSessions({ scope: 'stored', limit: 200, picker: true })
+      const listed = await this.listSessions({ scope: 'stored', limit: 1000, picker: true })
       if (!current()) return
       if (listed.ok) {
         const next = sortSessions(normalizeSessions(listed.value))
@@ -916,7 +916,7 @@ export class HermesClient {
         // REST fallback, and one-shot jobs together instead of serially.
         const [jobs, live, rest] = await Promise.all([
           jobsPromise,
-          this.listSessions({ limit: 200, picker: true }),
+          this.listSessions({ limit: 1000, picker: true }),
           this.getJson(this.profileApiPath('/api/sessions?limit=100&order=recent')).catch(() => null)
         ])
         if (!current()) return
@@ -931,7 +931,7 @@ export class HermesClient {
       }
       if (/unsupported|unknown method|invalid params|extra inputs/i.test(listed.error || '')) this.listStyle = 'plain'
     }
-    const [jobs, fallback] = await Promise.all([jobsPromise, this.listSessions({ limit: 200 })])
+    const [jobs, fallback] = await Promise.all([jobsPromise, this.listSessions({ limit: 1000 })])
     if (!current()) return
     if (fallback.ok) {
       const next = sortSessions(normalizeSessions(fallback.value))
