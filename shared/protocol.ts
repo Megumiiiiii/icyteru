@@ -1272,13 +1272,14 @@ export function pickSessionIds(result: unknown): { live: string; stored: string 
 
 /** Tool arguments are read, not just glanced at: a multi-task delegate_task keeps its
  *  whole ``tasks`` array here (the row still renders its first line), while a bubble preview
- *  stays short. Clipping at 4k cut the JSON mid-array, so history lost every task but one. */
+ *  stays short. Clipping at 4k cut the JSON mid-array, so history lost every task but one;
+ *  20k still cut a three-task dispatch whose context blocks ran long (20,110 chars). */
 export function argsValue(value: unknown): string {
   if (value == null) return ''
   const text = typeof value === 'string' ? value.trim() : (() => {
     try { return JSON.stringify(value) } catch { return '' }
   })()
-  return text.length <= 20_000 ? text : `${text.slice(0, 20_000)}…`
+  return text.length <= 60_000 ? text : `${text.slice(0, 60_000)}…`
 }
 
 export function previewValue(value: unknown): string {

@@ -85,6 +85,12 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
 
     const args = tryJson(tool.argsText) ?? {}
     const res = tryJson(tool.resultText)
+    // A refused dispatch (unexpanded template marker, policy) answers with an error and no
+    // children: the tool row shows the failure, and no phantom subagent may be minted from
+    // its request — otherwise a retry doubles every task in the card.
+    const refusedDispatch = Boolean(res && typeof res.error === 'string' && res.error
+      && !res.results && !res.child_session_id && !res.session_id)
+    if (refusedDispatch) continue
     const rawTasks = Array.isArray(args.tasks) ? args.tasks : null
     const rawResults = res && Array.isArray(res.results) ? res.results : null
     const fallbackDuration = tool.startedAt && tool.finishedAt
@@ -157,12 +163,18 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
     } else {
       const r = res ?? {}
       const recoveredGoals = extractGoalsFromTruncated(tool.argsText || '')
-      // A stored tool row clips its arguments (4000 chars in historyFromRows), so a
-      // multi-task delegate_task arrives with truncated JSON: `tasks` cannot be parsed and
-      // the whole call used to collapse into ONE row. Every recoverable goal is its own child.
-      const goals = recoveredGoals.length
-        ? recoveredGoals
-        : [String(args.goal || args.task || args.prompt || r.goal || '').trim()]
+      // The dispatch answer carries the authoritative task list (``goals``), which survives
+      // any clipping of the request; a truncated request then still names every child.
+      const resultGoals = Array.isArray(r.goals)
+        ? r.goals.map(goal => String(goal || '').trim()).filter(Boolean)
+        : []
+      // A refusal (unexpanded template marker, policy) has no goal and no child: it is an
+      // error on the tool row, not a subagent, so it must not become a "Delegated task" card.
+      const goals = resultGoals.length
+        ? resultGoals
+        : recoveredGoals.length
+          ? recoveredGoals
+          : [String(args.goal || args.task || args.prompt || r.goal || '').trim()]
       const context = String(args.context || '').trim()
       const status = String(r.status || (toolRunning ? 'running' : 'completed'))
       const running = toolRunning || !isTerminalSubagentStatus(status)
