@@ -7,7 +7,7 @@ type Align = 'left' | 'center' | 'right'
 type Block =
   | { kind: 'code'; lang: string; text: string }
   | { kind: 'heading'; level: number; text: string }
-  | { kind: 'list'; ordered: boolean; items: string[] }
+  | { kind: 'list'; ordered: boolean; start?: number; items: string[] }
   | { kind: 'quote'; lines: string[] }
   | { kind: 'table'; header: string[]; align: Align[]; rows: string[][] }
   | { kind: 'hr' }
@@ -134,20 +134,40 @@ export function parseBlocks(source: string): Block[] {
     }
     if (/^\s*[-*+]\s+/.test(line)) {
       const items: string[] = []
-      while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\s*[-*+]\s+/, ''))
-        index += 1
+      while (index < lines.length) {
+        if (/^\s*[-*+]\s+/.test(lines[index])) {
+          items.push(lines[index].replace(/^\s*[-*+]\s+/, ''))
+          index += 1
+        } else if (items.length > 0 && /^\s{2,}\S/.test(lines[index]) && !startsBlock(lines[index])) {
+          items[items.length - 1] += '\n' + lines[index].trim()
+          index += 1
+        } else if (!lines[index].trim() && index + 1 < lines.length && /^\s*[-*+]\s+/.test(lines[index + 1])) {
+          index += 1
+        } else {
+          break
+        }
       }
       blocks.push({ kind: 'list', ordered: false, items })
       continue
     }
-    if (/^\s*\d+[.)]\s+/.test(line)) {
+    const olMatch = line.match(/^\s*(\d+)[.)]\s+/)
+    if (olMatch) {
+      const start = Math.max(1, Number(olMatch[1]) || 1)
       const items: string[] = []
-      while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\s*\d+[.)]\s+/, ''))
-        index += 1
+      while (index < lines.length) {
+        if (/^\s*\d+[.)]\s+/.test(lines[index])) {
+          items.push(lines[index].replace(/^\s*\d+[.)]\s+/, ''))
+          index += 1
+        } else if (items.length > 0 && /^\s{2,}\S/.test(lines[index]) && !startsBlock(lines[index])) {
+          items[items.length - 1] += '\n' + lines[index].trim()
+          index += 1
+        } else if (!lines[index].trim() && index + 1 < lines.length && /^\s*\d+[.)]\s+/.test(lines[index + 1])) {
+          index += 1
+        } else {
+          break
+        }
       }
-      blocks.push({ kind: 'list', ordered: true, items })
+      blocks.push({ kind: 'list', ordered: true, start, items })
       continue
     }
     const paragraph: string[] = []
@@ -233,8 +253,14 @@ function Block({ block }: { block: Block }) {
     )
   }
   if (block.kind === 'list') {
-    const items = block.items.map((item, index) => <li key={index}><Inline text={item} /></li>)
-    return block.ordered ? <ol>{items}</ol> : <ul>{items}</ul>
+    const items = block.items.map((item, index) => (
+      <li key={index}>
+        {item.split('\n').map((sub, i) => (
+          <span key={i}>{i > 0 && <br />}<Inline text={sub} /></span>
+        ))}
+      </li>
+    ))
+    return block.ordered ? <ol start={block.start && block.start !== 1 ? block.start : undefined}>{items}</ol> : <ul>{items}</ul>
   }
   return (
     <p>
