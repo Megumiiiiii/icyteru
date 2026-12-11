@@ -535,6 +535,11 @@
 /* ── Compact Subagent History Card below assistant message ────────────────── */
 .subagent-history-card {
   margin: 6px 0 10px;
+  /* A long goal is a single unbreakable token (paths, urls): let the row shrink instead of
+     letting it paint past the card's rounded border. */
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 100%;
+  overflow: hidden;
   padding: 10px 13px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
@@ -547,9 +552,11 @@
 
 .subagent-history-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
@@ -559,6 +566,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.subagent-history-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .subagent-history-open {
@@ -582,10 +597,13 @@
 
 .subagent-history-row {
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -606,7 +624,9 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .subagent-history-row-left .subagent-dot {
@@ -614,6 +634,8 @@
 }
 
 .subagent-history-goal {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -622,7 +644,8 @@
 .subagent-history-meta {
   font-size: 11px;
   color: var(--muted);
-  flex: none;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 @media (max-width: 780px) {
@@ -634,4 +657,23 @@
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+}
+
+/* Long goals, paths and transcripts must wrap or scroll inside their own box: an
+   unbreakable token otherwise paints past the pane/card edge. */
+.subagent-stage .subagent-detail-title,
+.subagent-instruction-goal,
+.subagent-instruction-ctx,
+.subagent-instruction-box {
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.subagent-transcript pre,
+.subagent-transcript code,
+.subagent-live-line {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
