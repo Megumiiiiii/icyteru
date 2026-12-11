@@ -30,3 +30,6 @@ STATUS.md
 # Tauri build output (Rust target dir and generated schemas)
 src-tauri/target/
 src-tauri/gen/
+
+# Tear property-test failure replay logs
+.tear-failures/

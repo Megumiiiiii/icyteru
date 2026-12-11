@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.node.json && vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "tsc -p tsconfig.node.json && node --test dist/shared/protocol.test.js dist/shared/client.test.js dist/shared/client.api.test.js dist/shared/socket.test.js dist/shared/group-order.test.js dist/shared/markdown-inline.test.js dist/shared/chat-activity.test.js dist/shared/model-choice.test.js",
+    "test:tear": "tsc -p tsconfig.node.json && node --test shared/icyteru.tear.test.mjs",
     "version:check": "node scripts/version.mjs check",
     "version:sync": "node scripts/version.mjs sync",
     "version:set": "node scripts/version.mjs set",
@@ -32,6 +33,7 @@
     "ws": "^8.18.2"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.3.1",
     "@capacitor/android": "^7.6.10",
     "@capacitor/app": "^7.1.2",
     "@capacitor/cli": "^7.6.10",

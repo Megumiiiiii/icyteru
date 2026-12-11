@@ -2929,9 +2929,25 @@ export class HermesClient {
         if (lastLocal && lastLocal.pending) {
           const freshToolIds = new Set(freshTail.flatMap(m => m.tools.map(t => t.id)))
           const extraTools = lastLocal.tools.filter(t => t.status === 'running' && !freshToolIds.has(t.id))
-          const localText = lastLocal.text.trim()
-          const textAlreadyPersisted = Boolean(localText) && freshTail.some(m => m.text.trim() === localText)
-          const unpersistedText = textAlreadyPersisted ? '' : lastLocal.text
+          let unpersistedText = lastLocal.text
+          const localTrimmed = lastLocal.text.trim()
+          if (localTrimmed) {
+            for (const row of freshTail) {
+              const rowTrimmed = row.text.trim()
+              if (!rowTrimmed) continue
+              if (localTrimmed === rowTrimmed) {
+                unpersistedText = ''
+                break
+              }
+              while (unpersistedText.trim().startsWith(rowTrimmed)) {
+                unpersistedText = unpersistedText.trim().slice(rowTrimmed.length).trim()
+              }
+            }
+          }
+          // Also drop if the remaining unpersisted text itself duplicates an existing row in freshTail
+          if (unpersistedText.trim() && freshTail.some(m => m.text.trim() === unpersistedText.trim())) {
+            unpersistedText = ''
+          }
           const localReasoning = (lastLocal.reasoning || '').trim()
           const reasoningAlreadyPersisted = Boolean(localReasoning) && freshTail.some(m => (m.reasoning || '').trim() === localReasoning)
           if (extraTools.length > 0 || unpersistedText || (localReasoning && !reasoningAlreadyPersisted)) {
@@ -2942,6 +2958,11 @@ export class HermesClient {
               reasoningSteps: reasoningAlreadyPersisted ? undefined : lastLocal.reasoningSteps,
               tools: extraTools.map(t => ({ ...t, textOffset: unpersistedText.length }))
             })
+          } else {
+            const lastFresh = freshTail[freshTail.length - 1]
+            if (lastFresh && lastFresh.role === 'assistant') {
+              lastFresh.pending = true
+            }
           }
         }
       }

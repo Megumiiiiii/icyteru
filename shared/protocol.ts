@@ -322,7 +322,8 @@ function writeSegment(message: TranscriptMessage, key: string, text: string | nu
   if (text == null) return
   const meta = metaFor(message)
   if (!meta.segments.has(key)) {
-    meta.segments.set(key, '')
+    const seed = meta.order.length === 0 && message.text ? message.text : ''
+    meta.segments.set(key, seed)
     meta.order.push(key)
   }
   meta.segments.set(key, applyDelta(meta.segments.get(key) ?? '', text, offset))
