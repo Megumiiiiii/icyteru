@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
-import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDiffStats, toolDisplayText, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
+import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, isNoisyScheduleRun, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDiffStats, toolDisplayText, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
 import { chatActivityState } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
@@ -3645,7 +3645,7 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     || snapshot.subagents.some(item => !isTerminalSubagentStatus(item.status))
   const isSessionRunning = (session: SessionRow) =>
     session.id === snapshot.activeSessionId ? activeSessionRunning : session.running
-  const sessions = snapshot.sessions.filter(session => `${session.title} ${session.preview} ${session.source}`.toLowerCase().includes(needle))
+  const sessions = snapshot.sessions.filter(session => !isNoisyScheduleRun(session)).filter(session => `${session.title} ${session.preview} ${session.source}`.toLowerCase().includes(needle))
   const bySource = new Map<string, typeof sessions>()
   for (const session of sessions) {
     const label = sourceLabel(session.source)

@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, isNoisyScheduleRun, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -639,4 +639,13 @@ test('stripSteerMarker unwraps a steered user message for display', () => {
   assert.equal(stripSteerMarker('[CONTEXT SUMMARY] x'), '[CONTEXT SUMMARY] x')
   // A truncated marker still yields the inner text instead of the wrapper.
   assert.equal(stripSteerMarker('[OUT-OF-BAND USER MESSAGE] setengah'), 'setengah')
+})
+
+test('isNoisyScheduleRun hides empty scheduled runs only', () => {
+  const row = (source: string, messageCount: number) => ({ source, messageCount })
+  assert.equal(isNoisyScheduleRun(row('cron', 0)), true)
+  assert.equal(isNoisyScheduleRun(row('cron', 80)), false)
+  // A fresh chat with no messages yet must stay visible.
+  assert.equal(isNoisyScheduleRun(row('local', 0)), false)
+  assert.equal(isNoisyScheduleRun(row('telegram', 0)), false)
 })

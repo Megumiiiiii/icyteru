@@ -1166,6 +1166,11 @@ export function sortProfiles(profiles: AgentProfile[]): AgentProfile[] {
   })
 }
 
+/** A scheduled run that stored no messages (script-only job) is noise in the list. */
+export function isNoisyScheduleRun(session: Pick<SessionRow, 'source' | 'messageCount'>): boolean {
+  return session.source === 'cron' && !session.messageCount
+}
+
 export function sortSessions(sessions: SessionRow[]): SessionRow[] {
   return [...sessions].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
