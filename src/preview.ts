@@ -529,6 +529,18 @@ export function installPreview(shot: string): void {
     sessionInfo: () => Promise.resolve({ id: 's1', title: 'Say hello in one short sentence.', messages: 30, estimatedTokens: 24817 }),
     renameProfile: (_gatewayId: string, _name: string, title: string) => Promise.resolve(title.trim() ? '' : 'Give the profile a name first.'),
     setProfileAvatar: (_gatewayId: string, _name: string, dataUrl: string | null) => Promise.resolve(dataUrl ? '' : ''),
+    getMemwiki: (profileName: string) => Promise.resolve({
+      schema: 1,
+      profile: profileName || 'default',
+      window_days: 90,
+      generated: new Date().toISOString().slice(0, 19),
+      stats: { sessions: 12, messages: 148, titles: 4, terms: 6, days: 3 },
+      titles: [{ title: 'Audit Sessions', sessions: 1, msgs: 52, last: Date.now() / 1000, ids: ['s1'] }],
+      terms: [{ term: 'memwiki', sessions: 2, hits: 5, msgs: [{ t: 'Audit Sessions', sid: 's1', x: 'Preview memory wiki excerpt.' }] }],
+      days: [{ date: new Date().toISOString().slice(0, 10), count: 8, sessions: ['Audit Sessions'], items: [{ sid: 's1', t: 'Audit Sessions', ts: Date.now() / 1000, x: 'Preview daily entry.' }] }],
+      recent: [{ id: 's1', title: 'Audit Sessions', source: 'local', model: 'preview', msgs: 52, start: Date.now() / 1000 - 3600, last: Date.now() / 1000 }],
+      memory: { 'MEMORY.md': '# Memory\nPreview memory notes.', 'USER.md': '# User\nPreview user notes.' },
+    }),
     profileInsights: (_gatewayId: string, name: string, days: number) => Promise.resolve({
       profile: name,
       days,

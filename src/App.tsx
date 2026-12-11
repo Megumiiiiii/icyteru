@@ -14,6 +14,7 @@ import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
 import { SettingsScreen } from './SettingsScreen'
 import { HomeScreen } from './home/HomeScreen'
+import { MemoryWikiScreen } from './wiki/MemoryWikiScreen'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
 import { SakuraPetals } from './SakuraPetals'
@@ -41,6 +42,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   })
   const [leftTitle, setLeftTitle] = useState(() => localStorage.getItem('icyteru-left-title') || 'Agents')
   const [homeOpen, setHomeOpen] = useState(false)
+  const [wikiOpen, setWikiOpen] = useState(false)
   const [appHidden, setAppHidden] = useState(() => typeof document !== 'undefined' && document.hidden)
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null)
   const [muted, setMuted] = useState(() => {
@@ -279,6 +281,10 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
       const back = new CustomEvent('icyteru:back', { cancelable: true })
       window.dispatchEvent(back)
       if (back.defaultPrevented) return
+      if (wikiOpen) {
+        setWikiOpen(false)
+        return
+      }
       if (homeOpen) {
         setHomeOpen(false)
         return
@@ -360,7 +366,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         ? <ConnectScreen snapshot={snapshot} />
         : (
           <PhoneNav.Provider value={{ view: phoneView, setView: setPhoneView }}>
-          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
+          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
             <div
               className="resize-handle resize-left"
               role="separator"
@@ -375,8 +381,15 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               onMuted={setMuted}
               updateAvailable={updateAvailable}
               homeOpen={homeOpen}
-              onToggleHome={() => setHomeOpen(open => !open)}
-              onCloseHome={() => setHomeOpen(false)}
+              wikiOpen={wikiOpen}
+              onToggleHome={() => { setWikiOpen(false); setHomeOpen(open => !open) }}
+              onCloseHome={() => { setHomeOpen(false); setWikiOpen(false) }}
+              onToggleWiki={() => {
+                if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                setHomeOpen(false)
+                setWikiOpen(open => !open)
+                setPhoneView('chat')
+              }}
             />
             {snapshot.screen === 'settings' && (
               <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
@@ -384,7 +397,19 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
             {homeOpen && snapshot.screen !== 'settings' && (
               <HomeScreen onBack={() => setHomeOpen(false)} />
             )}
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            {wikiOpen && !homeOpen && snapshot.screen !== 'settings' && (
+              <MemoryWikiScreen
+                activeProfile={snapshot.activeProfile}
+                profiles={snapshot.profiles}
+                onOpenSession={sid => {
+                  setWikiOpen(false)
+                  setPhoneView('chat')
+                  void window.icyteru.openSession(sid)
+                }}
+                onClose={() => setWikiOpen(false)}
+              />
+            )}
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
               role="separator"
@@ -399,15 +424,17 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, onToggleHome, onCloseHome }: {
+function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, onToggleHome, onCloseHome, onToggleWiki }: {
   snapshot: Snapshot
   title: string
   muted: boolean
   onMuted: (muted: boolean) => void
   updateAvailable: string | null
   homeOpen: boolean
+  wikiOpen: boolean
   onToggleHome: () => void
   onCloseHome: () => void
+  onToggleWiki: () => void
 }) {
   const phone = useContext(PhoneNav)
   const [adding, setAdding] = useState(false)
@@ -587,6 +614,19 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, o
         <span>{title.trim() || 'Agents'}</span>
         <span className="bots-tools">
           <HandsButton />
+          <button
+            className={wikiOpen ? 'icon-button on' : 'icon-button'}
+            type="button"
+            aria-pressed={wikiOpen}
+            title="Memory Wiki"
+            aria-label="Memory Wiki"
+            onClick={onToggleWiki}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v15a1.5 1.5 0 0 0-1.5-1.5H4.5A2.5 2.5 0 0 1 2 16V5.5Z" />
+              <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v15a1.5 1.5 0 0 1 1.5-1.5h7A2.5 2.5 0 0 0 22 16V5.5Z" />
+            </svg>
+          </button>
           <button
             className="icon-button"
             type="button"

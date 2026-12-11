@@ -1,4 +1,4 @@
-import type { AuthDiscovery, FallbackModelEntry, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../shared/protocol'
+import type { AuthDiscovery, FallbackModelEntry, MemwikiData, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../shared/protocol'
 import type { AppScreen, Snapshot, TestResult, ThemePreference } from '../shared/snapshot'
 
 export interface ConnectionInput {
@@ -26,6 +26,7 @@ declare global {
       renameSession: (id: string, title: string) => Promise<void>
       sessionInfo: (id: string) => Promise<SessionInfo>
       profileInsights: (gatewayId: string, name: string, days: number) => Promise<ProfileInsights>
+      getMemwiki: (profileName: string) => Promise<MemwikiData>
       exportSessionMarkdown: (id: string) => Promise<{ filename: string; markdown: string }>
       newChat: () => Promise<void>
       sendMessage: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>

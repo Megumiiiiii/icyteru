@@ -767,6 +767,72 @@ export interface SessionInfo {
   cacheWriteTokens?: number
 }
 
+export interface MemwikiTitle {
+  title: string
+  sessions: number
+  msgs: number
+  last: number
+  ids: string[]
+}
+
+export interface MemwikiTermMsg {
+  t: string
+  sid: string
+  x: string
+}
+
+export interface MemwikiTerm {
+  term: string
+  sessions: number
+  hits: number
+  msgs: MemwikiTermMsg[]
+}
+
+export interface MemwikiDayItem {
+  sid: string
+  t: string
+  ts: number
+  x: string
+}
+
+export interface MemwikiDay {
+  date: string
+  count: number
+  sessions: string[]
+  items: MemwikiDayItem[]
+}
+
+export interface MemwikiRecent {
+  id: string
+  title: string
+  source: string
+  model: string
+  msgs: number
+  start: number
+  last: number
+}
+
+export interface MemwikiData {
+  schema: number
+  profile: string
+  window_days: number
+  generated: string
+  stats: {
+    sessions: number
+    messages: number
+    titles: number
+    terms: number
+    days: number
+    scanned?: number
+    reused?: number
+  }
+  titles: MemwikiTitle[]
+  terms: MemwikiTerm[]
+  days: MemwikiDay[]
+  recent: MemwikiRecent[]
+  memory: Record<string, string>
+}
+
 export interface ProfileInsights {
   profile: string
   days: number

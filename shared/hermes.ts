@@ -41,6 +41,7 @@ import {
   type RemoteClarify,
   type SessionRow,
   type SessionInfo,
+  type MemwikiData,
   type ProfileInsights,
   type SubagentProgress,
   type Transcript
@@ -1370,6 +1371,42 @@ export class HermesClient {
       .slice(0, 48)
     const filename = `${slug || 'session'}-${id.slice(0, 8)}.md`
     return { filename, markdown: lines.join('\n') }
+  }
+
+  /** Fetch the pre-built offline Memory Wiki JSON for a profile from icyteru-push. */
+  async getMemwiki(profileName: string): Promise<MemwikiData> {
+    const clean = (profileName || 'default').trim()
+    const path = clean && clean !== 'default'
+      ? `/api/plugins/icyteru-push/memwiki?profile=${encodeURIComponent(clean)}`
+      : '/api/plugins/icyteru-push/memwiki'
+    const raw = await this.getJson(path)
+    const rec = asRecord(raw)
+    const stats = asRecord(rec.stats)
+    const memoryRec = asRecord(rec.memory)
+    const memory: Record<string, string> = {}
+    for (const [k, v] of Object.entries(memoryRec)) {
+      if (typeof v === 'string') memory[k] = v
+    }
+    return {
+      schema: Number(rec.schema ?? 1),
+      profile: String(rec.profile ?? (clean || 'default')),
+      window_days: Number(rec.window_days ?? 90),
+      generated: String(rec.generated ?? ''),
+      stats: {
+        sessions: Number(stats.sessions ?? 0),
+        messages: Number(stats.messages ?? 0),
+        titles: Number(stats.titles ?? 0),
+        terms: Number(stats.terms ?? 0),
+        days: Number(stats.days ?? 0),
+        ...(typeof stats.scanned === 'number' ? { scanned: stats.scanned } : {}),
+        ...(typeof stats.reused === 'number' ? { reused: stats.reused } : {}),
+      },
+      titles: Array.isArray(rec.titles) ? (rec.titles as MemwikiData['titles']) : [],
+      terms: Array.isArray(rec.terms) ? (rec.terms as MemwikiData['terms']) : [],
+      days: Array.isArray(rec.days) ? (rec.days as MemwikiData['days']) : [],
+      recent: Array.isArray(rec.recent) ? (rec.recent as MemwikiData['recent']) : [],
+      memory,
+    }
   }
 
   /** Aggregate activity insights for one profile over the requested day window. */
