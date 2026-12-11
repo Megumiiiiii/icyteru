@@ -2926,15 +2926,21 @@ export class HermesClient {
       // Preserve any live in-progress streaming assistant tail that hasn't been persisted yet.
       if (this.transcript.streaming) {
         const lastLocal = curTail[curTail.length - 1]
-        const lastFresh = freshTail[freshTail.length - 1]
-        const runningLocalTools = lastLocal ? lastLocal.tools.filter(t => t.status === 'running') : []
-        if (lastLocal && lastLocal.pending && (runningLocalTools.length > 0 || (lastLocal.text && lastLocal.text !== lastFresh?.text))) {
+        if (lastLocal && lastLocal.pending) {
           const freshToolIds = new Set(freshTail.flatMap(m => m.tools.map(t => t.id)))
-          const extraTools = runningLocalTools.filter(t => !freshToolIds.has(t.id))
-          if (extraTools.length > 0 || (lastLocal.text && lastLocal.text !== lastFresh?.text)) {
+          const extraTools = lastLocal.tools.filter(t => t.status === 'running' && !freshToolIds.has(t.id))
+          const localText = lastLocal.text.trim()
+          const textAlreadyPersisted = Boolean(localText) && freshTail.some(m => m.text.trim() === localText)
+          const unpersistedText = textAlreadyPersisted ? '' : lastLocal.text
+          const localReasoning = (lastLocal.reasoning || '').trim()
+          const reasoningAlreadyPersisted = Boolean(localReasoning) && freshTail.some(m => (m.reasoning || '').trim() === localReasoning)
+          if (extraTools.length > 0 || unpersistedText || (localReasoning && !reasoningAlreadyPersisted)) {
             freshTail.push({
               ...lastLocal,
-              tools: extraTools
+              text: unpersistedText,
+              reasoning: reasoningAlreadyPersisted ? undefined : lastLocal.reasoning,
+              reasoningSteps: reasoningAlreadyPersisted ? undefined : lastLocal.reasoningSteps,
+              tools: extraTools.map(t => ({ ...t, textOffset: unpersistedText.length }))
             })
           }
         }
