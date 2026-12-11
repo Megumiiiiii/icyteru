@@ -1,0 +1,485 @@
+/* ── Full-view Subagent Inspector Screen ──────────────────────────────────── */
+.subagent-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  backdrop-filter: blur(var(--panel-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 12px));
+}
+
+.subagent-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.subagent-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+
+.subagent-topbar-left h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.subagent-topbar-left span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.subagent-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subagent-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(250px, 330px) minmax(0, 1fr);
+}
+
+.subagent-list-pane {
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.subagent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.subagent-list-row {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.subagent-list-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.subagent-list-row.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+}
+
+.subagent-row-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.subagent-row-goal {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.subagent-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.subagent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-top: 4px;
+  flex: none;
+}
+
+.subagent-dot.running {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  animation: hauiPulse 1.3s ease-in-out infinite;
+}
+
+.subagent-dot.done {
+  background: var(--ok, #22c55e);
+}
+
+.subagent-dot.failed {
+  background: var(--danger, #ef4444);
+}
+
+.subagent-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+}
+
+.subagent-pill.running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.subagent-pill.done {
+  color: var(--ok, #22c55e);
+  border-color: color-mix(in srgb, var(--ok, #22c55e) 40%, transparent);
+  background: color-mix(in srgb, var(--ok, #22c55e) 10%, transparent);
+}
+
+.subagent-pill.failed {
+  color: var(--danger, #ef4444);
+  border-color: color-mix(in srgb, var(--danger, #ef4444) 40%, transparent);
+  background: color-mix(in srgb, var(--danger, #ef4444) 10%, transparent);
+}
+
+.subagent-pill.muted {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.subagent-detail-pane {
+  overflow-y: auto;
+  padding: 18px 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.subagent-detail-head {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.subagent-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subagent-detail-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.subagent-toolsets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.subagent-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  color: var(--muted);
+}
+
+.subagent-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.subagent-instruction-box,
+.subagent-result-box,
+.subagent-live-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.subagent-instruction-goal {
+  margin: 0 0 8px;
+}
+
+.subagent-instruction-ctx {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.subagent-live-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.subagent-transcript {
+  display: grid;
+  gap: 10px;
+}
+
+.subagent-msg {
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  display: grid;
+  gap: 8px;
+}
+
+.subagent-msg.user {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+}
+
+.subagent-msg-role {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+
+.subagent-thought {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.subagent-thought summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.subagent-tools-list {
+  display: grid;
+  gap: 5px;
+}
+
+.subagent-tool-row {
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  padding: 6px 10px;
+}
+
+.subagent-tool-row summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.subagent-tool-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-tool-state {
+  font-size: 10.5px;
+  color: var(--muted);
+  flex: none;
+}
+
+.subagent-tool-body {
+  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+}
+
+.subagent-code {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  font-size: 11.5px;
+  overflow-x: auto;
+  max-height: 220px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.subagent-empty,
+.subagent-muted {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.subagent-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+/* ── Header Subagent Group Button (left of Reasoning) ─────────────────────── */
+.subagent-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.subagent-head-btn:hover {
+  border-color: var(--accent);
+}
+
+.subagent-head-btn.running {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+
+.subagent-head-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Compact Subagent History Card below assistant message ────────────────── */
+.subagent-history-card {
+  margin: 6px 0 10px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  background: color-mix(in srgb, var(--panel) 62%, transparent);
+  backdrop-filter: blur(var(--panel-blur, 10px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 10px));
+  display: grid;
+  gap: 7px;
+}
+
+.subagent-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.subagent-history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subagent-history-open {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.subagent-history-open:hover {
+  text-decoration: underline;
+}
+
+.subagent-history-rows {
+  display: grid;
+  gap: 4px;
+}
+
+.subagent-history-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.subagent-history-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.subagent-history-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.subagent-history-row-left .subagent-dot {
+  margin-top: 0;
+}
+
+.subagent-history-goal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-history-meta {
+  font-size: 11px;
+  color: var(--muted);
+  flex: none;
+}
+
+@media (max-width: 780px) {
+  .subagent-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: 38% 1fr;
+  }
+  .subagent-list-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}

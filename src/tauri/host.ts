@@ -12,7 +12,7 @@ import {
 import { HermesClient } from '../../shared/hermes'
 import { errorText } from '../../shared/protocol'
 import { emptySnapshot, isThemePreference, type AppScreen, type Snapshot, type ThemePreference } from '../../shared/snapshot'
-import type { AuthDiscovery, FallbackModelEntry, MemwikiData, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo } from '../../shared/protocol'
+import type { AuthDiscovery, FallbackModelEntry, MemwikiData, NotificationPayload, OutgoingAttachment, ProfileInsights, SessionInfo, Transcript } from '../../shared/protocol'
 import type { ConnectionInput } from '../global'
 import { installNativeFetch } from './net'
 import { installNativeWebSocket } from './ws'
@@ -584,6 +584,7 @@ export async function installTauriHost(): Promise<void> {
     sessionInfo: (id: string): Promise<SessionInfo> => client.sessionInfo(id),
     profileInsights: (gatewayId: string, name: string, days: number): Promise<ProfileInsights> => client.profileInsights(gatewayId, name, days),
     getMemwiki: (profileName: string): Promise<MemwikiData> => client.getMemwiki(profileName),
+    readSessionTranscript: (id: string): Promise<Transcript> => client.readSessionTranscript(id),
     exportSessionMarkdown: (id: string): Promise<{ filename: string; markdown: string }> => client.exportSessionMarkdown(id),
     newChat: async () => {
       await client.newChat()

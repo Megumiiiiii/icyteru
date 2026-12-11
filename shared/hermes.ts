@@ -1387,6 +1387,16 @@ export class HermesClient {
     return { filename, markdown: lines.join('\n') }
   }
 
+  /** Read any session's transcript over REST without switching the active chat (used by Subagent Inspector). */
+  async readSessionTranscript(id: string): Promise<Transcript> {
+    if (!id.trim()) return emptyTranscript()
+    const raw = await this.getJson(
+      this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`)
+    )
+    const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
+    return Array.isArray(rows) ? historyFromRows(rows) : emptyTranscript()
+  }
+
   /** Fetch the pre-built offline Memory Wiki JSON for a profile from icyteru-push. */
   async getMemwiki(profileName: string): Promise<MemwikiData> {
     const clean = (profileName || 'default').trim() || 'default'

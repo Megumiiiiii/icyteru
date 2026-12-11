@@ -28,6 +28,8 @@ import { MessageActions } from './MessageActions'
 import { ensureSakugaElement, playSendEffect, showSakugaToast } from './sakuga-ui'
 import { ago } from './time'
 import { getPetSettings, subscribePetSettings, type PetSettings, type PetState } from './pet/petStore'
+import { extractSessionSubagents, extractTurnSubagents, type SubagentRecord } from './subagents/subagentExtract'
+import { SubagentInspectorScreen } from './subagents/SubagentInspectorScreen'
 
 const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
 
@@ -737,6 +739,18 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   const [petSettings, setPetSettingsState] = useState<PetSettings>(() => getPetSettings())
   const [petTransient, setPetTransient] = useState<PetState | null>(null)
+  const [subagentInspectorId, setSubagentInspectorId] = useState<string | null>(null)
+  const sessionSubagents = useMemo(
+    () => extractSessionSubagents(snapshot.transcript.messages, snapshot.subagents),
+    [snapshot.transcript.messages, snapshot.subagents]
+  )
+  const runningSubagentCount = useMemo(
+    () => sessionSubagents.filter(s => s.running).length,
+    [sessionSubagents]
+  )
+  useEffect(() => {
+    setSubagentInspectorId(null)
+  }, [snapshot.activeSessionId])
   const [appHidden, setAppHidden] = useState(() =>
     typeof document !== 'undefined' && (document.hidden || document.documentElement.classList.contains('app-hidden'))
   )
@@ -1385,6 +1399,23 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             <h1 title={active?.title || 'New chat'}>{active?.title || 'New chat'}</h1>
           </div>
           <div className="bar-actions">
+            {sessionSubagents.length > 0 && (
+              <button
+                type="button"
+                className={`subagent-head-btn${runningSubagentCount > 0 ? ' running' : ''}${subagentInspectorId !== null ? ' active' : ''}`}
+                aria-pressed={subagentInspectorId !== null}
+                title={runningSubagentCount > 0 ? `${runningSubagentCount} subagent(s) running — click to inspect` : `${sessionSubagents.length} subagent(s) in this session — click to view history`}
+                onClick={() => setSubagentInspectorId(cur => (cur !== null ? null : (sessionSubagents[0]?.id || '')))}
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                <span className="subagent-head-count">{runningSubagentCount > 0 ? runningSubagentCount : sessionSubagents.length}</span>
+              </button>
+            )}
             <ReasoningMenu snapshot={snapshot} onNotice={setNotice} />
             <ModelMenu snapshot={snapshot} onNotice={setNotice} />
             <button
@@ -1404,6 +1435,14 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             </button>
           </div>
         </header>
+        {subagentInspectorId !== null ? (
+          <SubagentInspectorScreen
+            subagents={sessionSubagents}
+            initialId={subagentInspectorId || null}
+            onClose={() => setSubagentInspectorId(null)}
+          />
+        ) : (
+        <>
         {snapshot.phase === 'error' && snapshot.error && (
           <div className="banner wrap">
             {snapshot.error}
@@ -1427,8 +1466,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             }}
             onRetry={promptText => void retryPrompt(promptText)}
             retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
+            liveSubagents={snapshot.subagents}
+            onInspectSubagent={id => setSubagentInspectorId(id)}
           />
-          <SubagentGroup subagents={snapshot.subagents} />
           {streaming && !hasLiveProgress && (
             thinking || toolRunning
               ? <WorkingPhase startedAt={phaseStartedAt} icon={phaseIcon} label={phaseLabel} />
@@ -1793,6 +1833,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             />
           </Suspense>
         )}
+        </>
+        )}
         {desktopPreview && !showDesktopPreview && (
           <button className="preview-reopen" type="button" onClick={() => setDismissedPreview('')}>
             <span aria-hidden="true">▣</span> Preview: {desktopPreview.label}
@@ -2065,7 +2107,7 @@ function formatBubbleTime(ms?: number): { short: string; full: string; iso: stri
   }
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, retainedTodo, hydrating, onAsk, onRetry, retryDisabled }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, retainedTodo, hydrating, onAsk, onRetry, retryDisabled, liveSubagents, onInspectSubagent }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
@@ -2078,6 +2120,8 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   onAsk: (question: string) => void
   onRetry: (promptText: string) => void
   retryDisabled: boolean
+  liveSubagents: SubagentProgress[]
+  onInspectSubagent: (id: string) => void
 }) {
   if (messages.length === 0) {
     return (
@@ -2401,6 +2445,59 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
             {(() => {
               const todos = extractTodoItems(turnTools)
               return todos.length > 0 ? <div className="tool-todo-standalone"><TodoChecklist todos={todos} /></div> : null
+            })()}
+            {(() => {
+              const turnSubagents = extractTurnSubagents(turnTools, isLiveTurn ? liveSubagents : [])
+              if (!turnSubagents.length) return null
+              const finishedOnly = turnSubagents.every(s => !s.running)
+              if (isLiveTurn && !finishedOnly) return null
+              const totalTools = turnSubagents.reduce((sum, s) => sum + s.toolCount, 0)
+              return (
+                <div className="subagent-history-card">
+                  <div className="subagent-history-head">
+                    <span className="subagent-history-title">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                      </svg>
+                      <span>
+                        {turnSubagents.length} subagent{turnSubagents.length === 1 ? '' : 's'}
+                        {totalTools > 0 ? ` · ${totalTools} tools` : ''}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="subagent-history-open"
+                      onClick={() => onInspectSubagent(turnSubagents[0].id)}
+                    >
+                      View work →
+                    </button>
+                  </div>
+                  <div className="subagent-history-rows">
+                    {turnSubagents.map((sub: SubagentRecord) => {
+                      const failed = /fail|error|timeout|cancel|interrupt/i.test(sub.status)
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          className="subagent-history-row"
+                          onClick={() => onInspectSubagent(sub.id)}
+                        >
+                          <span className="subagent-history-row-left">
+                            <span className={`subagent-dot ${sub.running ? 'running' : failed ? 'failed' : 'done'}`} aria-hidden="true" />
+                            <span className="subagent-history-goal">{sub.goal}</span>
+                          </span>
+                          <span className="subagent-history-meta">
+                            {sub.toolCount > 0 ? `${sub.toolCount} tools` : sub.status}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
             })()}
           </Fragment>
         )
