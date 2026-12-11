@@ -664,7 +664,7 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
         textOffset: assistant.text.length,
         id: toolId || `h-tool-${assistant.tools.length}`,
         name: toolName || call?.name || 'tool',
-        argsText: previewValue(record.args ?? record.arguments) || (call?.args ? previewValue(call.args) : ''),
+        argsText: argsValue(record.args ?? record.arguments) || (call?.args ? argsValue(call.args) : ''),
         resultText: text,
         status: 'done',
         ...(toolStarts.has(toolId) ? { startedAt: toolStarts.get(toolId) } : {}),
@@ -1268,6 +1268,17 @@ export function pickSessionIds(result: unknown): { live: string; stored: string 
   if (typeof live !== 'string' || !live) return null
   const stored = typeof body.stored_session_id === 'string' && body.stored_session_id ? body.stored_session_id : live
   return { live, stored }
+}
+
+/** Tool arguments are read, not just glanced at: a multi-task delegate_task keeps its
+ *  whole ``tasks`` array here (the row still renders its first line), while a bubble preview
+ *  stays short. Clipping at 4k cut the JSON mid-array, so history lost every task but one. */
+export function argsValue(value: unknown): string {
+  if (value == null) return ''
+  const text = typeof value === 'string' ? value.trim() : (() => {
+    try { return JSON.stringify(value) } catch { return '' }
+  })()
+  return text.length <= 20_000 ? text : `${text.slice(0, 20_000)}…`
 }
 
 export function previewValue(value: unknown): string {

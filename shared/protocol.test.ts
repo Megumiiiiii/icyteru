@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, argsValue, previewValue, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -656,4 +656,15 @@ test('resumeNeedsHistory spots a deferred resume', () => {
   assert.equal(resumeNeedsHistory({ messages: [{}, {}], message_count: 2 }), false)
   assert.equal(resumeNeedsHistory({ messages: [], message_count: 0 }), false)
   assert.equal(resumeNeedsHistory({}), false)
+})
+
+test('argsValue keeps a long delegate_task JSON whole', () => {
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ goal: `Task ${i}`, context: 'x'.repeat(120) }))
+  const text = JSON.stringify({ tasks })
+  assert.ok(text.length > 4000)
+  const kept = argsValue({ tasks })
+  assert.equal(kept.length, text.length)
+  assert.deepEqual(JSON.parse(kept).tasks.length, 40)
+  // A bubble preview still clips at 4000.
+  assert.ok(previewValue({ tasks }).length < kept.length)
 })

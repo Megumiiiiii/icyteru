@@ -157,7 +157,12 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
     } else {
       const r = res ?? {}
       const recoveredGoals = extractGoalsFromTruncated(tool.argsText || '')
-      const goal = String(args.goal || args.task || args.prompt || r.goal || recoveredGoals[0] || '').trim()
+      // A stored tool row clips its arguments (4000 chars in historyFromRows), so a
+      // multi-task delegate_task arrives with truncated JSON: `tasks` cannot be parsed and
+      // the whole call used to collapse into ONE row. Every recoverable goal is its own child.
+      const goals = recoveredGoals.length
+        ? recoveredGoals
+        : [String(args.goal || args.task || args.prompt || r.goal || '').trim()]
       const context = String(args.context || '').trim()
       const status = String(r.status || (toolRunning ? 'running' : 'completed'))
       const running = toolRunning || !isTerminalSubagentStatus(status)
@@ -166,27 +171,29 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
       ).trim()
       const childSessionId = String(r.child_session_id || r.session_id || '').trim()
       // Skip empty placeholder rows that have neither goal nor summary nor childSessionId
-      if (!goal && !summary && !childSessionId) continue
-      records.push({
-        id: childSessionId || tool.id,
-        goal: goal || 'Delegated task',
-        context,
-        status,
-        running,
-        activity: running ? 'progress' : 'complete',
-        toolName: '',
-        toolCount: Number(r.tool_count ?? r.tools_used ?? 0) || 0,
-        toolsets: stringList(args.toolsets),
-        model: String(r.model || args.model || '').trim(),
-        childSessionId,
-        summary,
-        lastText: '',
-        durationSeconds: Number(r.duration_seconds ?? 0) || fallbackDuration,
-        startedAt: tool.startedAt || 0,
-        inputTokens: Number(r.input_tokens ?? 0) || 0,
-        outputTokens: Number(r.output_tokens ?? 0) || 0,
-        apiCalls: Number(r.api_calls ?? 0) || 0,
-        sourceToolId: tool.id,
+      if (!goals.some(Boolean) && !summary && !childSessionId) continue
+      goals.forEach((goalText, index) => {
+        records.push({
+          id: childSessionId || (goals.length > 1 ? `${tool.id}:${index}` : tool.id),
+          goal: goalText || 'Delegated task',
+          context,
+          status,
+          running,
+          activity: running ? 'progress' : 'complete',
+          toolName: '',
+          toolCount: Number(r.tool_count ?? r.tools_used ?? 0) || 0,
+          toolsets: stringList(args.toolsets),
+          model: String(r.model || args.model || '').trim(),
+          childSessionId,
+          summary,
+          lastText: '',
+          durationSeconds: Number(r.duration_seconds ?? 0) || fallbackDuration,
+          startedAt: tool.startedAt || 0,
+          inputTokens: Number(r.input_tokens ?? 0) || 0,
+          outputTokens: Number(r.output_tokens ?? 0) || 0,
+          apiCalls: Number(r.api_calls ?? 0) || 0,
+          sourceToolId: tool.id,
+        })
       })
     }
   }
