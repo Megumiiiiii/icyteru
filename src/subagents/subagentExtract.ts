@@ -51,16 +51,42 @@ function normalizeGoalKey(goal: string): string {
   return goal.trim().toLowerCase().slice(0, 80)
 }
 
+function extractGoalsFromTruncated(text: string): string[] {
+  const out: string[] = []
+  const re = /"goal"\s*:\s*"((?:\\.|[^"\\])*)"/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    try {
+      const val = JSON.parse(`"${m[1]}"`) as string
+      if (val.trim()) out.push(val.trim())
+    } catch {
+      if (m[1].trim()) out.push(m[1].trim())
+    }
+  }
+  return out
+}
+
+export function shortSubagentTitle(goal: string, maxLen = 110): string {
+  const oneLine = (goal || 'Delegated task').replace(/\s+/g, ' ').trim()
+  if (oneLine.length <= maxLen) return oneLine
+  return `${oneLine.slice(0, maxLen - 1).trimEnd()}…`
+}
+
 export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: SubagentProgress[] = []): SubagentRecord[] {
   const records: SubagentRecord[] = []
+  const hasLive = liveSubagents.length > 0
 
   for (const tool of turnTools) {
     if (!isDelegateTool(tool)) continue
+    const toolRunning = tool.status === 'running'
+    // While live SubagentProgress rows exist for a running delegate_task, use the
+    // authoritative live rows directly instead of emitting truncated placeholders.
+    if (toolRunning && hasLive) continue
+
     const args = tryJson(tool.argsText) ?? {}
     const res = tryJson(tool.resultText)
     const rawTasks = Array.isArray(args.tasks) ? args.tasks : null
     const rawResults = res && Array.isArray(res.results) ? res.results : null
-    const toolRunning = tool.status === 'running'
     const fallbackDuration = tool.startedAt && tool.finishedAt
       ? Math.max(0, Math.round((tool.finishedAt - tool.startedAt) / 1000))
       : 0
@@ -97,9 +123,41 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
           sourceToolId: tool.id,
         })
       })
+    } else if (rawResults && rawResults.length > 0) {
+      const recoveredGoals = extractGoalsFromTruncated(tool.argsText || '')
+      rawResults.forEach((rawRes, idx) => {
+        const r = asRec(rawRes)
+        const goal = String(r.goal || recoveredGoals[idx] || `Subagent #${idx + 1}`).trim()
+        const status = String(r.status || (toolRunning ? 'running' : 'completed'))
+        const running = toolRunning || !isTerminalSubagentStatus(status)
+        const summary = String(r.summary || r.result || r.output || r.error || '').trim()
+        const childSessionId = String(r.child_session_id || r.session_id || '').trim()
+        records.push({
+          id: childSessionId || `${tool.id}:${idx}`,
+          goal,
+          context: '',
+          status,
+          running,
+          activity: running ? 'progress' : 'complete',
+          toolName: '',
+          toolCount: Number(r.tool_count ?? r.tools_used ?? 0) || 0,
+          toolsets: stringList(args.toolsets),
+          model: String(r.model || args.model || '').trim(),
+          childSessionId,
+          summary,
+          lastText: '',
+          durationSeconds: Number(r.duration_seconds ?? 0) || fallbackDuration,
+          startedAt: tool.startedAt || 0,
+          inputTokens: Number(r.input_tokens ?? 0) || 0,
+          outputTokens: Number(r.output_tokens ?? 0) || 0,
+          apiCalls: Number(r.api_calls ?? 0) || 0,
+          sourceToolId: tool.id,
+        })
+      })
     } else {
       const r = res ?? {}
-      const goal = String(args.goal || args.task || args.prompt || r.goal || 'Delegated task').trim()
+      const recoveredGoals = extractGoalsFromTruncated(tool.argsText || '')
+      const goal = String(args.goal || args.task || args.prompt || r.goal || recoveredGoals[0] || '').trim()
       const context = String(args.context || '').trim()
       const status = String(r.status || (toolRunning ? 'running' : 'completed'))
       const running = toolRunning || !isTerminalSubagentStatus(status)
@@ -107,9 +165,11 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
         r.summary || r.result || r.output || r.error || (!res && tool.resultText ? tool.resultText : '')
       ).trim()
       const childSessionId = String(r.child_session_id || r.session_id || '').trim()
+      // Skip empty placeholder rows that have neither goal nor summary nor childSessionId
+      if (!goal && !summary && !childSessionId) continue
       records.push({
         id: childSessionId || tool.id,
-        goal,
+        goal: goal || 'Delegated task',
         context,
         status,
         running,

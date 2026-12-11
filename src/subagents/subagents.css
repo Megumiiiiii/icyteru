@@ -3,11 +3,13 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  width: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
-  backdrop-filter: blur(var(--panel-blur, 12px));
-  -webkit-backdrop-filter: blur(var(--panel-blur, 12px));
+  background: color-mix(in srgb, var(--panel) 92%, var(--bg));
+  backdrop-filter: blur(var(--panel-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
 }
 
 .subagent-topbar {
@@ -47,14 +49,18 @@
 
 .subagent-layout {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(250px, 330px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 310px) minmax(0, 1fr);
+  overflow: hidden;
 }
 
 .subagent-list-pane {
+  min-width: 0;
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px;
 }
 
@@ -63,20 +69,27 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 6px;
+  gap: 8px;
+}
+
+.subagent-list li {
+  min-width: 0;
 }
 
 .subagent-list-row {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: grid;
-  gap: 6px;
+  gap: 7px;
   padding: 10px 11px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
@@ -93,12 +106,16 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 
 .subagent-row-goal {
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -170,14 +187,19 @@
 }
 
 .subagent-detail-pane {
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 18px 22px 28px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .subagent-detail-head {
+  min-width: 0;
   display: grid;
   gap: 8px;
   padding-bottom: 12px;
@@ -192,9 +214,10 @@
 
 .subagent-detail-title {
   margin: 0;
-  font-size: 17px;
-  line-height: 1.35;
+  font-size: 15.5px;
+  line-height: 1.4;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .subagent-toolsets {
@@ -232,8 +255,17 @@
   color: var(--ink);
 }
 
+.subagent-instruction-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  user-select: none;
+}
+
 .subagent-instruction-goal {
-  margin: 0 0 8px;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .subagent-instruction-ctx {

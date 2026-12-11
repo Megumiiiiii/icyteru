@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { toolDisplayText, type Transcript } from '../../shared/protocol'
 import { Markdown } from '../Markdown'
-import type { SubagentRecord } from './subagentExtract'
+import { shortSubagentTitle, type SubagentRecord } from './subagentExtract'
 import './subagents.css'
 
 function formatDuration(sec: number, startedAt: number, running: boolean): string {
@@ -154,13 +154,13 @@ export function SubagentInspectorScreen({
                     >
                       <div className="subagent-row-top">
                         <span className={`subagent-dot ${badge.cls}`} aria-hidden="true" />
-                        <span className="subagent-row-goal">{rec.goal}</span>
+                        <span className="subagent-row-goal">{shortSubagentTitle(rec.goal, 96)}</span>
                       </div>
                       <div className="subagent-row-meta">
                         <span className={`subagent-pill ${badge.cls}`}>{badge.label}</span>
                         <span>{rec.toolCount} tools</span>
                         {(rec.durationSeconds > 0 || (rec.running && rec.startedAt > 0)) && (
-                          <span>{formatDuration(rec.durationSeconds, rec.startedAt, rec.running)}</span>
+                          <span>· {formatDuration(rec.durationSeconds, rec.startedAt, rec.running)}</span>
                         )}
                       </div>
                     </button>
@@ -193,7 +193,7 @@ export function SubagentInspectorScreen({
                     </span>
                   )}
                 </div>
-                <h2 className="subagent-detail-title">{selected.goal}</h2>
+                <h2 className="subagent-detail-title">{shortSubagentTitle(selected.goal, 120)}</h2>
                 {selected.toolsets.length > 0 && (
                   <div className="subagent-toolsets">
                     {selected.toolsets.map(ts => <span key={ts} className="subagent-tag">{ts}</span>)}
@@ -204,16 +204,19 @@ export function SubagentInspectorScreen({
               {/* MAIN AGENT INSTRUCTIONS */}
               <div className="subagent-section">
                 <h3>Main Agent Instructions</h3>
-                <div className="subagent-instruction-box">
-                  <p className="subagent-instruction-goal"><strong>Goal:</strong> {selected.goal}</p>
-                  {selected.context ? (
+                <details className="subagent-instruction-box" open={selected.goal.length < 400}>
+                  <summary className="subagent-instruction-summary">
+                    {selected.goal.length >= 400 ? 'Show full task prompt & instructions' : 'Task prompt'}
+                  </summary>
+                  <div className="subagent-instruction-goal">
+                    <Markdown text={selected.goal} />
+                  </div>
+                  {selected.context && (
                     <div className="subagent-instruction-ctx">
                       <Markdown text={selected.context} />
                     </div>
-                  ) : (
-                    <p className="subagent-muted">No extra context block was passed.</p>
                   )}
-                </div>
+                </details>
               </div>
 
               {/* LIVE ACTIVITY / LAST STATUS */}
