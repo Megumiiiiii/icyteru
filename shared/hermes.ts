@@ -627,7 +627,9 @@ export class HermesClient {
     const gatewayId = this.activeGatewayId
     const epoch = this.profileEpoch
     try {
-      const params = this.listStyle === 'picker' ? { limit: 200, picker: true } : { limit: 200 }
+      // The gateway pages by last activity, and cron sessions can fill a smaller
+      // window (200 rows once left only 18 of 115 Telegram chats listed).
+      const params = this.listStyle === 'picker' ? { limit: 1000, picker: true } : { limit: 1000 }
       const listed = await this.listSessions(params)
       if (!listed.ok) return
       if (this.activeProfile !== profile || this.activeGatewayId !== gatewayId || this.profileEpoch !== epoch) return
