@@ -3956,31 +3956,6 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
             </div>
           </details>
           <details className="profile-doc">
-            <summary>MEMORY.md</summary>
-            <div className="profile-doc-body">
-              {snapshot.memory.available
-                ? (
-                  <>
-                    {snapshot.memory.summary && <p>{snapshot.memory.summary}</p>}
-                    {snapshot.memory.notes
-                      ? <Markdown text={snapshot.memory.notes} />
-                      : <p>This gateway does not share memory notes yet.</p>}
-                  </>
-                )
-                : <p>This gateway does not share a memory view.</p>}
-            </div>
-          </details>
-          <details className="profile-doc">
-            <summary>USER.md</summary>
-            <div className="profile-doc-body">
-              {snapshot.memory.available
-                ? (snapshot.memory.user
-                  ? <Markdown text={snapshot.memory.user} />
-                  : <p>This gateway does not share a user profile yet.</p>)
-                : <p>This gateway does not share a memory view.</p>}
-            </div>
-          </details>
-          <details className="profile-doc">
             <summary>Skills</summary>
             <div className="profile-doc-body">
               {snapshot.skillsNote && <p>{snapshot.skillsNote}</p>}
