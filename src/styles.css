@@ -1077,8 +1077,16 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 .chat-bar p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
 .bar-actions { display: flex; gap: 8px; align-items: center; }
 
+.transcript-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .transcript {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 8px 22px 20px;
@@ -2104,9 +2112,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .jump-latest {
   position: absolute;
   left: 50%;
-  bottom: 92px;
+  bottom: 14px;
   transform: translateX(-50%);
-  z-index: 5;
+  z-index: 12;
   display: inline-flex;
   align-items: center;
   gap: 6px;

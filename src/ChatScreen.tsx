@@ -823,27 +823,33 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     setAtBottom(true)
   }, [snapshot.activeSessionId])
 
+  const subagentInspectorOpen = subagentInspectorId !== null
+
   // Follow streaming replies only while the user is already at the bottom.
   // Scrolling up must never yank the transcript back down.
   useEffect(() => {
     const node = scroller.current
     if (!node || !atBottomRef.current) return
     node.scrollTop = node.scrollHeight
-  }, [snapshot.transcript, snapshot.question])
+  }, [snapshot.transcript, snapshot.question, subagentInspectorOpen])
 
   useEffect(() => {
     const node = scroller.current
     if (!node) return
-    const onScroll = () => {
-      node.classList.add('scrolling')
-      if (scrollTimer.current) clearTimeout(scrollTimer.current)
-      scrollTimer.current = setTimeout(() => node.classList.remove('scrolling'), 700)
+    const syncAtBottom = () => {
       const near = node.scrollHeight - node.scrollTop - node.clientHeight < 80
       if (near !== atBottomRef.current) {
         atBottomRef.current = near
         setAtBottom(near)
       }
     }
+    const onScroll = () => {
+      node.classList.add('scrolling')
+      if (scrollTimer.current) clearTimeout(scrollTimer.current)
+      scrollTimer.current = setTimeout(() => node.classList.remove('scrolling'), 700)
+      syncAtBottom()
+    }
+    syncAtBottom()
     node.addEventListener('scroll', onScroll, { passive: true })
     const viewport = window.visualViewport
     const onViewportResize = () => {
@@ -858,7 +864,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       viewport?.removeEventListener('resize', onViewportResize)
       if (scrollTimer.current) clearTimeout(scrollTimer.current)
     }
-  }, [])
+  }, [subagentInspectorOpen])
 
   function jumpToLatest() {
     const node = scroller.current
@@ -1449,45 +1455,47 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             <button className="ghost tiny" onClick={() => void window.icyteru.reconnect()} type="button">Try again</button>
           </div>
         )}
-        <div className="transcript" ref={scroller}>
-          <TranscriptMessages
-            messages={snapshot.transcript.messages}
-            profileName={snapshot.profileName}
-            showReasoning={showReasoning}
-            streaming={streaming}
-            responseStyle={responseStyle}
-            linkPreviews={linkPreviews}
-            memoryUpdates={memoryUpdates}
-            retainedTodo={retainedTodos[snapshot.activeSessionId ?? '']}
-            hydrating={snapshot.hydratingHistory === true}
-            onAsk={question => {
-              setDraftValue(question)
-              composer.current?.focus()
-            }}
-            onRetry={promptText => void retryPrompt(promptText)}
-            retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
-            liveSubagents={snapshot.subagents}
-            onInspectSubagent={id => setSubagentInspectorId(id)}
-          />
-          {streaming && !hasLiveProgress && (
-            thinking || toolRunning
-              ? <WorkingPhase startedAt={phaseStartedAt} icon={phaseIcon} label={phaseLabel} />
-              : (
-                <p className="working">
-                  <span className="working-emoji" aria-hidden="true"><PhaseIcon kind="replying" /></span>
-                  <span>
-                    Typing
-                    <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
-                  </span>
-                </p>
-              )
+        <div className="transcript-stage">
+          <div className="transcript" ref={scroller}>
+            <TranscriptMessages
+              messages={snapshot.transcript.messages}
+              profileName={snapshot.profileName}
+              showReasoning={showReasoning}
+              streaming={streaming}
+              responseStyle={responseStyle}
+              linkPreviews={linkPreviews}
+              memoryUpdates={memoryUpdates}
+              retainedTodo={retainedTodos[snapshot.activeSessionId ?? '']}
+              hydrating={snapshot.hydratingHistory === true}
+              onAsk={question => {
+                setDraftValue(question)
+                composer.current?.focus()
+              }}
+              onRetry={promptText => void retryPrompt(promptText)}
+              retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
+              liveSubagents={snapshot.subagents}
+              onInspectSubagent={id => setSubagentInspectorId(id)}
+            />
+            {streaming && !hasLiveProgress && (
+              thinking || toolRunning
+                ? <WorkingPhase startedAt={phaseStartedAt} icon={phaseIcon} label={phaseLabel} />
+                : (
+                  <p className="working">
+                    <span className="working-emoji" aria-hidden="true"><PhaseIcon kind="replying" /></span>
+                    <span>
+                      Typing
+                      <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
+                    </span>
+                  </p>
+                )
+            )}
+          </div>
+          {!atBottom && (
+            <button className="jump-latest" onClick={jumpToLatest} type="button" aria-label="Jump to the latest message">
+              <span aria-hidden="true">↓</span> Latest
+            </button>
           )}
         </div>
-        {!atBottom && (
-          <button className="jump-latest" onClick={jumpToLatest} type="button" aria-label="Jump to the latest message">
-            <span aria-hidden="true">↓</span> Latest
-          </button>
-        )}
         {snapshot.question && <QuestionCard key={snapshot.question.id} question={snapshot.question} />}
         {!snapshot.question && snapshot.remoteApprovals[0] && (
           <RemoteApprovalCard key={`${snapshot.remoteApprovals[0].sessionKey}:${snapshot.remoteApprovals[0].requestId}`} approval={snapshot.remoteApprovals[0]} more={snapshot.remoteApprovals.length - 1} />
