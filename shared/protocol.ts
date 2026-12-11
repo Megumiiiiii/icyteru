@@ -1238,6 +1238,15 @@ export function isNoisyScheduleRun(session: Pick<SessionRow, 'source' | 'message
   return session.source === 'cron' && !session.messageCount
 }
 
+/** A deferred resume answers before the transcript exists (``messages: []``,
+ *  ``hydrating: true``); the client paints the shell and hydrates over REST. */
+export function resumeNeedsHistory(ack: Record<string, unknown>): boolean {
+  if (ack.hydrating === true) return true
+  const messages = ack.messages
+  const empty = !Array.isArray(messages) || messages.length === 0
+  return empty && Number(ack.message_count ?? 0) > 0
+}
+
 export function sortSessions(sessions: SessionRow[]): SessionRow[] {
   return [...sessions].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1

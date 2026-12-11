@@ -76,6 +76,8 @@ export interface Snapshot {
   sessions: SessionRow[]
   activeSessionId: string
   transcript: Transcript
+  /** A deferred resume is still paging its transcript in. */
+  hydratingHistory?: boolean
   models: ModelChoice[]
   currentModel: string
   currentProvider: string

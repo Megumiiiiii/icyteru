@@ -19,6 +19,7 @@ import {
   pickReconnectProfile,
   parseGatewayBase,
   pickSessionIds,
+  resumeNeedsHistory,
   readCreateContract,
   questionFromControlEvent,
   redactSecrets,
@@ -215,6 +216,7 @@ export class HermesClient {
       authMode: this.authMode,
       version: this.version,
       transcript: this.transcript,
+      hydratingHistory: Boolean(this.historyHydration),
       sessions: this.sessions,
       question: this.question,
       remoteClarifies: this.remoteClarifies,
@@ -1073,10 +1075,17 @@ export class HermesClient {
       this.emit()
     }
     let resumed: unknown
+    // Deferred: the gateway answers at once and hydrates the transcript in a worker —
+    // the way the mobile client opens a long chat. A gateway without the flag refuses it
+    // as extra input, so the plain resume stays the fallback.
     try {
-      resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true }))
-    } catch {
+      resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true, defer_history: true }))
+    } catch (firstError) {
       if (epoch !== this.openEpoch) return
+      const firstMessage = firstError instanceof Error ? firstError.message : String(firstError)
+      if (/invalid params|extra inputs/i.test(firstMessage)) {
+        resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true }))
+      } else {
       try {
         resumed = await this.rpc('session.resume', this.scope({ session_id: id }))
       } catch (error) {
@@ -1095,6 +1104,7 @@ export class HermesClient {
         this.cacheActiveTranscript()
         this.emit()
         return
+      }
       }
     }
     if (epoch !== this.openEpoch) return
@@ -1117,6 +1127,8 @@ export class HermesClient {
     // assistant step; display_messages is one collapsed bubble per turn, which is
     // why a restored chat showed the whole reasoning as a single block.
     const messages = rawRows ?? displayRows
+    // A deferred resume has no transcript yet: paint the shell, then page the history in.
+    const hydrating = resumeNeedsHistory(body)
     this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
     if (typeof body.running === 'boolean') {
       this.transcript = { ...this.transcript, streaming: body.running }
@@ -1133,7 +1145,9 @@ export class HermesClient {
       || this.providerForModel(chosenModel) || this.side.models.currentProvider
     if (chosenModel) this.side.models.currentModel = chosenModel
     if (chosenProvider) this.side.models.currentProvider = chosenProvider
-    if (!this.transcript.messages.length) {
+    if (hydrating) {
+      this.startHistoryHydration(stored, epoch, Number(body.message_count || 0))
+    } else if (!this.transcript.messages.length) {
       const rest = await this.getJson(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`).catch(() => null)
       if (epoch !== this.openEpoch) return
       const rows = Array.isArray(rest) ? rest : asRecord(rest).messages
@@ -2746,6 +2760,52 @@ export class HermesClient {
     return rows.length ? rows : null
   }
 
+  /** A deferred resume answers before the transcript exists; page it over REST. Keyed by
+   *  ``openEpoch`` so a chat opened meanwhile always wins. */
+  private historyHydration: { id: string; epoch: number } | null = null
+  private hydratedEpoch: number | null = null
+
+  private startHistoryHydration(id: string, epoch: number, expected: number): void {
+    if (this.openEpoch !== epoch || this.hydratedEpoch === epoch) return
+    if (this.historyHydration && this.historyHydration.epoch === epoch) return
+    this.historyHydration = { id, epoch }
+    void this.hydrateSessionHistory(id, epoch, expected)
+  }
+
+  private async hydrateSessionHistory(id: string, epoch: number, expected: number): Promise<void> {
+    const pageSize = 200
+    let painted = false
+    try {
+      for (let offset = 0; offset < 5000; offset += pageSize) {
+        const raw = await this.getJson(this.profileApiPath(
+          `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=${offset}&order=oldest`
+        )).catch(() => null)
+        if (this.openEpoch !== epoch) return
+        const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
+        if (!Array.isArray(rows) || rows.length === 0) break
+        // historyFromRows numbers ids per call: renumber with the global offset so the
+        // appended page never collides with the rows already on screen.
+        const page = historyFromRows(rows).messages.map((message, index) => ({ ...message, id: `h-${offset + index}` }))
+        const streaming = this.transcript.streaming
+        // The first page is the stored truth: it replaces a cached (possibly partial) view
+        // instead of appending to it, so a reopened chat cannot show the same rows twice.
+        this.transcript = painted
+          ? { messages: [...this.transcript.messages, ...page], streaming }
+          : { messages: page, streaming }
+        painted = true
+        this.emit()
+        if (rows.length < pageSize) break
+      }
+    } finally {
+      if (this.historyHydration?.epoch === epoch) this.historyHydration = null
+      if (painted && this.openEpoch === epoch) {
+        this.hydratedEpoch = epoch
+        this.cacheActiveTranscript()
+      }
+    }
+    if (!painted && expected === 0) return
+  }
+
   private withProfile(path: string): string {
     if (!this.activeProfile || /[?&]profile=/.test(path)) return path
     const join = path.includes('?') ? '&' : '?'
@@ -3033,6 +3093,16 @@ export class HermesClient {
       if (this.question && (!promptId || this.question.promptId === promptId || this.question.id === promptId)) {
         this.question = null
         this.emit()
+      }
+      return
+    }
+    if (event.type === 'session.resume_progress') {
+      // A deferred resume loads its transcript in a worker; this is the signal that the
+      // rows are ready, so the open chat can page them in without waiting for a timer.
+      const payload = asRecord(event.payload ?? {})
+      if (!this.live || !matchesActive) return
+      if (payload.phase === 'history' && payload.status === 'complete') {
+        this.startHistoryHydration(this.live.stored, this.openEpoch, Number(payload.message_count || 0))
       }
       return
     }

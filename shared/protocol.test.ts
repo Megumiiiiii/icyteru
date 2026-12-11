@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, isNoisyScheduleRun, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -648,4 +648,12 @@ test('isNoisyScheduleRun hides empty scheduled runs only', () => {
   // A fresh chat with no messages yet must stay visible.
   assert.equal(isNoisyScheduleRun(row('local', 0)), false)
   assert.equal(isNoisyScheduleRun(row('telegram', 0)), false)
+})
+
+test('resumeNeedsHistory spots a deferred resume', () => {
+  assert.equal(resumeNeedsHistory({ hydrating: true }), true)
+  assert.equal(resumeNeedsHistory({ messages: [], message_count: 420 }), true)
+  assert.equal(resumeNeedsHistory({ messages: [{}, {}], message_count: 2 }), false)
+  assert.equal(resumeNeedsHistory({ messages: [], message_count: 0 }), false)
+  assert.equal(resumeNeedsHistory({}), false)
 })

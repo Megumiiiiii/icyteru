@@ -1420,6 +1420,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             linkPreviews={linkPreviews}
             memoryUpdates={memoryUpdates}
             retainedTodo={retainedTodos[snapshot.activeSessionId ?? '']}
+            hydrating={snapshot.hydratingHistory === true}
             onAsk={question => {
               setDraftValue(question)
               composer.current?.focus()
@@ -2064,7 +2065,7 @@ function formatBubbleTime(ms?: number): { short: string; full: string; iso: stri
   }
 }
 
-const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, retainedTodo, onAsk, onRetry, retryDisabled }: {
+const TranscriptMessages = memo(function TranscriptMessages({ messages, profileName, showReasoning, streaming, responseStyle, linkPreviews, memoryUpdates, retainedTodo, hydrating, onAsk, onRetry, retryDisabled }: {
   messages: Snapshot['transcript']['messages']
   profileName: string
   showReasoning: boolean
@@ -2073,6 +2074,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   linkPreviews: boolean
   memoryUpdates: boolean
   retainedTodo?: { key: string; todos: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> }
+  hydrating?: boolean
   onAsk: (question: string) => void
   onRetry: (promptText: string) => void
   retryDisabled: boolean
@@ -2080,8 +2082,8 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   if (messages.length === 0) {
     return (
       <div className="welcome">
-        <h2>Ask {profileName}</h2>
-        <p>The reply is streamed from your own gateway. Tool calls stay tucked under the message.</p>
+        {hydrating ? <><h2>Loading history…</h2><p>Opening this chat and paging its transcript in.</p></> : <><h2>Ask {profileName}</h2>
+        <p>The reply is streamed from your own gateway. Tool calls stay tucked under the message.</p></>}
       </div>
     )
   }
