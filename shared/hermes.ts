@@ -848,8 +848,10 @@ export class HermesClient {
       op_id: opId,
       result: { targets, settled_by: settledBy ?? null }
     })
-    if (settledBy) {
-      this.connectionCard = null
+    if (settledBy && this.connectionCard?.opId === opId) {
+      // Keep the card on screen, marked settled: dropping it the instant Continue lands looked
+      // like a bug, and hid the fact that nothing was actually connected.
+      this.connectionCard = { ...this.connectionCard, settled: true, settledBy }
       this.emit()
     }
   }
@@ -866,8 +868,11 @@ export class HermesClient {
     }).catch(() => null)
     if (this.connectionCard?.opId !== opId) return
     if (!result) {
-      this.connectionCard = null
-      this.emit()
+      // A reaped op ends an *open* card; a settled one is only reporting its outcome.
+      if (!this.connectionCard.settled) {
+        this.connectionCard = null
+        this.emit()
+      }
       return
     }
     const next = connectionCardFromEvent(this.connectionCard, 'connection.update', result)

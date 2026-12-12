@@ -3235,6 +3235,12 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
   // Credential values live here until the user submits them: they ride connection.respond
   // straight to the gateway, never the transcript.
   const [env, setEnv] = useState<Record<string, Record<string, string>>>({})
+  // Continue with rows still waiting settles the operation without connecting anything, so it
+  // takes a second click: the first one says what is about to happen.
+  const [confirmContinue, setConfirmContinue] = useState(false)
+  // Lanjut only appears once the user has opened a link: the card reads as one ordered flow
+  // (Buka → otorisasi → Lanjut), not three equally valid buttons.
+  const [opened, setOpened] = useState(false)
   if (hidden === card.opId) return null
   const waiting = card.targets.filter(targetNeedsUser)
 
