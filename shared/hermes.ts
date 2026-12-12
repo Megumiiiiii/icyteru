@@ -3235,7 +3235,11 @@ export class HermesClient {
         return
       }
     }
-    if (event.type === 'message.complete') void this.refreshLiveSubagents()
+    if (event.type === 'message.complete') {
+      // A dispatch spawned mid-turn only appears in the store now: refresh both lists.
+      void this.refreshLiveSubagents()
+      if (this.live) void this.refreshStoredSubagents(this.live.stored)
+    }
     if (event.type === 'tool.complete' || event.type === 'tool.start' || event.type === 'message.complete') {
       // Each finished step is a stored row with its own reasoning; pull them so
       // the Thought rows keep up with the turn instead of waiting for deltas.

@@ -284,8 +284,21 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
   if (!stored.length) return records
   const children = stored.map(row => ({ id: row.id, goal: row.goal }))
   const { pairs, leftovers } = pairSubagentChildren(records.map(record => record.goal), children)
+  // A delegated child is titled after the first line of its prompt ("Subagent: CONTEXT: #43"),
+  // which often has nothing to do with the task goal, so goal matching leaves both sides
+  // unpaired. Zip what is left in start order: one dispatch creates its children together.
+  const pairedIndexes = new Set(pairs.map(pair => pair.index))
+  const pairedChildren = new Set(pairs.map(pair => pair.childId))
+  const openRecords = records
+    .map((record, index) => ({ record, index }))
+    .filter(entry => !pairedIndexes.has(entry.index) && !entry.record.childSessionId)
+  const openChildren = stored.filter(row => !pairedChildren.has(row.id)).sort((a, b) => a.startedAt - b.startedAt)
+  const orderPairs: Array<{ index: number; childId: string }> = []
+  if (openRecords.length && openChildren.length && openRecords.length >= openChildren.length) {
+    openChildren.forEach((row, position) => orderPairs.push({ index: openRecords[position].index, childId: row.id }))
+  }
   const merged = records.map(record => ({ ...record }))
-  for (const pair of pairs) {
+  for (const pair of [...pairs, ...orderPairs]) {
     const record = merged[pair.index]
     if (!record || record.childSessionId) continue
     const row = stored.find(item => item.id === pair.childId)
@@ -297,6 +310,8 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
   }
   const have = new Set(merged.map(record => record.childSessionId).filter(Boolean))
   for (const childId of leftovers) {
+    if (have.has(childId)) continue
+    if (orderPairs.some(pair => pair.childId === childId)) continue
     if (have.has(childId)) continue
     const row = stored.find(item => item.id === childId)
     if (!row) continue
