@@ -1,4 +1,4 @@
-import type { AgentProfile, AuthMode, FallbackModelEntry, MemoryView, ModelChoice, PendingQuestion, RemoteApproval, RemoteClarify, SessionRow, SkillRow, SubagentProgress, Transcript } from './protocol'
+import type { AgentProfile, AuthMode, FallbackModelEntry, MemoryView, ModelChoice, PendingQuestion, RemoteApproval, RemoteClarify, SessionRow, SkillRow, StoredSubagentRow, SubagentProgress, Transcript } from './protocol'
 
 export type ThemePreference =
   | 'light'
@@ -95,6 +95,7 @@ export interface Snapshot {
   remoteClarifies: RemoteClarify[]
   remoteApprovals: RemoteApproval[]
   subagents: SubagentProgress[]
+  storedSubagents?: StoredSubagentRow[]
   queued: QueuedMessage[]
 }
 

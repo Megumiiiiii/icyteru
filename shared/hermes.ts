@@ -20,6 +20,7 @@ import {
   parseGatewayBase,
   pickSessionIds,
   resumeNeedsHistory,
+  storedSubagentsFromRows,
   readCreateContract,
   questionFromControlEvent,
   redactSecrets,
@@ -44,6 +45,7 @@ import {
   type SessionInfo,
   type MemwikiData,
   type ProfileInsights,
+  type StoredSubagentRow,
   type SubagentProgress,
   type Transcript
 } from '../shared/protocol'
@@ -177,6 +179,8 @@ export class HermesClient {
   private remoteClarifies: RemoteClarify[] = []
   private remoteApprovals: RemoteApproval[] = []
   private subagents: SubagentProgress[] = []
+  /** Delegated children the store knows for the open chat (survives a reload). */
+  private storedSubagents: StoredSubagentRow[] = []
   private executionGeneration = 0
   private tokenWindow: Array<{ t: number; chars: number }> = []
   private usageTokensPerSecond: number | null = null
@@ -222,6 +226,7 @@ export class HermesClient {
       remoteClarifies: this.remoteClarifies,
       remoteApprovals: this.remoteApprovals,
       subagents: this.subagents,
+      storedSubagents: this.storedSubagents,
       queued: this.queued.filter(entry => entry.sessionId === this.live?.stored),
       connected: Boolean(this.socket?.isOpen),
       activeSessionId: this.live?.stored || '',
@@ -1159,6 +1164,7 @@ export class HermesClient {
     this.subagents = []
     this.rememberSession(stored)
     this.cacheActiveTranscript()
+    void this.refreshStoredSubagents(stored)
     // Paint the loaded transcript immediately; reasoning and model options
     // hydrate in parallel right afterwards instead of blocking the first frame.
     this.emit()
@@ -1398,11 +1404,39 @@ export class HermesClient {
   /** Read any session's transcript over REST without switching the active chat (used by Subagent Inspector). */
   async readSessionTranscript(id: string): Promise<Transcript> {
     if (!id.trim()) return emptyTranscript()
-    const raw = await this.getJson(
-      this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`)
-    )
-    const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
-    return Array.isArray(rows) ? historyFromRows(rows) : emptyTranscript()
+    // A subagent run can hold hundreds of rows (one per thought/tool); page the whole log
+    // rather than the first 200, so a finished child reads like the live stream did.
+    const pageSize = 200
+    const rows: unknown[] = []
+    for (let offset = 0; offset < 2000; offset += pageSize) {
+      const raw = await this.getJson(this.profileApiPath(
+        `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=${offset}&order=oldest`
+      )).catch(() => null)
+      const page = Array.isArray(raw) ? raw : asRecord(raw).messages
+      if (!Array.isArray(page) || page.length === 0) break
+      rows.push(...page)
+      if (page.length < pageSize) break
+    }
+    return rows.length ? historyFromRows(rows) : emptyTranscript()
+  }
+
+  /** The chat's stored delegated runs, so a reloaded transcript still lists them (and each
+   *  one's full work log stays readable) even when its tool row fell outside the page. */
+  async refreshStoredSubagents(parentId: string): Promise<void> {
+    const parent = (parentId || '').trim()
+    if (!parent) {
+      this.storedSubagents = []
+      return
+    }
+    const raw = await this.getJson(this.profileApiPath(
+      '/api/sessions?source=subagent&limit=100&order=recent'
+    )).catch(() => null)
+    const next = storedSubagentsFromRows(raw, [parent, this.live?.live || '', this.live?.stored || ''])
+    const same = next.length === this.storedSubagents.length
+      && next.every((row, index) => row.id === this.storedSubagents[index]?.id && row.messageCount === this.storedSubagents[index]?.messageCount)
+    if (same) return
+    this.storedSubagents = next
+    this.emit()
   }
 
   /** Fetch the pre-built offline Memory Wiki JSON for a profile from icyteru-push. */
@@ -3121,6 +3155,7 @@ export class HermesClient {
       if (!this.live || !matchesActive) return
       if (payload.phase === 'history' && payload.status === 'complete') {
         this.startHistoryHydration(this.live.stored, this.openEpoch, Number(payload.message_count || 0))
+        void this.refreshStoredSubagents(this.live.stored)
       }
       return
     }

@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, argsValue, previewValue, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, argsValue, previewValue, storedSubagentsFromRows, pairSubagentChildren, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -667,4 +667,29 @@ test('argsValue keeps a long delegate_task JSON whole', () => {
   assert.deepEqual(JSON.parse(kept).tasks.length, 40)
   // A bubble preview still clips at 4000.
   assert.ok(previewValue({ tasks }).length < kept.length)
+})
+
+test('storedSubagentsFromRows keeps only this chat\'s delegated runs', () => {
+  const payload = { sessions: [
+    { id: 's1', parent_session_id: 'p1', title: 'Subagent: FIX proyek A', started_at: 1700000000, message_count: 64, ended_at: 1700000100 },
+    { id: 's2', parent_session_id: 'p2', title: 'Subagent: lain', started_at: 1700000000, message_count: 10 },
+    { id: 's3', title: 'tanpa parent', message_count: 1 }
+  ] }
+  const rows = storedSubagentsFromRows(payload, ['p1'])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].id, 's1')
+  assert.equal(rows[0].ended, true)
+  assert.ok(rows[0].startedAt > 1e12)
+})
+
+test('pairSubagentChildren matches a stored child to its goal and reports leftovers', () => {
+  const goals = ['FIX proyek /home/ubuntu/superteam/ai-agents sesuai P0', 'REVIEW proyek trading']
+  const children = [
+    { id: 'c2', goal: 'Subagent: REVIEW proyek trading dan laporkan' },
+    { id: 'c1', goal: 'Subagent: FIX proyek /home/ubuntu/superteam/ai-agents sesuai P0 dan P1' },
+    { id: 'c3', goal: 'Subagent: run yang tool row-nya sudah tidak termuat' }
+  ]
+  const { pairs, leftovers } = pairSubagentChildren(goals, children)
+  assert.deepEqual(pairs, [{ index: 0, childId: 'c1' }, { index: 1, childId: 'c2' }])
+  assert.deepEqual(leftovers, ['c3'])
 })

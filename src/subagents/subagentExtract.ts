@@ -1,4 +1,4 @@
-import { isTerminalSubagentStatus, type SubagentProgress, type ToolCall, type TranscriptMessage } from '../../shared/protocol'
+import { isTerminalSubagentStatus, pairSubagentChildren, type StoredSubagentRow, type SubagentProgress, type ToolCall, type TranscriptMessage } from '../../shared/protocol'
 
 export interface SubagentRecord {
   id: string
@@ -269,6 +269,60 @@ export function extractSessionSubagents(
   const list = extractTurnSubagents(allTools, liveSubagents)
   // Running first, then newest first
   return [...list].sort((a, b) => {
+    if (a.running !== b.running) return a.running ? -1 : 1
+    return (b.startedAt || 0) - (a.startedAt || 0)
+  })
+}
+
+/** Merge the chat's stored delegated children into the records built from tool rows.
+
+ * Live rows keep everything the stream reported; this fills the gaps a reload leaves:
+ * a record whose result carried no child id gets the stored session (so its full work log
+ * can be read), and a run whose tool row fell outside the loaded transcript is appended
+ * instead of disappearing from the list. */
+export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSubagentRow[]): SubagentRecord[] {
+  if (!stored.length) return records
+  const children = stored.map(row => ({ id: row.id, goal: row.goal }))
+  const { pairs, leftovers } = pairSubagentChildren(records.map(record => record.goal), children)
+  const merged = records.map(record => ({ ...record }))
+  for (const pair of pairs) {
+    const record = merged[pair.index]
+    if (!record || record.childSessionId) continue
+    const row = stored.find(item => item.id === pair.childId)
+    record.childSessionId = pair.childId
+    record.id = pair.childId
+    if (row) {
+      if (!record.startedAt) record.startedAt = row.startedAt
+      if (row.ended) { record.running = false; record.status = record.status || 'completed' }
+    }
+  }
+  const have = new Set(merged.map(record => record.childSessionId).filter(Boolean))
+  for (const childId of leftovers) {
+    if (have.has(childId)) continue
+    const row = stored.find(item => item.id === childId)
+    if (!row) continue
+    merged.push({
+      id: childId,
+      goal: row.goal.replace(/^Subagent:\s*/i, '').trim() || 'Delegated task',
+      context: '',
+      status: row.ended ? 'completed' : 'running',
+      running: !row.ended,
+      activity: row.ended ? 'complete' : 'progress',
+      toolName: '',
+      toolCount: 0,
+      toolsets: [],
+      model: '',
+      childSessionId: childId,
+      summary: '',
+      lastText: '',
+      durationSeconds: 0,
+      startedAt: row.startedAt,
+      inputTokens: 0,
+      outputTokens: 0,
+      apiCalls: 0,
+    })
+  }
+  return merged.sort((a, b) => {
     if (a.running !== b.running) return a.running ? -1 : 1
     return (b.startedAt || 0) - (a.startedAt || 0)
   })

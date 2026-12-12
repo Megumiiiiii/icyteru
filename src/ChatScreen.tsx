@@ -28,7 +28,7 @@ import { MessageActions } from './MessageActions'
 import { ensureSakugaElement, playSendEffect, showSakugaToast } from './sakuga-ui'
 import { ago } from './time'
 import { getPetSettings, subscribePetSettings, type PetSettings, type PetState } from './pet/petStore'
-import { extractSessionSubagents, extractTurnSubagents, type SubagentRecord } from './subagents/subagentExtract'
+import { extractSessionSubagents, extractTurnSubagents, mergeStoredSubagents, type SubagentRecord } from './subagents/subagentExtract'
 import { SubagentInspectorScreen } from './subagents/SubagentInspectorScreen'
 
 const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
@@ -741,8 +741,11 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [petTransient, setPetTransient] = useState<PetState | null>(null)
   const [subagentInspectorId, setSubagentInspectorId] = useState<string | null>(null)
   const sessionSubagents = useMemo(
-    () => extractSessionSubagents(snapshot.transcript.messages, snapshot.subagents),
-    [snapshot.transcript.messages, snapshot.subagents]
+    () => mergeStoredSubagents(
+      extractSessionSubagents(snapshot.transcript.messages, snapshot.subagents),
+      snapshot.storedSubagents ?? []
+    ),
+    [snapshot.transcript.messages, snapshot.subagents, snapshot.storedSubagents]
   )
   const runningSubagentCount = useMemo(
     () => sessionSubagents.filter(s => s.running).length,

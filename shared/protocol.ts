@@ -749,6 +749,8 @@ export interface SessionRow {
   messageCount: number
   running: boolean
   pinned: boolean
+  /** Delegated runs carry the chat that spawned them; the inspector pairs them by it. */
+  parentSessionId?: string
 }
 
 export interface SessionInfo {
@@ -866,6 +868,7 @@ export function normalizeSessions(payload: unknown): SessionRow[] {
     const record = item as Record<string, unknown>
     const id = String(record.session_id || record.id || '')
     if (!id) continue
+    const parentSessionId = String(record.parent_session_id || record.parentSessionId || '')
     const updated = numberOrNull(record.last_active_at) ?? numberOrNull(record.last_active) ?? numberOrNull(record.started_at)
     rows.push({
       id,
@@ -1245,6 +1248,72 @@ export function resumeNeedsHistory(ack: Record<string, unknown>): boolean {
   const messages = ack.messages
   const empty = !Array.isArray(messages) || messages.length === 0
   return empty && Number(ack.message_count ?? 0) > 0
+}
+
+
+/** One delegated child as the store lists it (``source=subagent`` rows). */
+export interface StoredSubagentRow {
+  id: string
+  goal: string
+  startedAt: number
+  messageCount: number
+  ended: boolean
+}
+
+function subagentGoalKey(text: string): string {
+  return text.toLowerCase().replace(/^subagent:\s*/, '').replace(/\s+/g, ' ').trim()
+}
+
+/** Delegated children of one chat, from `/api/sessions?source=subagent` rows. Their title is
+ *  ``Subagent: <goal>``, which is what lets a stored run pair with the tool row that spawned it. */
+export function storedSubagentsFromRows(payload: unknown, parentIds: string[]): StoredSubagentRow[] {
+  const body = asRecord(payload)
+  const list = Array.isArray(payload) ? payload : Array.isArray(body.sessions) ? body.sessions : []
+  const parents = new Set(parentIds.filter(Boolean))
+  const rows: StoredSubagentRow[] = []
+  for (const item of list) {
+    const record = asRecord(item)
+    const id = String(record.id || record.session_id || '')
+    const parent = String(record.parent_session_id || '')
+    if (!id || (parents.size > 0 && !parents.has(parent))) continue
+    const started = Number(record.started_at ?? 0) || 0
+    rows.push({
+      id,
+      goal: String(record.title || ''),
+      startedAt: started < 1e12 ? started * 1000 : started,
+      messageCount: Number(record.message_count ?? 0) || 0,
+      ended: record.ended_at != null || record.is_active === false,
+    })
+  }
+  return rows
+}
+
+/** Pair each live/history record goal with the stored child that carries it, and report the
+ *  children nothing matched (a run whose tool row is no longer in the loaded transcript). */
+export function pairSubagentChildren(
+  goals: string[],
+  children: Array<{ id: string; goal: string }>
+): { pairs: Array<{ index: number; childId: string }>; leftovers: string[] } {
+  const used = new Set<number>()
+  const pairs: Array<{ index: number; childId: string }> = []
+  goals.forEach((goal, index) => {
+    const key = subagentGoalKey(goal).slice(0, 48)
+    if (!key) return
+    // The stored title is the goal cut at ~70 chars (trailing "…"), so a prefix compare on
+    // the shorter side is what pairs them; contains() missed every truncated title.
+    const hit = children.findIndex((child, childIndex) => {
+      if (used.has(childIndex)) return false
+      const childKey = subagentGoalKey(child.goal).replace(/…$/, '').trim()
+      if (!childKey) return false
+      return childKey.startsWith(key.slice(0, 40)) || key.startsWith(childKey.slice(0, 40))
+    })
+    if (hit >= 0) {
+      used.add(hit)
+      pairs.push({ index, childId: children[hit].id })
+    }
+  })
+  const leftovers = children.filter((_, childIndex) => !used.has(childIndex)).map(child => child.id)
+  return { pairs, leftovers }
 }
 
 export function sortSessions(sessions: SessionRow[]): SessionRow[] {
