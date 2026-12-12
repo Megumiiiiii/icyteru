@@ -42,6 +42,9 @@ export interface ConnectionCard {
   opId: string
   seq: number
   deadlineAt: number
+  /** The operation closed; the card only reports it, it answers nothing more. */
+  settled?: boolean
+  settledBy?: string
   toolCallId?: string
   targets: ConnectionTarget[]
   suggested?: string[]
@@ -123,6 +126,8 @@ export function connectionCardFromEvent(
     opId,
     seq,
     deadlineAt: typeof body.deadline_at === 'number' ? body.deadline_at : 0,
+    settled: body.settled === true,
+    settledBy: asText(body.settled_by),
     toolCallId: asText(body.tool_call_id),
     targets,
     suggested: suggested.length ? suggested : undefined

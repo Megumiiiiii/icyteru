@@ -3238,6 +3238,14 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
   if (hidden === card.opId) return null
   const waiting = card.targets.filter(targetNeedsUser)
 
+  useEffect(() => {
+    // A browser leg can finish the work without this card hearing an update, and the gateway
+    // reaps a settled operation — so ask while it is answerable, and close when it is gone.
+    if (card.settled || !waiting.length) return
+    const timer = window.setInterval(() => void window.icyteru.refreshConnectionCard(card.opId), 4000)
+    return () => window.clearInterval(timer)
+  }, [card.opId, card.settled, waiting.length])
+
   function envValue(target: string, field: string, fallback = ''): string {
     return env[target]?.[field] ?? fallback
   }
@@ -3257,7 +3265,13 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
     try {
       await window.icyteru.respondConnection(card.opId, targets, settledBy)
     } catch (error) {
-      setNote(error instanceof Error ? error.message : 'Tidak bisa mengirim jawaban.')
+      const message = error instanceof Error ? error.message : 'Tidak bisa mengirim jawaban.'
+      if (/no open operation|no such operation|not found|expired/i.test(message)) {
+        // Nothing left to answer: the operation settled while the card sat open.
+        window.icyteru.dismissConnectionCard(card.opId)
+        return
+      }
+      setNote(message)
     } finally {
       setBusy('')
     }
@@ -3314,7 +3328,7 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
                   {target.action === 'install' ? 'Install' : target.action === 'enable' ? 'Aktifkan' : 'Buka'}
                 </button>
               )}
-              {target.requiredEnv?.length ? (
+              {target.requiredEnv?.length && !card.settled ? (
                 <button
                   className="solid tiny"
                   type="button"
@@ -3332,7 +3346,7 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
                   Simpan
                 </button>
               ) : null}
-              {targetNeedsUser(target) && (
+              {targetNeedsUser(target) && !card.settled && (
                 <button
                   className="ghost tiny"
                   type="button"
@@ -3347,14 +3361,21 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
         ))}
       </ul>
       <div className="connection-foot">
-        <button
-          className="solid tiny"
-          type="button"
-          disabled={busy !== ''}
-          onClick={() => void send([], 'continue', 'continue')}
-        >
-          Lanjut
-        </button>
+        {card.settled ? (
+          <button className="ghost tiny" type="button" onClick={() => window.icyteru.dismissConnectionCard(card.opId)}>
+            Tutup
+          </button>
+        ) : (
+          <button
+            className="solid tiny"
+            type="button"
+            disabled={busy !== ''}
+            onClick={() => void send([], 'continue', 'continue')}
+          >
+            Lanjut
+          </button>
+        )}
+        {card.settled && <span className="connection-meta">operasi selesai — tidak ada yang perlu dijawab</span>}
         {note && <span className="connection-note">{note}</span>}
       </div>
     </div>

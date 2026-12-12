@@ -62,3 +62,17 @@ test('an unrelated event leaves the card alone', () => {
   assert.equal(connectionCardFromEvent(card, 'message.complete', { anything: true }), card)
   assert.equal(connectionCardFromEvent(card, 'connection.update', { seq: 9 }), card)
 })
+
+test('a settlement frame marks the card closed instead of rewriting a row', () => {
+  const card = connectionCardFromEvent(null, 'connection.request', request)!
+  const settled = connectionCardFromEvent(card, 'connection.update', {
+    op_id: 'op-1',
+    seq: 7,
+    settled: true,
+    settled_by: 'continue',
+    targets: [{ name: 'gmail', kind: 'connector', action: 'connect', state: 'connected' }]
+  })!
+  assert.equal(settled.settled, true)
+  assert.equal(settled.settledBy, 'continue')
+  assert.equal(settled.targets[0].state, 'connected')
+})

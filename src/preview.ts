@@ -629,6 +629,8 @@ export function installPreview(shot: string): void {
     interrupt: () => Promise.resolve(),
     answer: () => Promise.resolve(),
     respondConnection: () => Promise.resolve(),
+    refreshConnectionCard: () => Promise.resolve(),
+    dismissConnectionCard: () => undefined,
     openExternal: () => Promise.resolve(),
     answerRemoteClarify: () => Promise.resolve(),
     answerRemoteApproval: () => Promise.resolve(),

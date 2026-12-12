@@ -854,6 +854,35 @@ export class HermesClient {
     }
   }
 
+  /** Re-read an open operation. The gateway reaps it once it settles, and a browser leg can
+   *  finish the work without the card hearing an update — so the card asks, and closes itself
+   *  when there is nothing left to answer. */
+  async refreshConnectionCard(opId: string): Promise<void> {
+    const live = this.live?.live
+    if (!live || !opId || this.connectionCard?.opId !== opId) return
+    const result = await this.rpc('connectors.operation.status', {
+      owner: { type: 'session', session_id: live },
+      op_id: opId
+    }).catch(() => null)
+    if (this.connectionCard?.opId !== opId) return
+    if (!result) {
+      this.connectionCard = null
+      this.emit()
+      return
+    }
+    const next = connectionCardFromEvent(this.connectionCard, 'connection.update', result)
+    if (next !== this.connectionCard) {
+      this.connectionCard = next
+      this.emit()
+    }
+  }
+
+  dismissConnectionCard(opId: string): void {
+    if (this.connectionCard && this.connectionCard.opId !== opId) return
+    this.connectionCard = null
+    this.emit()
+  }
+
   async answerRemoteClarify(clarifyId: string, answer: string): Promise<void> {
     await this.postJson('/api/plugins/icyteru-push/answer-clarify', { clarify_id: clarifyId, answer })
     this.remoteClarifies = this.remoteClarifies.filter(item => item.clarifyId !== clarifyId)
