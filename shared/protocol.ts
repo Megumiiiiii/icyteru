@@ -1316,6 +1316,47 @@ export function pairSubagentChildren(
   return { pairs, leftovers }
 }
 
+
+/** The gateway's live-child roster as the client's progress rows. Only this can say a child is
+ *  running: background children routinely finish without a terminal event reaching a client
+ *  that attached later, and a stale "running" row hides the turn's subagent card. */
+export function subagentsFromRoster(payload: unknown): SubagentProgress[] {
+  const body = asRecord(payload)
+  const list = Array.isArray(body.subagents) ? body.subagents : []
+  const rows: SubagentProgress[] = []
+  for (const item of list) {
+    const record = asRecord(item)
+    const id = String(record.subagent_id || record.id || '')
+    if (!id) continue
+    const started = Number(record.started_at ?? 0) || 0
+    rows.push({
+      id,
+      goal: String(record.goal || ''),
+      status: String(record.status || 'running'),
+      taskIndex: Number(record.task_index ?? 0) || 0,
+      taskCount: Number(record.task_count ?? 0) || 0,
+      parentId: String(record.parent_id || ''),
+      childSessionId: String(record.child_session_id || ''),
+      delegationId: String(record.delegation_id || ''),
+      depth: Number(record.depth ?? 0) || 0,
+      model: String(record.model || ''),
+      toolCount: Number(record.tool_count ?? 0) || 0,
+      toolsets: Array.isArray(record.toolsets) ? record.toolsets.map(String) : [],
+      lastText: String(record.last_text || ''),
+      toolName: String(record.last_tool || ''),
+      activity: 'progress',
+      startedAt: started < 1e12 ? started * 1000 : started,
+      updatedAt: 0,
+      durationSeconds: Number(record.duration_seconds ?? 0) || 0,
+      summary: '',
+      inputTokens: 0,
+      outputTokens: 0,
+      apiCalls: 0,
+    })
+  }
+  return rows
+}
+
 export function sortSessions(sessions: SessionRow[]): SessionRow[] {
   return [...sessions].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1

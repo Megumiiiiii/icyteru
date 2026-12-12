@@ -293,7 +293,6 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
     record.id = pair.childId
     if (row) {
       if (!record.startedAt) record.startedAt = row.startedAt
-      if (row.ended) { record.running = false; record.status = record.status || 'completed' }
     }
   }
   const have = new Set(merged.map(record => record.childSessionId).filter(Boolean))
@@ -305,9 +304,12 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
       id: childId,
       goal: row.goal.replace(/^Subagent:\s*/i, '').trim() || 'Delegated task',
       context: '',
-      status: row.ended ? 'completed' : 'running',
-      running: !row.ended,
-      activity: row.ended ? 'complete' : 'progress',
+      // Stored rows say nothing about liveness (a background child often ends without
+      // stamping ended_at): the gateway's live roster is the only source that can say
+      // "running", and a phantom run here hides the whole card and shows "Working" forever.
+      status: 'completed',
+      running: false,
+      activity: 'complete',
       toolName: '',
       toolCount: 0,
       toolsets: [],

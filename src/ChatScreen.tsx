@@ -2458,8 +2458,8 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
             {(() => {
               const turnSubagents = extractTurnSubagents(turnTools, isLiveTurn ? liveSubagents : [])
               if (!turnSubagents.length) return null
-              const finishedOnly = turnSubagents.every(s => !s.running)
-              if (isLiveTurn && !finishedOnly) return null
+              // Show the card while the children work too: hiding it until every task finished
+              // left the turn with no sign that work was delegated at all.
               const totalTools = turnSubagents.reduce((sum, s) => sum + s.toolCount, 0)
               return (
                 <div className="subagent-history-card">
@@ -2499,7 +2499,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                             <span className="subagent-history-goal">{sub.goal}</span>
                           </span>
                           <span className="subagent-history-meta">
-                            {sub.toolCount > 0 ? `${sub.toolCount} tools` : sub.status}
+                            {sub.running ? 'Working…' : sub.toolCount > 0 ? `${sub.toolCount} tools` : sub.status}
                           </span>
                         </button>
                       )

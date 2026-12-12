@@ -21,6 +21,7 @@ import {
   pickSessionIds,
   resumeNeedsHistory,
   storedSubagentsFromRows,
+  subagentsFromRoster,
   readCreateContract,
   questionFromControlEvent,
   redactSecrets,
@@ -1165,6 +1166,7 @@ export class HermesClient {
     this.rememberSession(stored)
     this.cacheActiveTranscript()
     void this.refreshStoredSubagents(stored)
+    void this.refreshLiveSubagents()
     // Paint the loaded transcript immediately; reasoning and model options
     // hydrate in parallel right afterwards instead of blocking the first frame.
     this.emit()
@@ -1418,6 +1420,23 @@ export class HermesClient {
       if (page.length < pageSize) break
     }
     return rows.length ? historyFromRows(rows) : emptyTranscript()
+  }
+
+  /** Replace the live-child list with the gateway's roster. A background child can finish
+   *  without a terminal event reaching a client that attached later; that stale row makes the
+   *  inspector show "Working" forever and hides the turn's subagent card. */
+  async refreshLiveSubagents(): Promise<void> {
+    if (!this.live) return
+    const listed = await this.tryRpc('subagent.list', this.scope({ session_id: this.live.live }))
+    if (!listed.ok) return
+    const next = subagentsFromRoster(listed.value)
+    const same = next.length === this.subagents.length && next.every((row, index) => {
+      const before = this.subagents[index]
+      return before && before.id === row.id && before.status === row.status && before.toolCount === row.toolCount
+    })
+    if (same) return
+    this.subagents = next
+    this.emit()
   }
 
   /** The chat's stored delegated runs, so a reloaded transcript still lists them (and each
@@ -3176,6 +3195,7 @@ export class HermesClient {
       if (payload.phase === 'history' && payload.status === 'complete') {
         this.startHistoryHydration(this.live.stored, this.openEpoch, Number(payload.message_count || 0))
         void this.refreshStoredSubagents(this.live.stored)
+        void this.refreshLiveSubagents()
       }
       return
     }
@@ -3215,6 +3235,7 @@ export class HermesClient {
         return
       }
     }
+    if (event.type === 'message.complete') void this.refreshLiveSubagents()
     if (event.type === 'tool.complete' || event.type === 'tool.start' || event.type === 'message.complete') {
       // Each finished step is a stored row with its own reasoning; pull them so
       // the Thought rows keep up with the turn instead of waiting for deltas.

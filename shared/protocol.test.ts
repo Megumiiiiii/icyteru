@@ -28,7 +28,7 @@ import {  acceptAvatar,
   questionFromRequest,
   readCreateContract,
   redactSecrets,
-  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, argsValue, previewValue, storedSubagentsFromRows, pairSubagentChildren, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
+  sourceLabel, isNoisyScheduleRun, resumeNeedsHistory, argsValue, previewValue, storedSubagentsFromRows, pairSubagentChildren, subagentsFromRoster, errorText, extractTodoItems, latestTodoItems, retainedTodoOf, splitInlineMedia, stripSteerMarker, toolDisplayText, toolDiffStats } from './protocol'
 import { HermesClient } from './hermes'
 
 test('builds the desktop websocket url', () => {
@@ -692,4 +692,17 @@ test('pairSubagentChildren matches a stored child to its goal and reports leftov
   const { pairs, leftovers } = pairSubagentChildren(goals, children)
   assert.deepEqual(pairs, [{ index: 0, childId: 'c1' }, { index: 1, childId: 'c2' }])
   assert.deepEqual(leftovers, ['c3'])
+})
+
+test('subagentsFromRoster maps the live roster and keeps it small', () => {
+  const rows = subagentsFromRoster({ subagents: [
+    { subagent_id: 'a1', goal: 'Audit repo', status: 'running', tool_count: 4, last_tool: 'terminal', started_at: 1700000000, child_session_id: 'c1' },
+    { subagent_id: 'a2', goal: 'Write docs', status: 'completed', tool_count: 9, started_at: 1700000100 }
+  ] })
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].toolCount, 4)
+  assert.equal(rows[0].toolName, 'terminal')
+  assert.equal(rows[0].childSessionId, 'c1')
+  assert.equal(rows[1].status, 'completed')
+  assert.ok(rows[0].startedAt > 1e12)
 })
