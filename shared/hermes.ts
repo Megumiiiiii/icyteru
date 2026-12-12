@@ -373,10 +373,12 @@ export class HermesClient {
       : sameRemembered && remembered?.profile
         ? remembered.profile
         : this.activeProfile
+    const sameGateway = Boolean(this.baseUrl && this.sameGateway(this.baseUrl, baseUrl))
+    if (sameGateway) this.cacheActiveTranscript()
     this.reconnecting = true
-    this.reconnectMerge = Boolean(this.baseUrl && this.sameGateway(this.baseUrl, baseUrl) && this.sessions.length > 0)
+    this.reconnectMerge = Boolean(sameGateway && this.sessions.length > 0)
     try {
-      await this.connectInner(baseUrl, creds, extras, profileToRestore)
+      await this.connectInner(baseUrl, creds, extras, profileToRestore, sameGateway)
       if (sessionToRestore) {
         await this.openSession(sessionToRestore).catch(() => undefined)
       }
@@ -386,8 +388,8 @@ export class HermesClient {
     }
   }
 
-  private async connectInner(baseUrl: string, creds: ConnectionCredentials, extras: GatewayInput[] = [], previousProfile = this.activeProfile): Promise<void> {
-    this.disconnect()
+  private async connectInner(baseUrl: string, creds: ConnectionCredentials, extras: GatewayInput[] = [], previousProfile = this.activeProfile, preserveView = false): Promise<void> {
+    this.disconnect(preserveView)
     const discovery = await this.discover(baseUrl)
     if (!discovery.ok) throw new Error(discovery.message)
     await this.prepare(baseUrl, creds, discovery.mode, discovery.providers)
@@ -583,7 +585,7 @@ export class HermesClient {
     if (profile) await this.selectProfile(profile.gatewayId, profile.name)
   }
 
-  disconnect(): void {
+  disconnect(preserveView = false): void {
     this.openEpoch += 1
     this.openingEpoch = 0
     if (this.queuePoll) clearInterval(this.queuePoll)
@@ -596,18 +598,25 @@ export class HermesClient {
     this.sessionPoll = null
     this.sessionPolling = false
     this.stopSubagentPolling()
+    this.socket?.close()
+    this.socket = null
+    this.resetTokenRate()
+    if (preserveView) {
+      // Same-gateway reconnect: keep the visible transcript and caches intact
+      // so a brief network drop never blanks the chat or flashes a loading screen.
+      if (this.live) this.live = { ...this.live, subscriptionId: '' }
+      return
+    }
     this.remoteClarifies = []
     this.remoteApprovals = []
     this.subagents = []
-    this.socket?.close()
-    this.socket = null
+    this.storedSubagents = []
     this.live = null
     this.question = null
     this.transcript = emptyTranscript()
     this.transcriptCache.clear()
     this.profileSessionsCache.clear()
     this.profileSideCache.clear()
-    this.resetTokenRate()
   }
 
   private startClarifyPolling(): void {

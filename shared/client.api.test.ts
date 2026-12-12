@@ -129,6 +129,25 @@ test('connect delegates to connectInner and clears the reconnecting flag', async
   assert.equal(c.reconnecting, false)
 })
 
+test('same-gateway reconnect failure preserves the visible transcript and cache', async () => {
+  const c = client()
+  c.baseUrl = 'http://gw'
+  c.activeGatewayId = 'primary'
+  c.activeProfile = 'default'
+  c.live = { live: 'live-1', stored: 'stored-1', subscriptionId: 'sub-1', profile: 'default' }
+  c.transcript = {
+    messages: [{ id: 'm1', role: 'assistant', text: 'still here', reasoning: '', tools: [], pending: false }],
+    streaming: false
+  }
+  c.discover = async () => ({ ok: false, message: 'network dropped' })
+  await assert.rejects(() => c.connect('http://gw', { token: 't' }), /network dropped/)
+  assert.equal(c.transcript.messages.length, 1)
+  assert.equal(c.transcript.messages[0].text, 'still here')
+  assert.equal(c.live?.stored, 'stored-1')
+  assert.equal(c.live?.subscriptionId, '')
+  assert.ok(c.transcriptCache.size >= 1)
+})
+
 test('selectProfile applies the profile and starts a fresh chat', async () => {
   const c = client()
   c.gateways = [{ id: 'primary', url: 'http://gw' }]
