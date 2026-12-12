@@ -3350,7 +3350,7 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
                 {target.instructions && <span className="connection-detail">{target.instructions}</span>}
               </div>
               <div className="connection-actions">
-                {target.connectUrl && (
+                {target.connectUrl && targetNeedsUser(target) && !card.settled && (
                   <button
                     className="conn-btn primary"
                     type="button"
