@@ -212,6 +212,7 @@ export class HermesClient {
   private readonly transcriptCache = new Map<string, { transcript: Transcript; live: string; stored: string; executionGeneration: number; revision: number }>()
   private readonly profileSessionsCache = new Map<string, SessionRow[]>()
   private readonly profileSideCache = new Map<string, typeof HermesClient.prototype.side>()
+  private readonly sessionsRefreshInFlight = new Map<string, Promise<void>>()
   lastError = ''
 
   constructor(private readonly emit: () => void) {}
@@ -934,6 +935,19 @@ export class HermesClient {
   }
 
   async refreshSessions(): Promise<void> {
+    const key = `${this.activeGatewayId}:${this.activeProfile}:${this.profileEpoch}`
+    const existing = this.sessionsRefreshInFlight.get(key)
+    if (existing) return existing
+    const task = this.refreshSessionsInner().finally(() => {
+      if (this.sessionsRefreshInFlight.get(key) === task) {
+        this.sessionsRefreshInFlight.delete(key)
+      }
+    })
+    this.sessionsRefreshInFlight.set(key, task)
+    return task
+  }
+
+  private async refreshSessionsInner(): Promise<void> {
     const profile = this.activeProfile
     const gatewayId = this.activeGatewayId
     const epoch = this.profileEpoch

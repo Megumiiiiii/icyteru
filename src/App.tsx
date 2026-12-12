@@ -61,6 +61,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   })
   const seenMessages = useRef<Set<string> | null>(null)
   const activeSessionRef = useRef(snapshot.activeSessionId)
+  const wasHydratingRef = useRef(Boolean(snapshot.hydratingHistory))
   const notifyTimer = useRef<number | null>(null)
   const pendingReply = useRef<{ title: string; body: string; ids: string[] } | null>(null)
   const lastQuestion = useRef<string | null>(null)
@@ -124,15 +125,29 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     }
     pendingReply.current = null
     const assistant = snapshot.transcript.messages.filter(message => message.role === 'assistant' && message.text.trim())
-    // Opening a different stored session loads its history at once. Mark that
-    // history as seen so old replies never look like fresh notifications.
+    // Opening a different stored session (or paging its history in) loads old
+    // messages asynchronously. Mark all hydrated history as seen so old replies
+    // from hours/days ago never fire as fresh desktop notifications.
     if (!seenMessages.current || activeSessionRef.current !== snapshot.activeSessionId) {
       activeSessionRef.current = snapshot.activeSessionId
       seenMessages.current = new Set(assistant.map(message => message.id))
+      wasHydratingRef.current = Boolean(snapshot.hydratingHistory)
       lastQuestion.current = snapshot.question?.id || null
       return
     }
     const seen = seenMessages.current
+    if (snapshot.hydratingHistory) {
+      wasHydratingRef.current = true
+      for (const message of assistant) seen.add(message.id)
+      lastQuestion.current = snapshot.question?.id || null
+      return
+    }
+    if (wasHydratingRef.current) {
+      wasHydratingRef.current = false
+      for (const message of assistant) seen.add(message.id)
+      lastQuestion.current = snapshot.question?.id || null
+      return
+    }
     // A streaming snapshot can arrive before its final assistant row. Keep
     // fresh rows pending until streaming is over and no tool/subagent is still
     // running; a tool-call preamble must never look like a finished reply.
@@ -148,19 +163,24 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     const sessionTitle = snapshot.sessions.find(session => session.id === snapshot.activeSessionId)?.title || 'New chat'
     if (!nowStreaming && !runningTool && !liveSubagent && fresh.length > 0 && !muted && canNotify) {
       const last = fresh[fresh.length - 1]
-      pendingReply.current = {
-        title: `${snapshot.profileName} · ${sessionTitle}`,
-        body: notificationPreview(last.text, 280),
-        ids: fresh.map(message => message.id)
+      const staleHistory = typeof last.timestamp === 'number' && last.timestamp > 0 && (Date.now() - last.timestamp > 120_000)
+      if (staleHistory) {
+        for (const message of fresh) seen.add(message.id)
+      } else {
+        pendingReply.current = {
+          title: `${snapshot.profileName} · ${sessionTitle}`,
+          body: notificationPreview(last.text, 280),
+          ids: fresh.map(message => message.id)
+        }
+        notifyTimer.current = window.setTimeout(() => {
+          const pending = pendingReply.current
+          if (!pending) return
+          pendingReply.current = null
+          notifyTimer.current = null
+          for (const id of pending.ids) seen.add(id)
+          void window.icyteru.notify({ title: pending.title, body: pending.body })
+        }, 2000)
       }
-      notifyTimer.current = window.setTimeout(() => {
-        const pending = pendingReply.current
-        if (!pending) return
-        pendingReply.current = null
-        notifyTimer.current = null
-        for (const id of pending.ids) seen.add(id)
-        void window.icyteru.notify({ title: pending.title, body: pending.body })
-      }, 2000)
     }
     const question = snapshot.question
     if (question && question.id !== lastQuestion.current && !muted && canNotify) {

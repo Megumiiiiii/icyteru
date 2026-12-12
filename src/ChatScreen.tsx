@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, memo, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
+import { Fragment, Suspense, lazy, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
@@ -285,16 +285,50 @@ function ZoomableImage({ src, name }: { src: string; name: string }) {
 
 function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?: string }) {
   const [dataUrl, setDataUrl] = useState(src || '')
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
   const [saveNote, setSaveNote] = useState('')
+  const [inView, setInView] = useState(Boolean(src))
+  const holderRef = useRef<HTMLDivElement>(null)
+  const loadingRef = useRef(false)
+
+  const ensureLoaded = useCallback(async (): Promise<string> => {
+    if (dataUrl) return dataUrl
+    if (src) {
+      setDataUrl(src)
+      return src
+    }
+    if (loadingRef.current) return ''
+    loadingRef.current = true
+    setLoading(true)
+    setError('')
+    try {
+      const data = await window.icyteru.mediaData(path)
+      setDataUrl(data)
+      return data
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load that file.')
+      return ''
+    } finally {
+      loadingRef.current = false
+      setLoading(false)
+    }
+  }, [dataUrl, path, src])
 
   async function download(event: ReactMouseEvent<HTMLAnchorElement>) {
-    // Native Android and Tauri hosts need an explicit save bridge for data: URLs.
-    if (!isAndroid && !isTauri) return
     event.preventDefault()
+    const url = await ensureLoaded()
+    if (!url) return
+    if (!isAndroid && !isTauri) {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      a.click()
+      return
+    }
     try {
-      const saved = await window.icyteru.saveDownload(name, dataUrl)
+      const saved = await window.icyteru.saveDownload(name, url)
       const message = saved ? 'Saved to Downloads' : 'Saved'
       if (await showSakugaToast(message)) return
       setSaveNote(message)
@@ -304,12 +338,40 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
     }
   }
 
+  async function openPreview() {
+    const url = await ensureLoaded()
+    if (url) setPreviewOpen(true)
+  }
+
   useEffect(() => {
     if (src) {
       setDataUrl(src)
       setError('')
       return
     }
+    // Only auto-fetch image thumbnails when they scroll near the viewport;
+    // non-image files (PDF, video, zip, etc.) fetch on demand when clicked.
+    if (!image) return
+    const node = holderRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setInView(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '250px' }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [image, src])
+
+  useEffect(() => {
+    if (!image || !inView || src || dataUrl) return
     let cancelled = false
     const load = async () => {
       try {
@@ -321,7 +383,7 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
     }
     void load()
     return () => { cancelled = true }
-  }, [path, src])
+  }, [image, inView, path, src, dataUrl])
 
   useEffect(() => {
     if (!previewOpen) return
@@ -396,7 +458,30 @@ function MediaAttachment({ path, name, image, src }: IncomingAttachment & { src?
       </>
     )
   }
-  return <span className="incoming-file">{name}</span>
+  return (
+    <div className="incoming-media" ref={holderRef}>
+      <button
+        type="button"
+        className={`incoming-media-view ${image ? 'image' : 'file'}`}
+        onClick={() => void openPreview()}
+        title={loading ? `Loading ${name}…` : `View ${name}`}
+        aria-label={`View ${name}`}
+        disabled={loading}
+      >
+        <span className="incoming-file-name">{loading ? `Loading ${name}…` : name}</span>
+      </button>
+      <a
+        className="incoming-media-download"
+        href="#download"
+        onClick={event => void download(event)}
+        title={saveNote || `Download ${name}`}
+        aria-label={`Download ${name}`}
+      >
+        <span aria-hidden="true">{saveNote ? '✓' : '↓'}</span>
+      </a>
+      {saveNote && <span className="media-save-note">{saveNote}</span>}
+    </div>
+  )
 }
 
 /** Resolve a theme variable to an opaque colour: glass themes ship translucent
@@ -1431,6 +1516,22 @@ useEffect(() => {
     await enqueue(pending.text, pending.files)
   }
 
+  const setDraftValueRef = useRef(setDraftValue)
+  setDraftValueRef.current = setDraftValue
+  const retryPromptRef = useRef(retryPrompt)
+  retryPromptRef.current = retryPrompt
+
+  const handleTranscriptAsk = useCallback((question: string) => {
+    setDraftValueRef.current(question)
+    composer.current?.focus()
+  }, [])
+  const handleTranscriptRetry = useCallback((promptText: string) => {
+    void retryPromptRef.current(promptText)
+  }, [])
+  const handleInspectSubagent = useCallback((id: string) => {
+    setSubagentInspectorId(id)
+  }, [])
+
   return (
     <>
       <section className="chat">
@@ -1526,14 +1627,11 @@ useEffect(() => {
               memoryUpdates={memoryUpdates}
               retainedTodo={retainedTodos[snapshot.activeSessionId ?? '']}
               hydrating={snapshot.hydratingHistory === true}
-              onAsk={question => {
-                setDraftValue(question)
-                composer.current?.focus()
-              }}
-              onRetry={promptText => void retryPrompt(promptText)}
+              onAsk={handleTranscriptAsk}
+              onRetry={handleTranscriptRetry}
               retryDisabled={streaming || sending || snapshot.phase !== 'ready'}
               liveSubagents={snapshot.subagents}
-              onInspectSubagent={id => setSubagentInspectorId(id)}
+              onInspectSubagent={handleInspectSubagent}
             />
             {streaming && !hasLiveProgress && (
               thinking || toolRunning

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
-import { loadPetAnimBuffer, loadVrmBuffer, PET_STATES, setPetSettings, type PetPosition, type PetState } from './petStore'
+import { loadPetAnimBuffer, loadVrmBuffer, setPetSettings, type PetPosition, type PetState } from './petStore'
 import { retargetMixamoBuffer } from './mixamoRetarget'
 
 const STATE_LABELS: Record<PetState, string> = {
@@ -184,6 +184,33 @@ export default function VrmPetOverlay({
       }
     }
 
+    const loadedOrPendingClips = new Set<PetState>()
+    const ensureClip = async (stName: PetState) => {
+      if (loadedOrPendingClips.has(stName) || disposed || !mixer || !vrm) return
+      loadedOrPendingClips.add(stName)
+      try {
+        let buf = await loadPetAnimBuffer(stName)
+        if (!buf) {
+          const res = await fetch(`./pet/${stName}.fbx`)
+          if (res.ok) buf = await res.arrayBuffer()
+        }
+        if (!buf || disposed || !mixer || !vrm) return
+        const clip = retargetMixamoBuffer(buf, vrm, stName)
+        if (!clip || disposed) return
+        const act = mixer.clipAction(clip)
+        act.setLoop(THREE.LoopRepeat, Infinity)
+        actions.set(stName, act)
+        if (stateRef.current === stName && activeActionState !== stName) {
+          if (activeAction) activeAction.fadeOut(0.22)
+          act.reset().fadeIn(0.22).play()
+          activeAction = act
+          activeActionState = stName
+        }
+      } catch {
+        // ignore individual animation load failure; procedural fallback remains
+      }
+    }
+
     let lastFrameAt = 0
     const animate = (now = performance.now()) => {
       if (disposed) return
@@ -204,6 +231,7 @@ export default function VrmPetOverlay({
         const st = stateTimeRef.current
 
         // Switch Mixamo AnimationAction cleanly with crossfade when state changes
+        if (!actions.has(cur)) void ensureClip(cur)
         const targetAction = actions.get(cur) ?? actions.get('idle') ?? null
         if (targetAction && activeAction !== targetAction) {
           if (activeAction) activeAction.fadeOut(0.22)
@@ -339,32 +367,10 @@ export default function VrmPetOverlay({
         setLoading(false)
         animate()
 
-        // Load Mixamo FBX clips in parallel (IndexedDB custom override -> bundled /pet/<state>.fbx)
-        await Promise.all(
-          PET_STATES.map(async stName => {
-            try {
-              let buf = await loadPetAnimBuffer(stName)
-              if (!buf) {
-                const res = await fetch(`./pet/${stName}.fbx`)
-                if (res.ok) buf = await res.arrayBuffer()
-              }
-              if (!buf || disposed || !mixer || !vrm) return
-              const clip = retargetMixamoBuffer(buf, vrm, stName)
-              if (!clip || disposed) return
-              const act = mixer.clipAction(clip)
-              act.setLoop(THREE.LoopRepeat, Infinity)
-              actions.set(stName, act)
-              if (stateRef.current === stName && activeActionState !== stName) {
-                if (activeAction) activeAction.fadeOut(0.22)
-                act.reset().fadeIn(0.22).play()
-                activeAction = act
-                activeActionState = stName
-              }
-            } catch {
-              // ignore individual animation load failure; procedural fallback remains
-            }
-          })
-        )
+        // Load only the active state (usually idle) immediately; other states
+        // parse on demand when entered to avoid blocking mount with 6 FBX parses.
+        await ensureClip(stateRef.current)
+        if (stateRef.current !== 'idle') void ensureClip('idle')
       } catch (err) {
         if (!disposed) {
           setLoading(false)

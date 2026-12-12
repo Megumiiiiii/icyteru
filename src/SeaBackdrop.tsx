@@ -61,11 +61,17 @@ export function SeaBackdrop() {
       ripples.push({ x: event.clientX, y: event.clientY, r: 6, alpha: 0.55 })
     }
 
+    let lastFrame = 0
     const draw = (now: number) => {
       if (document.hidden) {
         raf = 0
         return
       }
+      if (now - lastFrame < 33) {
+        raf = window.requestAnimationFrame(draw)
+        return
+      }
+      lastFrame = now
       const t = now * 0.001
 
       // Deep midnight ocean gradient

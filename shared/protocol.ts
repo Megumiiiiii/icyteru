@@ -292,29 +292,47 @@ export function stripSteerMarker(text: string): string {
 }
 
 export function appendUser(transcript: Transcript, text: string, id: string, attachments?: TranscriptAttachment[]): Transcript {
-  const next = cloneTranscript(transcript)
-  next.messages.push({ id, role: 'user', text: stripSteerMarker(text), tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false })
-  next.streaming = true
-  return next
+  return {
+    messages: [
+      ...transcript.messages,
+      { id, role: 'user', text: stripSteerMarker(text), tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false }
+    ],
+    streaming: true
+  }
+}
+
+function cloneMessage(message: TranscriptMessage): TranscriptMessage {
+  const copy: TranscriptMessage = {
+    ...message,
+    tools: message.tools.map(tool => ({ ...tool })),
+    ...(message.reasoningSteps ? { reasoningSteps: message.reasoningSteps.map(step => ({ ...step })) } : {}),
+    ...(message.attachments ? { attachments: message.attachments.map(attachment => ({ ...attachment })) } : {})
+  }
+  const meta = streamMeta.get(message)
+  if (meta) {
+    streamMeta.set(copy, {
+      segments: new Map(meta.segments),
+      order: [...meta.order]
+    })
+  }
+  return copy
 }
 
 export function cloneTranscript(transcript: Transcript): Transcript {
-  const messages = transcript.messages.map(message => {
-    const copy: TranscriptMessage = {
-      ...message,
-      tools: message.tools.map(tool => ({ ...tool })),
-      ...(message.reasoningSteps ? { reasoningSteps: message.reasoningSteps.map(step => ({ ...step })) } : {}),
-      ...(message.attachments ? { attachments: message.attachments.map(attachment => ({ ...attachment })) } : {})
-    }
-    const meta = streamMeta.get(message)
-    if (meta) {
-      streamMeta.set(copy, {
-        segments: new Map(meta.segments),
-        order: [...meta.order]
-      })
-    }
-    return copy
-  })
+  return {
+    messages: transcript.messages.map(cloneMessage),
+    streaming: transcript.streaming
+  }
+}
+
+/** Shallow-copy the transcript array and clone only the active tail assistant
+ *  message, preserving object identity for every completed turn. */
+function cloneTranscriptTail(transcript: Transcript): Transcript {
+  const messages = transcript.messages.slice()
+  const lastIndex = messages.length - 1
+  if (lastIndex >= 0 && messages[lastIndex].role === 'assistant') {
+    messages[lastIndex] = cloneMessage(messages[lastIndex])
+  }
   return { messages, streaming: transcript.streaming }
 }
 
@@ -331,9 +349,25 @@ function writeSegment(message: TranscriptMessage, key: string, text: string | nu
 }
 
 export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFrame): Transcript {
-  const next = cloneTranscript(transcript)
   const type = event.type
   const payload = (event.payload ?? {}) as Record<string, unknown>
+  if (
+    type !== 'message.delta'
+    && type !== 'message.interim'
+    && type !== 'reasoning.delta'
+    && type !== 'thinking.delta'
+    && type !== 'reasoning.complete'
+    && type !== 'thinking.complete'
+    && type !== 'tool.generating'
+    && type !== 'tool.start'
+    && type !== 'tool.complete'
+    && type !== 'tool.progress'
+    && type !== 'message.complete'
+    && type !== 'error'
+  ) {
+    return transcript
+  }
+  const next = cloneTranscriptTail(transcript)
   if (type === 'message.delta' || type === 'message.interim') {
     const message = ensureAssistant(next)
     const key = segmentKey(
