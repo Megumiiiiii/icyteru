@@ -306,6 +306,7 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
     record.id = pair.childId
     if (row) {
       if (!record.startedAt) record.startedAt = row.startedAt
+      if (row.toolCount) record.toolCount = Math.max(record.toolCount, row.toolCount)
     }
   }
   const have = new Set(merged.map(record => record.childSessionId).filter(Boolean))
@@ -326,7 +327,7 @@ export function mergeStoredSubagents(records: SubagentRecord[], stored: StoredSu
       running: false,
       activity: 'complete',
       toolName: '',
-      toolCount: 0,
+      toolCount: row.toolCount || 0,
       toolsets: [],
       model: '',
       childSessionId: childId,

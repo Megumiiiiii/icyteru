@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toolDisplayText, type Transcript } from '../../shared/protocol'
 import { Markdown } from '../Markdown'
 import { shortSubagentTitle, type SubagentRecord } from './subagentExtract'
@@ -44,6 +44,21 @@ export function SubagentInspectorScreen({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
+  const [loadedToolCounts, setLoadedToolCounts] = useState<Record<string, number>>({})
+  const transcriptCacheRef = useRef<Map<string, Transcript>>(new Map())
+
+  function countTranscriptTools(tr: Transcript): number {
+    return tr.messages.reduce((sum, m) => sum + m.tools.length, 0)
+  }
+
+  function effectiveToolCount(rec: SubagentRecord): number | null {
+    const fromTranscript = rec.childSessionId ? loadedToolCounts[rec.childSessionId] : undefined
+    const best = Math.max(rec.toolCount || 0, fromTranscript ?? 0)
+    if (best > 0) return best
+    // While a stored child's transcript hasn't been counted yet, avoid showing a misleading "0 tools".
+    if (!rec.running && rec.childSessionId && fromTranscript === undefined) return null
+    return 0
+  }
 
   useEffect(() => {
     if (initialId) setSelectedId(initialId)
@@ -71,10 +86,17 @@ export function SubagentInspectorScreen({
       setError('')
       return
     }
-    if (!silent) setLoading(true)
+    const cached = transcriptCacheRef.current.get(childId)
+    if (cached && !silent) {
+      setTranscript(cached)
+    }
+    if (!silent && !cached) setLoading(true)
     setError('')
     try {
       const tr = await window.icyteru.readSessionTranscript(childId)
+      transcriptCacheRef.current.set(childId, tr)
+      const count = countTranscriptTools(tr)
+      setLoadedToolCounts(prev => prev[childId] === count ? prev : { ...prev, [childId]: count })
       setTranscript(tr)
     } catch (err) {
       if (!silent) setError(err instanceof Error ? err.message : 'Could not load subagent transcript.')
@@ -82,6 +104,35 @@ export function SubagentInspectorScreen({
       if (!silent) setLoading(false)
     }
   }
+
+  // Prefetch stored children whose toolCount is 0 so left-list & header counts match their actual work log.
+  useEffect(() => {
+    let cancelled = false
+    const missing = subagents
+      .filter(s => s.childSessionId && s.toolCount === 0 && !transcriptCacheRef.current.has(s.childSessionId))
+      .map(s => s.childSessionId)
+    if (!missing.length) return
+    void (async () => {
+      for (let i = 0; i < missing.length; i += 4) {
+        if (cancelled) return
+        const batch = missing.slice(i, i + 4)
+        await Promise.all(batch.map(async childId => {
+          try {
+            const tr = await window.icyteru.readSessionTranscript(childId)
+            if (cancelled) return
+            transcriptCacheRef.current.set(childId, tr)
+            const count = countTranscriptTools(tr)
+            setLoadedToolCounts(prev => prev[childId] === count ? prev : { ...prev, [childId]: count })
+          } catch {
+            // Leave uncounted if child transcript isn't readable yet.
+          }
+        }))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [subagents])
 
   useEffect(() => {
     if (!selected?.childSessionId) {
@@ -145,6 +196,7 @@ export function SubagentInspectorScreen({
               {subagents.map(rec => {
                 const badge = statusBadge(rec)
                 const active = selected?.id === rec.id
+                const tools = effectiveToolCount(rec)
                 return (
                   <li key={rec.id}>
                     <button
@@ -158,7 +210,7 @@ export function SubagentInspectorScreen({
                       </div>
                       <div className="subagent-row-meta">
                         <span className={`subagent-pill ${badge.cls}`}>{badge.label}</span>
-                        <span>{rec.toolCount} tools</span>
+                        {tools !== null && <span>{tools} {tools === 1 ? 'tool' : 'tools'}</span>}
                         {(rec.durationSeconds > 0 || (rec.running && rec.startedAt > 0)) && (
                           <span>· {formatDuration(rec.durationSeconds, rec.startedAt, rec.running)}</span>
                         )}
@@ -181,7 +233,12 @@ export function SubagentInspectorScreen({
                 <div className="subagent-detail-badges">
                   <span className={`subagent-pill ${statusBadge(selected).cls}`}>{statusBadge(selected).label}</span>
                   {selected.model && <span className="subagent-pill muted">{selected.model}</span>}
-                  <span className="subagent-pill muted">{selected.toolCount} tool calls</span>
+                  {(() => {
+                    const tools = effectiveToolCount(selected)
+                    return tools !== null
+                      ? <span className="subagent-pill muted">{tools} {tools === 1 ? 'tool call' : 'tool calls'}</span>
+                      : null
+                  })()}
                   {(selected.durationSeconds > 0 || (selected.running && selected.startedAt > 0)) && (
                     <span className="subagent-pill muted">
                       {formatDuration(selected.durationSeconds, selected.startedAt, selected.running)}

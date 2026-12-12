@@ -1257,6 +1257,7 @@ export interface StoredSubagentRow {
   goal: string
   startedAt: number
   messageCount: number
+  toolCount?: number
   ended: boolean
 }
 
@@ -1280,11 +1281,13 @@ export function storedSubagentsFromRows(payload: unknown, parentIds: string[]): 
     const parent = String(record.parent_session_id || '')
     if (!id || (scoped === null && parents.size > 0 && !parents.has(parent))) continue
     const started = Number(record.started_at ?? 0) || 0
+    const toolCount = Number(record.tool_count ?? record.tools_used ?? 0) || 0
     rows.push({
       id,
       goal: String(record.title || ''),
       startedAt: started < 1e12 ? started * 1000 : started,
       messageCount: Number(record.message_count ?? 0) || 0,
+      ...(toolCount > 0 ? { toolCount } : {}),
       ended: record.ended_at != null || record.is_active === false,
     })
   }
