@@ -1,3 +1,39 @@
+## v0.0.109
+
+### Added
+
+- **Subagent Inspector**: the header's group icon opens a full screen listing every
+  delegated run of the chat (live and stored), with each run's instructions and its whole
+  work log — thought, tool calls, preamble and result — paged to 2,000 rows. A per-turn card
+  in the chat lists the runs that turn spawned, live as they work.
+- **Memory Wiki**: an open-book screen for the offline wiki JSON (`/memwiki`), with profile
+  switching that follows the pick.
+- **Session switching is immediate**: clicking a chat paints an animated skeleton while the
+  transcript opens.
+
+### Changed
+
+- **A long chat opens the way the mobile client does**: `session.resume` asks for
+  `defer_history`, shows `Loading history…`, and pages the transcript in 200 rows at a time
+  as soon as the gateway reports the history ready.
+- **Composer slash helper** lists only commands without a dedicated control; `/new`,
+  `/skills` and `/memory` left it, `/goal` joined.
+
+### Fixed
+
+- **Subagent history is complete**: every task of a multi-task `delegate_task` is its own
+  row (a 6k-char request used to collapse into one), the dispatch answer's `goals` are read
+  even when the request is clipped, refused dispatches no longer mint phantom rows, child
+  sessions are discovered through `icyteru-push/subagents` (the dashboard listing hides
+  them), the goal-to-child pairing falls back to start order, and liveness comes from
+  `subagent.list` so a finished background run stops showing "Working".
+- **A steered message shows what was typed**, without the out-of-band wrapper.
+- **Scheduled runs that stored no messages are hidden** from the sidebar, and the session
+  list pages to 1,000 rows (the WebSocket listing refuses `limit > 200`).
+- **`/goal` works from a desktop client**: it dispatches in-process instead of through the
+  CLI worker, which refused a chat it did not own.
+- Long goals no longer paint outside the subagent card.
+
 ## v0.0.108
 
 ### Added
