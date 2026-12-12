@@ -187,6 +187,7 @@ export class HermesClient {
   private usageTokensPerSecond: number | null = null
   private revision = 0
   private openEpoch = 0
+  private openingEpoch = 0
   private profileEpoch = 0
   private pendingModelConfirmation: { sessionId: string; model: string; provider: string; token: string } | null = null
   private wsUrl = ''
@@ -221,7 +222,7 @@ export class HermesClient {
       authMode: this.authMode,
       version: this.version,
       transcript: this.transcript,
-      hydratingHistory: Boolean(this.historyHydration),
+      hydratingHistory: Boolean(this.historyHydration) || (this.openingEpoch > 0 && this.openingEpoch === this.openEpoch),
       sessions: this.sessions,
       question: this.question,
       remoteClarifies: this.remoteClarifies,
@@ -584,6 +585,7 @@ export class HermesClient {
 
   disconnect(): void {
     this.openEpoch += 1
+    this.openingEpoch = 0
     if (this.queuePoll) clearInterval(this.queuePoll)
     this.queuePoll = null
     this.queuePolling = false
@@ -1074,6 +1076,25 @@ export class HermesClient {
       this.revision = cached.revision
       this.question = null
       this.subagents = []
+      this.openingEpoch = 0
+      if (rowHint?.model) {
+        const sameModel = modelIdsMatch(this.side.models.currentModel, rowHint.model)
+        const provider = (sameModel ? this.side.models.currentProvider : '') || this.providerForModel(rowHint.model)
+        this.side.models.currentModel = rowHint.model
+        if (provider) this.side.models.currentProvider = provider
+      }
+      this.emit()
+    } else {
+      // Switch immediately to the clicked session with a loading state so long
+      // histories never leave the UI frozen on the previous conversation.
+      this.live = { live: id, stored: id, subscriptionId: '', profile: this.activeProfile }
+      this.transcript = emptyTranscript()
+      this.executionGeneration = 0
+      this.revision = 0
+      this.question = null
+      this.subagents = []
+      this.storedSubagents = []
+      this.openingEpoch = epoch
       if (rowHint?.model) {
         const sameModel = modelIdsMatch(this.side.models.currentModel, rowHint.model)
         const provider = (sameModel ? this.side.models.currentProvider : '') || this.providerForModel(rowHint.model)
@@ -1092,7 +1113,15 @@ export class HermesClient {
       if (epoch !== this.openEpoch) return
       const firstMessage = firstError instanceof Error ? firstError.message : String(firstError)
       if (/invalid params|extra inputs/i.test(firstMessage)) {
-        resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true }))
+        try {
+          resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true }))
+        } catch (err) {
+          if (this.openingEpoch === epoch) {
+            this.openingEpoch = 0
+            this.emit()
+          }
+          throw err
+        }
       } else {
       try {
         resumed = await this.rpc('session.resume', this.scope({ session_id: id }))
@@ -1103,11 +1132,18 @@ export class HermesClient {
         const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`)).catch(() => null)
         if (epoch !== this.openEpoch) return
         const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
-        if (!Array.isArray(rows)) throw error
+        if (!Array.isArray(rows)) {
+          if (this.openingEpoch === epoch) {
+            this.openingEpoch = 0
+            this.emit()
+          }
+          throw error
+        }
         this.live = { live: id, stored: id, subscriptionId: '', profile: this.activeProfile }
         this.transcript = historyFromRows(rows)
         this.question = null
         this.subagents = []
+        if (this.openingEpoch === epoch) this.openingEpoch = 0
         this.rememberSession(id)
         this.cacheActiveTranscript()
         this.emit()
@@ -1163,6 +1199,7 @@ export class HermesClient {
     }
     this.question = null
     this.subagents = []
+    if (this.openingEpoch === epoch) this.openingEpoch = 0
     this.rememberSession(stored)
     this.cacheActiveTranscript()
     void this.refreshStoredSubagents(stored)
@@ -1684,6 +1721,7 @@ export class HermesClient {
   async newChat(refresh = true): Promise<void> {
     this.cacheActiveTranscript()
     this.openEpoch += 1
+    this.openingEpoch = 0
     this.stopSubagentPolling()
     const previous = this.live
     const previousProfile = this.activeProfile

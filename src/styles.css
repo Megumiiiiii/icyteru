@@ -1095,6 +1095,94 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 .welcome { max-width: 440px; margin: 12vh auto 0; text-align: center; }
 .welcome h2 { margin: 0 0 8px; font-weight: 560; }
 .welcome p { color: var(--muted); line-height: 1.5; }
+
+.history-loading {
+  max-width: 680px;
+  margin: 4vh auto 0;
+  padding: 12px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: historyFadeIn 180ms ease-out;
+}
+.history-loading-head {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  backdrop-filter: blur(var(--panel-blur, 10px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 10px));
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.history-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-top-color: var(--accent);
+  animation: historySpin 0.75s linear infinite;
+  flex: none;
+}
+.history-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.history-skel-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: color-mix(in srgb, var(--panel) 54%, transparent);
+  width: 78%;
+}
+.history-skel-bubble.user {
+  align-self: flex-end;
+  width: 52%;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.history-skel-bubble.short {
+  width: 64%;
+}
+.history-skel-line {
+  display: block;
+  height: 11px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--muted) 18%, transparent) 25%,
+    color-mix(in srgb, var(--muted) 34%, transparent) 50%,
+    color-mix(in srgb, var(--muted) 18%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: historyShimmer 1.35s ease-in-out infinite;
+}
+.history-skel-line.w-85 { width: 85%; }
+.history-skel-line.w-75 { width: 75%; }
+.history-skel-line.w-70 { width: 70%; }
+.history-skel-line.w-60 { width: 60%; }
+.history-skel-line.w-50 { width: 50%; }
+.history-skel-line.w-45 { width: 45%; }
+.history-skel-line.w-35 { width: 35%; }
+@keyframes historySpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes historyShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes historyFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .bubble {
   position: relative;
   width: fit-content;

@@ -2133,10 +2133,35 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
   onInspectSubagent: (id: string) => void
 }) {
   if (messages.length === 0) {
+    if (hydrating) {
+      return (
+        <div className="history-loading" role="status" aria-live="polite" aria-label="Loading conversation">
+          <div className="history-loading-head">
+            <span className="history-spinner" aria-hidden="true" />
+            <span>Loading conversation…</span>
+          </div>
+          <div className="history-skeleton" aria-hidden="true">
+            <div className="history-skel-bubble user">
+              <span className="history-skel-line w-60" />
+              <span className="history-skel-line w-35" />
+            </div>
+            <div className="history-skel-bubble assistant">
+              <span className="history-skel-line w-85" />
+              <span className="history-skel-line w-70" />
+              <span className="history-skel-line w-45" />
+            </div>
+            <div className="history-skel-bubble assistant short">
+              <span className="history-skel-line w-75" />
+              <span className="history-skel-line w-50" />
+            </div>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="welcome">
-        {hydrating ? <><h2>Loading history…</h2><p>Opening this chat and paging its transcript in.</p></> : <><h2>Ask {profileName}</h2>
-        <p>The reply is streamed from your own gateway. Tool calls stay tucked under the message.</p></>}
+        <h2>Ask {profileName}</h2>
+        <p>The reply is streamed from your own gateway. Tool calls stay tucked under the message.</p>
       </div>
     )
   }
