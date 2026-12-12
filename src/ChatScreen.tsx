@@ -712,6 +712,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     rawStatus?: string
     detail?: string
     pid?: number
+    startedAt?: number
   }> | null>(null)
   useEffect(() => {
     if (!streaming) {
@@ -730,7 +731,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             exitCode: row.exitCode,
             rawStatus: row.rawStatus,
             detail: row.detail,
-            pid: row.pid
+            pid: row.pid,
+            startedAt: row.startedAt
           }))
         : null)
     }
@@ -741,9 +743,30 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       window.clearInterval(timer)
     }
   }, [streaming])
+  // When the current turn began, so the registry's retained (finished) processes can be told
+  // apart from the ones this turn actually spawned.
+  const turnStartedAtRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!streaming) { turnStartedAtRef.current = null; return }
+    if (turnStartedAtRef.current === null) turnStartedAtRef.current = Date.now()
+  }, [streaming])
+
   const bgTasks = useMemo(() => {
     if (!streaming) return []
-    if (registryTasks) return registryTasks
+    if (registryTasks) {
+      // The registry keeps finished records, so a dead server from an earlier chat kept
+      // reappearing as a live task. Show a run while it is working, and a finished one only
+      // if this turn started it — older records belong to the transcript, not this card.
+      const turnStart = turnStartedAtRef.current
+      const seen = new Set<string>()
+      return registryTasks.filter(task => {
+        if (seen.has(task.id)) return false
+        if (task.status === 'running') { seen.add(task.id); return true }
+        if (turnStart === null || (task.startedAt ?? 0) < turnStart - 5000) return false
+        seen.add(task.id)
+        return true
+      })
+    }
     const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
     const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
     return extractBackgroundTasks(turnTools)
