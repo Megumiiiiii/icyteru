@@ -850,7 +850,25 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     node.scrollTop = node.scrollHeight
   }, [snapshot.transcript, snapshot.question, subagentInspectorOpen])
 
-  useEffect(() => {
+  // A wide table or code block keeps its sideways bar hidden until it is actually scrolled:
+// scroll does not bubble, so listen in the capture phase and clean the class up shortly
+// after the last movement.
+useEffect(() => {
+    const timers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
+    const onScroll = (event: Event) => {
+      const node = event.target as HTMLElement | null
+      if (!node || typeof node.matches !== 'function') return
+      if (!node.matches('.md-table-wrap, .md pre, .tool-body pre')) return
+      node.classList.add('scrolling')
+      const pending = timers.get(node)
+      if (pending) clearTimeout(pending)
+      timers.set(node, setTimeout(() => node.classList.remove('scrolling'), 700))
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, { capture: true })
+  }, [])
+
+useEffect(() => {
     const node = scroller.current
     if (!node) return
     const syncAtBottom = () => {

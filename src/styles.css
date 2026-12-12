@@ -2210,6 +2210,43 @@ button:disabled { opacity: 0.45; cursor: default; }
   scrollbar-color: color-mix(in srgb, var(--muted) 48%, transparent) transparent;
 }
 
+/* A wider handle for the chat scroller (10px reads as something you can grab), and a
+   sideways bar that only paints while a wide table or code block is being scrolled —
+   at rest those blocks stay clean. */
+.transcript::-webkit-scrollbar,
+.session-list::-webkit-scrollbar,
+.bot-list::-webkit-scrollbar,
+.profile-pane::-webkit-scrollbar,
+.settings-body::-webkit-scrollbar,
+.model-list::-webkit-scrollbar,
+.question::-webkit-scrollbar {
+  width: 10px;
+}
+.md pre::-webkit-scrollbar,
+.tool-body pre::-webkit-scrollbar,
+.md-table-wrap::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.md-table-wrap {
+  scrollbar-color: transparent transparent;
+}
+.md-table-wrap::-webkit-scrollbar-track,
+.md pre::-webkit-scrollbar-track,
+.tool-body pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+.md-table-wrap.scrolling::-webkit-scrollbar-thumb,
+.md pre.scrolling::-webkit-scrollbar-thumb,
+.tool-body pre.scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 52%, transparent);
+}
+.md-table-wrap.scrolling,
+.md pre.scrolling,
+.tool-body pre.scrolling {
+  scrollbar-color: color-mix(in srgb, var(--muted) 52%, transparent) transparent;
+}
+
 .banner {
   margin: 0 22px 8px;
   padding: 10px 12px;
