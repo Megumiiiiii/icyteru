@@ -3355,6 +3355,7 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
                     className="conn-btn primary"
                     type="button"
                     onClick={() => {
+                      setOpened(true)
                       void window.icyteru.openExternal(target.connectUrl as string)
                         .catch(() => setNote('Tidak bisa membuka tautan itu.'))
                     }}
@@ -3400,17 +3401,28 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
           <button className="conn-btn ghost" type="button" onClick={() => window.icyteru.dismissConnectionCard(card.opId)}>
             Tutup
           </button>
-        ) : (
+        ) : (opened || !waiting.length) ? (
           <button
             className="conn-btn primary"
             type="button"
             disabled={busy !== ''}
-            onClick={() => void send([], 'continue', 'continue')}
+            onClick={() => {
+              if (waiting.length && !confirmContinue) {
+                setConfirmContinue(true)
+                return
+              }
+              void send([], 'continue', 'continue')
+            }}
           >
             Lanjut
           </button>
+        ) : (
+          <span className="connection-meta">Klik Buka dulu, otorisasi di browser, lalu Lanjut.</span>
         )}
         {card.settled && <span className="connection-meta">operasi selesai</span>}
+        {!card.settled && confirmContinue && (
+          <span className="connection-meta">Belum ada yang tersambung — klik Lanjut lagi untuk melanjutkan tanpa koneksi.</span>
+        )}
         {note && <span className="connection-note">{note}</span>}
       </div>
     </div>
