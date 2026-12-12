@@ -2036,13 +2036,33 @@ export class HermesClient {
     const cleaned = command.trim().replace(/^\/+/, '')
     const name = cleaned.split(/\s+/)[0] || 'command'
     if (name === 'usage' && !cleaned.includes(' ')) return await this.usageReport()
+    const arg = cleaned.slice(name.length).trim()
+    // /goal mutates this chat's goal state in-process; its slash.exec path runs the CLI
+    // worker, which refuses a chat it does not own (permission_denied). command.dispatch is
+    // the same handler the gateway's own /goal uses, so it works for a watcher client too.
+    if (name === 'goal') {
+      const dispatched = asRecord(await this.rpc('command.dispatch', this.scope({
+        session_id: this.live!.live, name: 'goal', arg
+      })))
+      const kickoff = typeof dispatched.message === 'string' ? dispatched.message : ''
+      if (dispatched.type === 'send' && kickoff.trim()) {
+        await this.send(kickoff)
+        return typeof dispatched.notice === 'string' ? dispatched.notice : 'Goal set.'
+      }
+      const goalOutput = [dispatched.output, dispatched.notice, dispatched.warning]
+        .filter(value => typeof value === 'string' && value.trim()).join('\n')
+      return goalOutput || '/goal: no output'
+    }
     const result = await this.rpc('slash.exec', {
       session_id: this.live!.live,
       command: cleaned
     })
     const record = asRecord(result)
-    if ((record.type === 'send' || record.type === 'skill') && typeof record.text === 'string' && record.text.trim()) {
-      await this.send(record.text)
+    // The gateway's dispatch payloads carry the prompt as `message` (the TUI reads it);
+    // `text` stays for older payloads, which used to drop a /goal kickoff silently.
+    const sent = typeof record.message === 'string' ? record.message : record.text
+    if ((record.type === 'send' || record.type === 'skill') && typeof sent === 'string' && sent.trim()) {
+      await this.send(sent)
       return typeof record.notice === 'string' ? record.notice : `/${name}: sent.`
     }
     const output = [record.output, record.warning].filter(value => typeof value === 'string' && value.trim()).join('\n')

@@ -1449,3 +1449,20 @@ test('a refused RPC says which call failed, on which session and profile', async
     return true
   })
 })
+
+test('/goal dispatches in-process instead of the CLI slash worker', async () => {
+  const c = client()
+  c.live = live()
+  const calls: string[] = []
+  const sent: string[] = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    calls.push(`${method}:${String(params?.name ?? '')}`)
+    if (method === 'command.dispatch') return { type: 'send', message: 'kick off', notice: '⊙ Goal set' }
+    throw new Error(method)
+  }
+  c.send = (async (text: string) => { sent.push(text) }) as never
+  const out = await c.slash('/goal ship the release')
+  assert.match(out, /Goal set/)
+  assert.equal(calls[0], 'command.dispatch:goal')
+  assert.deepEqual(sent, ['kick off'])
+})
