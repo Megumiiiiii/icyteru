@@ -241,6 +241,7 @@ function snapshot(): Snapshot {
   base.remoteApprovals = state.remoteApprovals
   base.subagents = state.subagents
   base.storedSubagents = state.storedSubagents
+  base.connectionCard = state.connectionCard
   base.hydratingHistory = state.hydratingHistory
   base.queued = state.queued
   return base
@@ -626,6 +627,9 @@ export async function installTauriHost(): Promise<void> {
     },
     interrupt: () => client.interrupt(),
     answer: (id: string, result: unknown) => client.answer(id, result),
+    respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped' }>, settledBy?: 'continue') =>
+      client.respondConnection(opId, targets, settledBy),
+    openExternal: (url: string) => invoke('open_external', { url }).then(() => undefined),
     answerRemoteClarify: (clarifyId: string, answer: string) => client.answerRemoteClarify(clarifyId, answer),
     answerRemoteApproval: (sessionKey: string, requestId: string, choice: string, reason = '', commandDigest = '') => client.answerRemoteApproval(sessionKey, requestId, choice, reason, commandDigest),
     setModel: (model: string, provider: string, confirm = false) => client.setModel(model, provider, confirm),

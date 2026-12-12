@@ -1,4 +1,5 @@
 import type { AgentProfile, AuthMode, FallbackModelEntry, MemoryView, ModelChoice, PendingQuestion, RemoteApproval, RemoteClarify, SessionRow, SkillRow, StoredSubagentRow, SubagentProgress, Transcript } from './protocol'
+import type { ConnectionCard } from './connectionCard'
 
 export type ThemePreference =
   | 'light'
@@ -92,6 +93,7 @@ export interface Snapshot {
   memory: MemoryView
   instructionsNote: string
   question: PendingQuestion | null
+  connectionCard?: ConnectionCard | null
   remoteClarifies: RemoteClarify[]
   remoteApprovals: RemoteApproval[]
   subagents: SubagentProgress[]
@@ -129,6 +131,7 @@ export function emptySnapshot(connection: ConnectionInfo): Snapshot {
     memory: { available: false, summary: '', notes: '', user: '', instructions: '' },
     instructionsNote: 'Instructions live in SOUL.md on the Hermes machine. Chats on Telegram, Discord, and here all use that same file.',
     question: null,
+    connectionCard: null,
     remoteClarifies: [],
     remoteApprovals: [],
     subagents: [],

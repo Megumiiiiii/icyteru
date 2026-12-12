@@ -49,6 +49,8 @@ declare global {
       testApproval: () => Promise<{ ok: boolean; session_id: string }>
       interrupt: () => Promise<void>
       answer: (id: string, result: unknown) => Promise<void>
+      respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped' }>, settledBy?: 'continue') => Promise<void>
+      openExternal: (url: string) => Promise<void>
       answerRemoteClarify: (clarifyId: string, answer: string) => Promise<void>
       answerRemoteApproval: (sessionKey: string, requestId: string, choice: string, reason?: string, commandDigest?: string) => Promise<void>
       setModel: (model: string, provider: string, confirm?: boolean) => Promise<string>

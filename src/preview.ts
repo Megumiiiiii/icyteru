@@ -628,6 +628,8 @@ export function installPreview(shot: string): void {
     testApproval: () => Promise.resolve({ ok: true, session_id: 'preview' }),
     interrupt: () => Promise.resolve(),
     answer: () => Promise.resolve(),
+    respondConnection: () => Promise.resolve(),
+    openExternal: () => Promise.resolve(),
     answerRemoteClarify: () => Promise.resolve(),
     answerRemoteApproval: () => Promise.resolve(),
     setModel: () => Promise.resolve(''),

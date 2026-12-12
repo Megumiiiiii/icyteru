@@ -30,6 +30,7 @@ import { ago } from './time'
 import { getPetSettings, subscribePetSettings, type PetSettings, type PetState } from './pet/petStore'
 import { extractSessionSubagents, extractTurnSubagents, mergeStoredSubagents, type SubagentRecord } from './subagents/subagentExtract'
 import { SubagentInspectorScreen } from './subagents/SubagentInspectorScreen'
+import { targetNeedsUser, type ConnectionTarget } from '../shared/connectionCard'
 
 const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
 
@@ -1555,6 +1556,7 @@ useEffect(() => {
           )}
         </div>
         {snapshot.question && <QuestionCard key={snapshot.question.id} question={snapshot.question} />}
+        {snapshot.connectionCard && <ConnectionPrompt key={snapshot.connectionCard.opId} card={snapshot.connectionCard} />}
         {!snapshot.question && snapshot.remoteApprovals[0] && (
           <RemoteApprovalCard key={`${snapshot.remoteApprovals[0].sessionKey}:${snapshot.remoteApprovals[0].requestId}`} approval={snapshot.remoteApprovals[0]} more={snapshot.remoteApprovals.length - 1} />
         )}
@@ -3110,6 +3112,110 @@ function SubagentGroup({ subagents }: { subagents: SubagentProgress[] }) {
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function connectionStateWord(target: ConnectionTarget): string {
+  switch (target.state) {
+    case 'connected': return 'tersambung'
+    case 'skipped': return 'dilewati'
+    case 'failed': return 'gagal'
+    case 'expired': return 'kedaluwarsa'
+    case 'initiated': return 'menunggu otorisasi'
+    case 'not_connected': return 'belum tersambung'
+    default: return 'menunggu'
+  }
+}
+
+/** The `manage_connections` card: every row is the gateway's own snapshot, so this only shows
+ *  state and answers — it never assumes a row is connected. */
+function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard']> }) {
+  const [busy, setBusy] = useState('')
+  const [note, setNote] = useState('')
+  const [hidden, setHidden] = useState('')
+  if (hidden === card.opId) return null
+  const waiting = card.targets.filter(targetNeedsUser)
+
+  async function send(
+    targets: Array<{ name: string; status: 'approved' | 'skipped' }>,
+    settledBy?: 'continue',
+    key = 'send'
+  ) {
+    if (busy) return
+    setBusy(key)
+    setNote('')
+    try {
+      await window.icyteru.respondConnection(card.opId, targets, settledBy)
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Tidak bisa mengirim jawaban.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div className="connection-card" role="group" aria-label="Connections">
+      <div className="connection-head">
+        <span className="connection-title">Connections</span>
+        <span className="connection-meta">
+          {waiting.length ? `${waiting.length} perlu tindakan` : 'semua baris sudah dijawab'}
+        </span>
+        <button className="ghost tiny" type="button" title="Sembunyikan" onClick={() => setHidden(card.opId)}>×</button>
+      </div>
+      <ul className="connection-rows">
+        {card.targets.map(target => (
+          <li key={target.name} className={`connection-row is-${target.state}`}>
+            <span className="connection-dot" aria-hidden="true" />
+            <div className="connection-text">
+              <span className="connection-name">
+                {target.name}{target.alias ? ` · ${target.alias}` : ''}
+              </span>
+              <span className="connection-state">{connectionStateWord(target)}</span>
+              {target.detail && <span className="connection-detail">{target.detail}</span>}
+              {target.requiredEnv?.length ? (
+                <span className="connection-detail">perlu kredensial: {target.requiredEnv.join(', ')}</span>
+              ) : null}
+              {target.instructions && <span className="connection-detail">{target.instructions}</span>}
+            </div>
+            <div className="connection-actions">
+              {target.connectUrl && (
+                <button
+                  className="solid tiny"
+                  type="button"
+                  onClick={() => {
+                    void window.icyteru.openExternal(target.connectUrl as string)
+                      .catch(() => setNote('Tidak bisa membuka tautan itu.'))
+                  }}
+                >
+                  {target.action === 'install' ? 'Install' : target.action === 'enable' ? 'Aktifkan' : 'Buka'}
+                </button>
+              )}
+              {targetNeedsUser(target) && (
+                <button
+                  className="ghost tiny"
+                  type="button"
+                  disabled={busy !== ''}
+                  onClick={() => void send([{ name: target.name, status: 'skipped' }], undefined, target.name)}
+                >
+                  Lewati
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="connection-foot">
+        <button
+          className="solid tiny"
+          type="button"
+          disabled={busy !== ''}
+          onClick={() => void send([], 'continue', 'continue')}
+        >
+          Lanjut
+        </button>
+        {note && <span className="connection-note">{note}</span>}
+      </div>
     </div>
   )
 }

@@ -52,6 +52,7 @@ import {
 } from '../shared/protocol'
 import { HermesSocket } from '../shared/gateway-socket'
 import type { QueuedMessage } from '../shared/snapshot'
+import { connectionCardFromEvent, type ConnectionCard } from './connectionCard'
 
 export interface ProbeResult {
   ok: boolean
@@ -170,6 +171,7 @@ export class HermesClient {
   private transcript: Transcript = emptyTranscript()
   private sessions: SessionRow[] = []
   private question: PendingQuestion | null = null
+  private connectionCard: ConnectionCard | null = null
   private queued: QueuedMessage[] = []
   private queuePoll: ReturnType<typeof setInterval> | null = null
   private queuePolling = false
@@ -228,6 +230,7 @@ export class HermesClient {
       hydratingHistory: Boolean(this.historyHydration) || (this.openingEpoch > 0 && this.openingEpoch === this.openEpoch),
       sessions: this.sessions,
       question: this.question,
+      connectionCard: this.connectionCard,
       remoteClarifies: this.remoteClarifies,
       remoteApprovals: this.remoteApprovals,
       subagents: this.subagents,
@@ -828,6 +831,25 @@ export class HermesClient {
       // The bridge routes are absent until the gateway is restarted after the plugin update.
     } finally {
       this.clarifyPolling = false
+    }
+  }
+
+  /** Answer a manage_connections card: per-row outcomes, or Continue with the live state. */
+  async respondConnection(
+    opId: string,
+    targets: Array<{ name: string; status: 'approved' | 'skipped' }>,
+    settledBy?: 'continue'
+  ): Promise<void> {
+    const live = this.live?.live
+    if (!live || !opId) return
+    await this.rpc('connection.respond', {
+      owner: { type: 'session', session_id: live },
+      op_id: opId,
+      result: { targets, settled_by: settledBy ?? null }
+    })
+    if (settledBy) {
+      this.connectionCard = null
+      this.emit()
     }
   }
 
@@ -3258,6 +3280,17 @@ export class HermesClient {
       const promptId = typeof event.payload?.prompt_id === 'string' ? event.payload.prompt_id : ''
       if (this.question && (!promptId || this.question.promptId === promptId || this.question.id === promptId)) {
         this.question = null
+        this.emit()
+      }
+      return
+    }
+    if (event.type === 'connection.request' || event.type === 'connection.update') {
+      // The manage_connections card: the gateway streams the full target snapshot, so this
+      // only replaces it when the frame is newer. Control events belong to the turn, like
+      // approval/clarify, so they are not dropped on a stored/live id mismatch.
+      const next = connectionCardFromEvent(this.connectionCard, event.type, event.payload)
+      if (next !== this.connectionCard) {
+        this.connectionCard = next
         this.emit()
       }
       return
