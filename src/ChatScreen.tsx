@@ -2163,7 +2163,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
     return (
       <div className="welcome">
         <h2>Ask {profileName}</h2>
-        <p>The reply is streamed from your own gateway. Tool calls stay tucked under the message.</p>
+        <p>Ready whenever you are.</p>
       </div>
     )
   }
