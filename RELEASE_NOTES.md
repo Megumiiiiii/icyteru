@@ -1,3 +1,29 @@
+## v0.0.110
+
+### Added
+
+- **Background tasks panel**: failed / running / done states are read from the run itself
+  (no more a finished run looking busy), titles ellipsise across the full width, and a task
+  expands to its command and output.
+- **New theme options**: Periwinkle Liquid Dark accent, a Frost liquid base, and context heat
+  that steps in 5% increments up to `#fa6220`.
+
+### Changed
+
+- **A gateway reconnect no longer blanks the screen**: the visible transcript and the loaded
+  screen caches survive a same-gateway reconnect, so a dropped socket repaints nothing.
+- **The empty-chat subtitle** is now "Ready whenever you are.".
+- **Chat scroller**: the thumb is 10px (was 6px) and still trackless, so it is easy to grab.
+
+### Fixed
+
+- **Wide tables and code blocks** hide their sideways scrollbar until the block is actually
+  scrolled, then paint a 10px thumb and fade it back out — the row no longer carries a
+  permanent grey strip.
+- **Memory Wiki**: the stage scrollbars are quiet (transparent track, thumb only, no arrow
+  buttons), matching the chat, and delegated child sessions no longer appear as subjects
+  (`memwiki --include-subagents` keeps them opt-in, like cron).
+
 ## v0.0.109
 
 ### Added
