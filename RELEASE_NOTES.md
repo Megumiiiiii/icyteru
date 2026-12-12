@@ -1,3 +1,35 @@
+## v0.0.111
+
+### Added
+
+- **The Connections card**: when a turn needs an app connected — or an MCP installed — the
+  chat now shows the card Hermes desktop has, built from the gateway's own snapshot
+  (`connection.request` / `connection.update`, seq-gated so a stale frame moves nothing).
+  Each row shows its state and detail, plus:
+  - **Buka** — opens the authorization link (only while the row is pending);
+  - **Lewati** — answers that row as skipped, so the agent knows not to route around it;
+  - **Lanjut** — Continue: settles the operation now instead of waiting out the deadline.
+  A settled or connected row offers nothing but its state, and a settled card closes with
+  **Tutup** rather than vanishing.
+- **MCP credentials can be typed in the card**: an install's `required_env` renders one
+  (masked when secret) field per entry and sends the values through `connection.respond`.
+  They never enter the transcript, and the browser-vault card for logins stays separate.
+
+### Changed
+
+- **The background-task card belongs to the turn**: the gateway keeps finished process
+  records, so four dead servers from an earlier chat resurfaced on every new turn labelled
+  "Working". A run now shows while it is running, and a finished one only if this turn
+  started it.
+- Connection work from Rin: compact card, crisper buttons, a 4-dot waiting spinner for
+  todos, and the perf pass that stops stale Windows notifications on session load.
+
+### Fixed
+
+- A connection card no longer answers a dead operation: it polls the operation while a row
+  waits, closes itself when the gateway has reaped it, and keeps its outcome on screen after
+  Continue instead of disappearing mid-flow.
+
 ## v0.0.110
 
 ### Added
