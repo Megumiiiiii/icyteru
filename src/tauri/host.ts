@@ -240,6 +240,8 @@ function snapshot(): Snapshot {
   base.remoteClarifies = state.remoteClarifies
   base.remoteApprovals = state.remoteApprovals
   base.subagents = state.subagents
+  base.storedSubagents = state.storedSubagents
+  base.hydratingHistory = state.hydratingHistory
   base.queued = state.queued
   return base
 }
