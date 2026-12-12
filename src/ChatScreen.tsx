@@ -448,12 +448,10 @@ type SlashCommandDef = { cmd: string; desc: string; instant?: boolean }
 
 const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   { cmd: '/compress', desc: 'Summarize older turns to free context window', instant: true },
-  { cmd: '/new', desc: 'Start a fresh chat session', instant: true },
   { cmd: '/status', desc: 'Show gateway and session status' },
   { cmd: '/model', desc: 'Inspect or switch the active model' },
   { cmd: '/reasoning', desc: 'Inspect or change reasoning effort' },
-  { cmd: '/skills', desc: 'List available skills' },
-  { cmd: '/memory', desc: 'Inspect saved memory entries' },
+  { cmd: '/goal', desc: 'Set, check or clear this chat goal' },
   { cmd: '/help', desc: 'Show available Hermes commands' },
 ]
 
