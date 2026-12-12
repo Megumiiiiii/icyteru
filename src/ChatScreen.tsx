@@ -3232,11 +3232,22 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
   const [hidden, setHidden] = useState('')
+  // Credential values live here until the user submits them: they ride connection.respond
+  // straight to the gateway, never the transcript.
+  const [env, setEnv] = useState<Record<string, Record<string, string>>>({})
   if (hidden === card.opId) return null
   const waiting = card.targets.filter(targetNeedsUser)
 
+  function envValue(target: string, field: string, fallback = ''): string {
+    return env[target]?.[field] ?? fallback
+  }
+
+  function setEnvValue(target: string, field: string, value: string) {
+    setEnv(previous => ({ ...previous, [target]: { ...previous[target], [field]: value } }))
+  }
+
   async function send(
-    targets: Array<{ name: string; status: 'approved' | 'skipped' }>,
+    targets: Array<{ name: string; status: 'approved' | 'skipped'; env?: Record<string, string> }>,
     settledBy?: 'continue',
     key = 'send'
   ) {
@@ -3272,7 +3283,21 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
               <span className="connection-state">{connectionStateWord(target)}</span>
               {target.detail && <span className="connection-detail">{target.detail}</span>}
               {target.requiredEnv?.length ? (
-                <span className="connection-detail">perlu kredensial: {target.requiredEnv.join(', ')}</span>
+                <div className="connection-env">
+                  {target.requiredEnv.map(field => (
+                    <label key={field.name} className="connection-field">
+                      <span>{field.prompt || field.name}</span>
+                      <input
+                        className="connection-input"
+                        type={field.secret ? 'password' : 'text'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={envValue(target.name, field.name, field.default)}
+                        onChange={event => setEnvValue(target.name, field.name, event.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
               ) : null}
               {target.instructions && <span className="connection-detail">{target.instructions}</span>}
             </div>
@@ -3289,6 +3314,24 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
                   {target.action === 'install' ? 'Install' : target.action === 'enable' ? 'Aktifkan' : 'Buka'}
                 </button>
               )}
+              {target.requiredEnv?.length ? (
+                <button
+                  className="solid tiny"
+                  type="button"
+                  disabled={busy !== '' || target.requiredEnv.some(field => field.required
+                    && !envValue(target.name, field.name, field.default).trim())}
+                  onClick={() => {
+                    const values: Record<string, string> = {}
+                    for (const field of target.requiredEnv ?? []) {
+                      const value = envValue(target.name, field.name, field.default).trim()
+                      if (value) values[field.name] = value
+                    }
+                    void send([{ name: target.name, status: 'approved', env: values }], undefined, target.name)
+                  }}
+                >
+                  Simpan
+                </button>
+              ) : null}
               {targetNeedsUser(target) && (
                 <button
                   className="ghost tiny"

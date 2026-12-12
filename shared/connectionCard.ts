@@ -25,8 +25,17 @@ export interface ConnectionTarget {
   instructions?: string
   connectUrl?: string
   alias?: string
-  /** Names only: the card never receives a credential value. */
-  requiredEnv?: string[]
+  /** The credentials an install still needs; values are typed by the user and go straight
+   *  back through `connection.respond`, never through the transcript. */
+  requiredEnv?: ConnectionEnvField[]
+}
+
+export interface ConnectionEnvField {
+  name: string
+  required: boolean
+  secret: boolean
+  default: string
+  prompt?: string
 }
 
 export interface ConnectionCard {
@@ -59,7 +68,14 @@ function targetFrom(raw: unknown): ConnectionTarget | null {
     ? row.required_env.flatMap(entry => {
         const field = asRecord(entry)
         const fieldName = asString(field.name).trim()
-        return fieldName ? [fieldName] : []
+        if (!fieldName) return []
+        return [{
+          name: fieldName,
+          required: field.required !== false,
+          secret: field.secret !== false,
+          default: asString(field.default),
+          prompt: asText(field.prompt)
+        }]
       })
     : []
   return {

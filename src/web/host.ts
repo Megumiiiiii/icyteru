@@ -542,7 +542,7 @@ export function installWebHost(): void {
     notify: async (payload: NotificationPayload) => sendNotification(payload),
     interrupt: () => client.interrupt(),
     answer: (id: string, result: unknown) => client.answer(id, result),
-    respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped' }>, settledBy?: 'continue') =>
+    respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped'; env?: Record<string, string> }>, settledBy?: 'continue') =>
       client.respondConnection(opId, targets, settledBy),
     openExternal: (url: string) => Promise.resolve(window.open(url, '_blank', 'noopener')).then(() => undefined),
     answerRemoteClarify: (clarifyId: string, answer: string) => client.answerRemoteClarify(clarifyId, answer),

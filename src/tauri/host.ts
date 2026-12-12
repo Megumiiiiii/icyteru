@@ -627,7 +627,7 @@ export async function installTauriHost(): Promise<void> {
     },
     interrupt: () => client.interrupt(),
     answer: (id: string, result: unknown) => client.answer(id, result),
-    respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped' }>, settledBy?: 'continue') =>
+    respondConnection: (opId: string, targets: Array<{ name: string; status: 'approved' | 'skipped'; env?: Record<string, string> }>, settledBy?: 'continue') =>
       client.respondConnection(opId, targets, settledBy),
     openExternal: (url: string) => invoke('open_external', { url }).then(() => undefined),
     answerRemoteClarify: (clarifyId: string, answer: string) => client.answerRemoteClarify(clarifyId, answer),

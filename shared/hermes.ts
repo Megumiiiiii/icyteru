@@ -838,7 +838,7 @@ export class HermesClient {
   /** Answer a manage_connections card: per-row outcomes, or Continue with the live state. */
   async respondConnection(
     opId: string,
-    targets: Array<{ name: string; status: 'approved' | 'skipped' }>,
+    targets: Array<{ name: string; status: 'approved' | 'skipped'; env?: Record<string, string> }>,
     settledBy?: 'continue'
   ): Promise<void> {
     const live = this.live?.live

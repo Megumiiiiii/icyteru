@@ -34,7 +34,8 @@ test('a request frame opens the card with every row and its link', () => {
   assert.equal(card?.toolCallId, 'call-9')
   assert.equal(card?.targets.length, 2)
   assert.equal(card?.targets[0].connectUrl, 'https://example.test/oauth')
-  assert.deepEqual(card?.targets[1].requiredEnv, ['LINEAR_KEY'])
+  assert.deepEqual(card?.targets[1].requiredEnv?.map(field => field.name), ['LINEAR_KEY'])
+  assert.equal(card?.targets[1].requiredEnv?.[0].secret, true)
   assert.equal(targetNeedsUser(card!.targets[0]), true)
 })
 
