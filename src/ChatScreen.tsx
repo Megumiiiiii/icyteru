@@ -1740,7 +1740,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
           <div className="composer-field">
             {contextPct > 0 && (
               <div
-                className={`composer-liquid${contextPct >= 82 ? ' hot' : ''}`}
+                className="composer-liquid"
+                data-heat={contextPct > 65 ? 4 : contextPct > 60 ? 3 : contextPct > 55 ? 2 : contextPct > 50 ? 1 : 0}
                 style={{ height: `${Math.min(100, Math.max(6, contextPct))}%` }}
                 aria-hidden="true"
               >
@@ -1792,7 +1793,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
             )}
             {snapshot.activeSessionId && (
               <button
-                className={`composer-context-ring${contextPct >= 82 ? ' hot' : ''}`}
+                className="composer-context-ring"
+                data-heat={contextPct > 65 ? 4 : contextPct > 60 ? 3 : contextPct > 55 ? 2 : contextPct > 50 ? 1 : 0}
                 type="button"
                 onClick={openActiveSessionInfo}
                 title={`Session info · ${Math.round(contextPct)}% context used`}

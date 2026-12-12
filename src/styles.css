@@ -264,10 +264,11 @@
   --ink: #f8fafc;
   --muted: #cbd5e1;
   --line: rgba(255, 255, 255, calc(0.16 + var(--liquid-tint) * 0.18));
-  --accent: #38bdf8;
-  --accent-ink: #082f49;
-  --user: rgba(56, 189, 248, calc(0.16 + var(--liquid-tint) * 0.28));
-  --bubble-user: rgba(56, 189, 248, calc(0.18 + var(--liquid-tint) * 0.34));
+  --accent: #818cf8;
+  --accent-ink: #0f172a;
+  --liquid-base: #93c5fd;
+  --user: rgba(129, 140, 248, calc(0.16 + var(--liquid-tint) * 0.28));
+  --bubble-user: rgba(129, 140, 248, calc(0.18 + var(--liquid-tint) * 0.34));
   --bubble-assistant: rgba(24, 30, 46, calc(0.20 + var(--liquid-tint) * 0.54));
   --bubble-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 0, 0, 0.28);
   --danger: #fca5a5;
@@ -1723,31 +1724,52 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
 .composer-context-ring .context-ring-track {
   stroke: color-mix(in srgb, var(--ink) 20%, transparent);
 }
+.composer-context-ring {
+  --ring-color: var(--accent);
+}
+.composer-context-ring[data-heat="1"] {
+  --ring-color: color-mix(in srgb, var(--accent) 72%, #fa6220);
+}
+.composer-context-ring[data-heat="2"] {
+  --ring-color: color-mix(in srgb, var(--accent) 45%, #fa6220);
+}
+.composer-context-ring[data-heat="3"] {
+  --ring-color: color-mix(in srgb, var(--accent) 20%, #fa6220);
+  color: var(--ring-color);
+}
+.composer-context-ring[data-heat="4"] {
+  --ring-color: #fa6220;
+  color: #fa6220;
+}
 .composer-context-ring .context-ring-fill {
-  stroke: var(--accent);
-  transition: stroke-dashoffset 450ms ease, stroke 250ms ease;
-}
-.composer-context-ring.hot {
-  color: #f59e0b;
-}
-.composer-context-ring.hot .context-ring-fill {
-  stroke: #f59e0b;
+  stroke: var(--ring-color);
+  transition: stroke-dashoffset 450ms ease, stroke 300ms ease;
 }
 .composer-context-ring .context-ring-pct {
   letter-spacing: -0.01em;
 }
 .composer-liquid {
+  --liquid-color: var(--liquid-base, var(--accent));
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 0;
   pointer-events: none;
-  background: color-mix(in srgb, var(--accent) var(--liquid-strength, 18%), transparent);
+  background: color-mix(in srgb, var(--liquid-color) var(--liquid-strength, 18%), transparent);
   transition: height 550ms ease, background 300ms ease;
 }
-.composer-liquid.hot {
-  background: rgba(245, 158, 11, 0.26);
+.composer-liquid[data-heat="1"] {
+  --liquid-color: color-mix(in srgb, var(--liquid-base, var(--accent)) 72%, #fa6220);
+}
+.composer-liquid[data-heat="2"] {
+  --liquid-color: color-mix(in srgb, var(--liquid-base, var(--accent)) 45%, #fa6220);
+}
+.composer-liquid[data-heat="3"] {
+  --liquid-color: color-mix(in srgb, var(--liquid-base, var(--accent)) 20%, #fa6220);
+}
+.composer-liquid[data-heat="4"] {
+  --liquid-color: #fa6220;
 }
 .composer-liquid-wave {
   position: absolute;
@@ -1755,11 +1777,9 @@ html[data-backdrop="kraft"] .sky-dim { opacity: 0; }
   left: 0;
   width: 200%;
   height: 11px;
-  fill: color-mix(in srgb, var(--accent) var(--liquid-strength, 18%), transparent);
+  fill: color-mix(in srgb, var(--liquid-color) var(--liquid-strength, 18%), transparent);
+  transition: fill 300ms ease;
   animation: composer-wave 5s linear infinite;
-}
-.composer-liquid.hot .composer-liquid-wave {
-  fill: rgba(245, 158, 11, 0.26);
 }
 @keyframes composer-wave {
   from { transform: translate3d(0, 0, 0); }
