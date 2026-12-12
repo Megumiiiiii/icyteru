@@ -3282,92 +3282,121 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
       <div className="connection-head">
         <span className="connection-title">Connections</span>
         <span className="connection-meta">
-          {waiting.length ? `${waiting.length} perlu tindakan` : 'semua baris sudah dijawab'}
+          {waiting.length ? `${waiting.length} perlu tindakan` : 'semua selesai'}
         </span>
-        <button className="ghost tiny" type="button" title="Sembunyikan" onClick={() => setHidden(card.opId)}>×</button>
+        <button className="conn-close" type="button" title="Sembunyikan" aria-label="Sembunyikan" onClick={() => setHidden(card.opId)}>×</button>
       </div>
       <ul className="connection-rows">
-        {card.targets.map(target => (
-          <li key={target.name} className={`connection-row is-${target.state}`}>
-            <span className="connection-dot" aria-hidden="true" />
-            <div className="connection-text">
-              <span className="connection-name">
-                {target.name}{target.alias ? ` · ${target.alias}` : ''}
+        {card.targets.map(target => {
+          const isWaiting = target.state === 'initiated' || target.state === 'pending' || target.state === 'not_connected'
+          const isDone = target.state === 'connected'
+          const isFailed = target.state === 'failed' || target.state === 'expired'
+          return (
+            <li key={target.name} className={`connection-row is-${target.state}`}>
+              <span className="connection-mark" aria-hidden="true">
+                {isWaiting ? (
+                  <svg className="tool-todo-spinner connection-spinner" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                    <circle cx="5.2" cy="5.2" r="1.65" className="d1" />
+                    <circle cx="10.8" cy="5.2" r="1.65" className="d2" />
+                    <circle cx="10.8" cy="10.8" r="1.65" className="d3" />
+                    <circle cx="5.2" cy="10.8" r="1.65" className="d4" />
+                  </svg>
+                ) : isDone ? (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
+                    <path d="M5.4 8.2 7.15 9.95 10.75 6.35" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : isFailed ? (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
+                    <path d="M5.8 5.8 10.2 10.2M10.2 5.8 5.8 10.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                  </svg>
+                ) : (
+                  <span className="connection-dot" />
+                )}
               </span>
-              <span className="connection-state">{connectionStateWord(target)}</span>
-              {target.detail && <span className="connection-detail">{target.detail}</span>}
-              {target.requiredEnv?.length ? (
-                <div className="connection-env">
-                  {target.requiredEnv.map(field => (
-                    <label key={field.name} className="connection-field">
-                      <span>{field.prompt || field.name}</span>
-                      <input
-                        className="connection-input"
-                        type={field.secret ? 'password' : 'text'}
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={envValue(target.name, field.name, field.default)}
-                        onChange={event => setEnvValue(target.name, field.name, event.target.value)}
-                      />
-                    </label>
-                  ))}
+              <div className="connection-text">
+                <div className="connection-line">
+                  <span className="connection-name">
+                    {target.name}{target.alias ? ` · ${target.alias}` : ''}
+                  </span>
+                  <span className="connection-sep" aria-hidden="true">·</span>
+                  <span className="connection-state">{connectionStateWord(target)}</span>
                 </div>
-              ) : null}
-              {target.instructions && <span className="connection-detail">{target.instructions}</span>}
-            </div>
-            <div className="connection-actions">
-              {target.connectUrl && (
-                <button
-                  className="solid tiny"
-                  type="button"
-                  onClick={() => {
-                    void window.icyteru.openExternal(target.connectUrl as string)
-                      .catch(() => setNote('Tidak bisa membuka tautan itu.'))
-                  }}
-                >
-                  {target.action === 'install' ? 'Install' : target.action === 'enable' ? 'Aktifkan' : 'Buka'}
-                </button>
-              )}
-              {target.requiredEnv?.length && !card.settled ? (
-                <button
-                  className="solid tiny"
-                  type="button"
-                  disabled={busy !== '' || target.requiredEnv.some(field => field.required
-                    && !envValue(target.name, field.name, field.default).trim())}
-                  onClick={() => {
-                    const values: Record<string, string> = {}
-                    for (const field of target.requiredEnv ?? []) {
-                      const value = envValue(target.name, field.name, field.default).trim()
-                      if (value) values[field.name] = value
-                    }
-                    void send([{ name: target.name, status: 'approved', env: values }], undefined, target.name)
-                  }}
-                >
-                  Simpan
-                </button>
-              ) : null}
-              {targetNeedsUser(target) && !card.settled && (
-                <button
-                  className="ghost tiny"
-                  type="button"
-                  disabled={busy !== ''}
-                  onClick={() => void send([{ name: target.name, status: 'skipped' }], undefined, target.name)}
-                >
-                  Lewati
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+                {target.detail && <span className="connection-detail">{target.detail}</span>}
+                {target.requiredEnv?.length ? (
+                  <div className="connection-env">
+                    {target.requiredEnv.map(field => (
+                      <label key={field.name} className="connection-field">
+                        <span>{field.prompt || field.name}</span>
+                        <input
+                          className="connection-input"
+                          type={field.secret ? 'password' : 'text'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={envValue(target.name, field.name, field.default)}
+                          onChange={event => setEnvValue(target.name, field.name, event.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ) : null}
+                {target.instructions && <span className="connection-detail">{target.instructions}</span>}
+              </div>
+              <div className="connection-actions">
+                {target.connectUrl && (
+                  <button
+                    className="conn-btn primary"
+                    type="button"
+                    onClick={() => {
+                      void window.icyteru.openExternal(target.connectUrl as string)
+                        .catch(() => setNote('Tidak bisa membuka tautan itu.'))
+                    }}
+                  >
+                    {target.action === 'install' ? 'Install' : target.action === 'enable' ? 'Aktifkan' : 'Buka'}
+                  </button>
+                )}
+                {target.requiredEnv?.length && !card.settled ? (
+                  <button
+                    className="conn-btn primary"
+                    type="button"
+                    disabled={busy !== '' || target.requiredEnv.some(field => field.required
+                      && !envValue(target.name, field.name, field.default).trim())}
+                    onClick={() => {
+                      const values: Record<string, string> = {}
+                      for (const field of target.requiredEnv ?? []) {
+                        const value = envValue(target.name, field.name, field.default).trim()
+                        if (value) values[field.name] = value
+                      }
+                      void send([{ name: target.name, status: 'approved', env: values }], undefined, target.name)
+                    }}
+                  >
+                    Simpan
+                  </button>
+                ) : null}
+                {targetNeedsUser(target) && !card.settled && (
+                  <button
+                    className="conn-btn ghost"
+                    type="button"
+                    disabled={busy !== ''}
+                    onClick={() => void send([{ name: target.name, status: 'skipped' }], undefined, target.name)}
+                  >
+                    Lewati
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
       </ul>
       <div className="connection-foot">
         {card.settled ? (
-          <button className="ghost tiny" type="button" onClick={() => window.icyteru.dismissConnectionCard(card.opId)}>
+          <button className="conn-btn ghost" type="button" onClick={() => window.icyteru.dismissConnectionCard(card.opId)}>
             Tutup
           </button>
         ) : (
           <button
-            className="solid tiny"
+            className="conn-btn primary"
             type="button"
             disabled={busy !== ''}
             onClick={() => void send([], 'continue', 'continue')}
@@ -3375,7 +3404,7 @@ function ConnectionPrompt({ card }: { card: NonNullable<Snapshot['connectionCard
             Lanjut
           </button>
         )}
-        {card.settled && <span className="connection-meta">operasi selesai — tidak ada yang perlu dijawab</span>}
+        {card.settled && <span className="connection-meta">operasi selesai</span>}
         {note && <span className="connection-note">{note}</span>}
       </div>
     </div>
