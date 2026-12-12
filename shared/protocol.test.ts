@@ -706,3 +706,14 @@ test('subagentsFromRoster maps the live roster and keeps it small', () => {
   assert.equal(rows[1].status, 'completed')
   assert.ok(rows[0].startedAt > 1e12)
 })
+
+test('storedSubagentsFromRows accepts the plugin route\'s scoped answer', () => {
+  const rows = storedSubagentsFromRows({ subagents: [
+    { id: 'c1', title: 'Subagent: CONTEXT: #43', started_at: 1700000000, message_count: 24, ended_at: null },
+    { id: 'c2', title: 'Subagent: FIX proyek', started_at: 1700000100, message_count: 8, ended_at: 1700000200 }
+  ] }, [])
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].id, 'c1')
+  assert.equal(rows[0].ended, false)
+  assert.equal(rows[1].ended, true)
+})

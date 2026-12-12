@@ -1447,9 +1447,15 @@ export class HermesClient {
       this.storedSubagents = []
       return
     }
-    const raw = await this.getJson(this.profileApiPath(
-      '/api/sessions?source=subagent&limit=100&order=recent'
-    )).catch(() => null)
+    // The dashboard listing hides subagent rows (sessions.show_subagents is off), so the
+    // plugin serves this chat's children straight from the store. Plugin routes are reached
+    // without the /p/ profile prefix; the profile rides as a query param.
+    const profile = this.activeProfile && this.activeProfile !== 'default'
+      ? `&profile=${encodeURIComponent(this.activeProfile)}`
+      : ''
+    const raw = await this.getJson(
+      `/api/plugins/icyteru-push/subagents?parent=${encodeURIComponent(parent)}${profile}`
+    ).catch(() => null)
     const next = storedSubagentsFromRows(raw, [parent, this.live?.live || '', this.live?.stored || ''])
     const same = next.length === this.storedSubagents.length
       && next.every((row, index) => row.id === this.storedSubagents[index]?.id && row.messageCount === this.storedSubagents[index]?.messageCount)

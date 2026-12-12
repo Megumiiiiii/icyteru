@@ -1268,14 +1268,17 @@ function subagentGoalKey(text: string): string {
  *  ``Subagent: <goal>``, which is what lets a stored run pair with the tool row that spawned it. */
 export function storedSubagentsFromRows(payload: unknown, parentIds: string[]): StoredSubagentRow[] {
   const body = asRecord(payload)
-  const list = Array.isArray(payload) ? payload : Array.isArray(body.sessions) ? body.sessions : []
+  // The plugin route answers ``{subagents: [...]}`` already scoped to one parent; the
+  // session listing answers ``{sessions: [...]}`` and has to be filtered here.
+  const scoped = Array.isArray(body.subagents) ? body.subagents : null
+  const list = Array.isArray(payload) ? payload : scoped ?? (Array.isArray(body.sessions) ? body.sessions : [])
   const parents = new Set(parentIds.filter(Boolean))
   const rows: StoredSubagentRow[] = []
   for (const item of list) {
     const record = asRecord(item)
     const id = String(record.id || record.session_id || '')
     const parent = String(record.parent_session_id || '')
-    if (!id || (parents.size > 0 && !parents.has(parent))) continue
+    if (!id || (scoped === null && parents.size > 0 && !parents.has(parent))) continue
     const started = Number(record.started_at ?? 0) || 0
     rows.push({
       id,
