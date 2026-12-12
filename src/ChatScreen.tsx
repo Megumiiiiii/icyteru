@@ -704,7 +704,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   // The gateway's process registry is the truth; the tool-call scan is only the
   // fallback for a gateway that does not serve process.list.
-  const [registryTasks, setRegistryTasks] = useState<Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> | null>(null)
+  const [registryTasks, setRegistryTasks] = useState<Array<{
+    id: string
+    label: string
+    status: 'done' | 'running' | 'pending' | 'failed'
+    exitCode?: number | null
+    rawStatus?: string
+    detail?: string
+    pid?: number
+  }> | null>(null)
   useEffect(() => {
     if (!streaming) {
       setRegistryTasks(null)
@@ -715,7 +723,15 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       const rows = await window.icyteru.listProcesses?.().catch(() => null)
       if (cancelled) return
       setRegistryTasks(rows
-        ? rows.map(row => ({ id: `bg-${row.id}`, label: row.label, status: row.status }))
+        ? rows.map(row => ({
+            id: `bg-${row.id}`,
+            label: row.label,
+            status: row.status,
+            exitCode: row.exitCode,
+            rawStatus: row.rawStatus,
+            detail: row.detail,
+            pid: row.pid
+          }))
         : null)
     }
     void read()
@@ -1987,8 +2003,18 @@ function formatDayDivider(ms?: number): { key: string; label: string } | null {
 }
 
 
-function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> {
-  const tasks: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }> = []
+type ProgressItem = {
+  id: string
+  label: string
+  status: 'done' | 'running' | 'pending' | 'failed'
+  exitCode?: number | null
+  rawStatus?: string
+  detail?: string
+  pid?: number
+}
+
+function extractBackgroundTasks(tools: ToolCall[]): ProgressItem[] {
+  const tasks: ProgressItem[] = []
   const killedIds = new Set<string>()
   for (const tool of tools) {
     if (!tool.argsText) continue
@@ -2015,12 +2041,20 @@ function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: s
       const sid = String(parsed.session_id ?? parsed.id ?? '')
       if (sid && killedIds.has(sid)) continue
       const cmd = String(parsed.command ?? parsed.cmd ?? parsed.action ?? tool.name).trim()
-      const shortCmd = cmd.length > 64 ? `${cmd.slice(0, 61)}…` : cmd
-      const done = tool.status === 'done' && /exited|completed|finished|stopped/i.test(tool.resultText || '')
+      const resText = tool.resultText || ''
+      const exitMatch = resText.match(/exit(?:_|\s+)code[:=\s]+(-?\d+)/i)
+      const exitCode = exitMatch ? Number(exitMatch[1]) : null
+      const failed = (exitCode !== null && exitCode !== 0)
+        || /\b(failed|killed|terminated|crashed|error)\b/i.test(resText)
+      const done = !failed && tool.status === 'done' && /exited|completed|finished|stopped/i.test(resText)
+      const lines = resText.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+      const detail = lines.length ? lines[lines.length - 1].slice(0, 220) : undefined
       tasks.push({
         id: `bg-${sid || tool.id}`,
-        label: shortCmd || 'Background task',
-        status: done ? 'done' : 'running'
+        label: cmd || 'Background task',
+        status: failed ? 'failed' : done ? 'done' : 'running',
+        exitCode,
+        detail
       })
     } catch {
       // ignore
@@ -2029,8 +2063,22 @@ function extractBackgroundTasks(tools: ToolCall[]): Array<{ id: string; label: s
   return tasks
 }
 
+function progressItemSubtitle(item: ProgressItem): string {
+  if (item.status === 'running') return item.pid ? `Running · PID ${item.pid}` : 'Running'
+  if (item.status === 'failed') {
+    if (typeof item.exitCode === 'number') return `Failed · exit code ${item.exitCode}`
+    if (item.rawStatus && !/^fail/i.test(item.rawStatus)) return `Failed · ${item.rawStatus}`
+    return 'Failed'
+  }
+  if (item.status === 'done') {
+    if (typeof item.exitCode === 'number' && item.exitCode === 0) return 'Completed · exit 0'
+    return 'Completed'
+  }
+  return 'Pending'
+}
+
 function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inChat }: {
-  items: Array<{ id: string; label: string; status: 'done' | 'running' | 'pending' }>
+  items: ProgressItem[]
   title?: string
   statusLabel: string
   startedAt: number | null
@@ -2038,6 +2086,7 @@ function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inC
   inChat?: boolean
 }) {
   const [open, setOpen] = useState(true)
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
   const [elapsed, setElapsed] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0)
   useEffect(() => {
     if (!streaming || !startedAt) return
@@ -2047,10 +2096,12 @@ function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inC
     return () => window.clearInterval(timer)
   }, [streaming, startedAt])
 
-  const doneCount = items.filter(i => i.status === 'done').length
+  const doneCount = items.filter(i => i.status === 'done' || i.status === 'failed').length
+  const runningCount = items.filter(i => i.status === 'running').length
   const current = items.find(i => i.status === 'running') ?? items.find(i => i.status === 'pending') ?? items[items.length - 1]
-  const currentIdx = Math.min(items.length, doneCount + (items.some(i => i.status === 'running') ? 1 : 0))
+  const currentIdx = Math.min(items.length, doneCount + (runningCount > 0 ? 1 : 0))
   const elapsedText = elapsed >= 60 ? `${Math.floor(elapsed / 60)} min` : `${elapsed}s`
+  const toggleItem = (id: string) => setExpandedIds(prev => ({ ...prev, [id]: !prev[id] }))
 
   return (
     <div className={`live-progress-wrap${inChat ? ' in-chat' : ''}`}>
@@ -2071,7 +2122,9 @@ function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inC
               <>
                 <strong>{title}</strong>
                 <span className="live-progress-sep">·</span>
-                <span className="live-progress-count">{items.length}</span>
+                <span className="live-progress-count">
+                  {runningCount > 0 ? `${runningCount}/${items.length} running` : `${items.length}`}
+                </span>
               </>
             ) : (
               <>
@@ -2087,14 +2140,57 @@ function LiveProgressCard({ items, title, statusLabel, startedAt, streaming, inC
         </button>
         {open && (
           <ul className="live-progress-list">
-            {items.map(item => (
-              <li key={item.id} className={`live-progress-item ${item.status}`}>
-                <span className="live-progress-mark" aria-hidden="true">
-                  {item.status === 'done' ? '✓' : item.status === 'running' ? '•' : '○'}
-                </span>
-                <span>{item.label}</span>
-              </li>
-            ))}
+            {items.map(item => {
+              const isExpanded = Boolean(expandedIds[item.id])
+              const subtitle = progressItemSubtitle(item)
+              return (
+                <li key={item.id} className={`live-progress-item ${item.status}${isExpanded ? ' expanded' : ''}`}>
+                  <button
+                    type="button"
+                    className="live-progress-row-btn"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleItem(item.id)}
+                  >
+                    <span className="live-progress-mark" aria-hidden="true">
+                      {item.status === 'failed' ? (
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                          <circle cx="8" cy="8" r="6.5" fill="currentColor" opacity="0.18" />
+                          <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.4" />
+                          <path d="M5.7 5.7 10.3 10.3M10.3 5.7 5.7 10.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                        </svg>
+                      ) : item.status === 'done' ? (
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                          <path d="M3.5 8.3 6.5 11.3 12.5 4.8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      ) : item.status === 'running' ? (
+                        <span className="live-progress-run-dot" />
+                      ) : (
+                        '○'
+                      )}
+                    </span>
+                    <span className="live-progress-main">
+                      <span className="live-progress-cmd">{item.label}</span>
+                      <span className="live-progress-sub">
+                        {subtitle}
+                        {!isExpanded && item.detail ? ` · ${item.detail}` : ''}
+                      </span>
+                    </span>
+                    <svg className={`live-progress-row-chevron${isExpanded ? ' open' : ''}`} width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                  {isExpanded && (
+                    <div className="live-progress-expanded">
+                      <code className="live-progress-full-cmd">{item.label}</code>
+                      <div className="live-progress-expanded-meta">{subtitle}</div>
+                      {item.detail && (
+                        <div className="live-progress-output">{item.detail}</div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

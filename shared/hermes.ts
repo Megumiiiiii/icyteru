@@ -110,7 +110,10 @@ export function describeRpcError(method: string, params: Record<string, unknown>
 export interface BackgroundProcess {
   id: string
   label: string
-  status: 'running' | 'done'
+  status: 'running' | 'done' | 'failed'
+  exitCode?: number | null
+  rawStatus?: string
+  detail?: string
   pid?: number
   startedAt?: number
 }
@@ -2353,11 +2356,30 @@ export class HermesClient {
         const row = asRecord(raw)
         const id = typeof row.session_id === 'string' ? row.session_id : ''
         if (!id) return []
-        const status = String(row.status || 'running')
+        const rawStatus = String(row.status || 'running').trim()
+        const exitCode = typeof row.exit_code === 'number'
+          ? row.exit_code
+          : typeof row.returncode === 'number'
+            ? row.returncode
+            : null
+        const isRunning = /running|started|queued|pending/i.test(rawStatus)
+        const isFailed = !isRunning && (
+          (exitCode !== null && exitCode !== 0)
+          || /fail|error|kill|crash|timeout|timed_out|abort|signal|terminat/i.test(rawStatus)
+        )
+        const rawOut = row.output_preview ?? row.last_output ?? row.tail ?? row.preview ?? row.output ?? row.stderr ?? row.stdout
+        let detail = ''
+        if (typeof rawOut === 'string' && rawOut.trim()) {
+          const lines = rawOut.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+          detail = (lines[lines.length - 1] || '').slice(0, 220)
+        }
         return [{
           id,
-          label: String(row.command || 'Background task').trim().slice(0, 64) || 'Background task',
-          status: /running|started|queued|pending/i.test(status) ? 'running' as const : 'done' as const,
+          label: String(row.command || 'Background task').trim() || 'Background task',
+          status: isRunning ? 'running' as const : isFailed ? 'failed' as const : 'done' as const,
+          exitCode,
+          rawStatus,
+          detail: detail || undefined,
           pid: typeof row.pid === 'number' ? row.pid : undefined,
           startedAt: typeof row.started_epoch === 'number' ? row.started_epoch * 1000 : undefined
         }]
