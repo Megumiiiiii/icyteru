@@ -60,11 +60,14 @@ export interface HouseCustomCharacter {
   offsetY: number
 }
 
+export type HouseTimeMode = 'auto' | DayPart
+
 export interface HouseSettings {
   city: string
   coords: { lat: number; lon: number; label: string } | null
   accent: HouseAccent
   animation: boolean
+  timeMode: HouseTimeMode
   customCharacter: HouseCustomCharacter | null
 }
 
@@ -88,6 +91,7 @@ export const defaultHouseState: HouseState = {
     coords: null,
     accent: 'sky',
     animation: true,
+    timeMode: 'auto',
     customCharacter: null,
   },
 }

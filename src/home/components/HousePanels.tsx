@@ -1066,6 +1066,33 @@ function HouseSettingsPanel({
         </div>
       </div>
 
+      <div className="house-subblock">
+        <p className="house-subblock-title">Suasana Kamar (Otomatis Ikut Jam)</p>
+        <div className="house-chips">
+          {([
+            ['auto', 'Auto'],
+            ['pagi', 'Pagi'],
+            ['siang', 'Siang'],
+            ['sore', 'Sore'],
+            ['malam', 'Malam'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`house-chip${(state.settings.timeMode ?? 'auto') === id ? ' active' : ''}`}
+              onClick={() =>
+                setState((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, timeMode: id },
+                }))
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <label className="house-check house-row-static">
         <input
           type="checkbox"

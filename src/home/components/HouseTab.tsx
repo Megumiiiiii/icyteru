@@ -1,14 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Snapshot } from '../../../shared/snapshot'
-import houseRoom from '../assets/house-room.webp'
-import houseRoomBg from '../assets/house-room-bg.webp'
+import houseRoomMalam from '../assets/house-room.webp'
+import houseRoomBgMalam from '../assets/house-room-bg.webp'
+import houseRoomPagi from '../assets/house-room-pagi.webp'
+import houseRoomBgPagi from '../assets/house-room-bg-pagi.webp'
+import houseRoomSiang from '../assets/house-room-siang.webp'
+import houseRoomBgSiang from '../assets/house-room-bg-siang.webp'
+import houseRoomSore from '../assets/house-room-sore.webp'
+import houseRoomBgSore from '../assets/house-room-bg-sore.webp'
 import {
   dayPartFor,
   houseBubbles,
   useHouseState,
+  type DayPart,
   type HousePanelId,
 } from '../houseStore'
 import HousePanels from './HousePanels'
+
+const ROOM_ART: Record<DayPart, { full: string; empty: string }> = {
+  pagi: { full: houseRoomPagi, empty: houseRoomBgPagi },
+  siang: { full: houseRoomSiang, empty: houseRoomBgSiang },
+  sore: { full: houseRoomSore, empty: houseRoomBgSore },
+  malam: { full: houseRoomMalam, empty: houseRoomBgMalam },
+}
 
 const LEFT_BUTTONS: { id: HousePanelId; label: string; icon: string }[] = [
   { id: 'sesi', label: 'Sesi', icon: 'M4 6h11M4 12h7M4 18h13M18 15l2 2 3-4' },
@@ -116,12 +130,17 @@ export default function HouseTab({
     return { hh, mm, ss, date }
   }, [now])
 
+  const activePart: DayPart =
+    houseState.settings.timeMode && houseState.settings.timeMode !== 'auto'
+      ? houseState.settings.timeMode
+      : part
+  const roomArt = ROOM_ART[activePart]
   const customChar = houseState.settings.customCharacter
   const bgSrc = !customChar
-    ? houseRoom
+    ? roomArt.full
     : customChar.mode === 'full'
       ? customChar.dataUrl
-      : houseRoomBg
+      : roomArt.empty
 
   return (
     <div className="house-stage-shell" data-house-accent={houseState.settings.accent}>
