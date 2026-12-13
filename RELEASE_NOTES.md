@@ -1,3 +1,38 @@
+## v0.0.112
+
+### Added
+
+- **Spoken Progress** (from Rin, plus Gateway TTS controls): reads live progress lines and
+  the first line/paragraph of the final reply out loud, using either Local/Edge Natural
+  speech or **Gateway TTS** (`/api/plugins/icyteru-push/tts`) with a **TTS provider**
+  picker (`Auto`, `Fish Audio`, `ElevenLabs`, `OpenAI`, `Edge TTS`, `xAI`, `MiniMax`) and a
+  free-form **Voice ID** field in Settings.
+- **Background session completion notifications on desktop**: when a non-active session's
+  green running indicator turns off, Windows shows a toast (`<profile> · <title>`) that
+  jumps straight to that session when clicked.
+
+### Changed
+
+- **Latest messages load first on session switch**: `hydrateSessionHistory` fetches the
+  latest 200 rows (`order=latest`) first so the newest reply appears immediately, then
+  backfills older pages in the background without hiding the tail. Finishing a background
+  turn also evicts that session's stale transcript cache.
+- **Spoken Progress speech cleanup**: stops cleanly at the first newline / Shift+Enter
+  (skipping bullet lists, tables and config details below), and strips emoji, slashes,
+  dashes, arrows, symbols and CLI `--flags` (such as `--json`).
+
+### Fixed
+
+- **Thought blocks, kaomoji spinner & tool card order**: `thinking.delta` kaomoji status
+  (`(´_`) mulling…`) now rides in `transcript.thinkingStatus` on the live `WorkingPhase`
+  bar instead of polluting or overwriting `reasoningSteps`; empty `Thought process` pills
+  no longer render; trailing reasoning steps with `afterTools > tools.length` still flush;
+  and pre-answer tool calls stay anchored above the final reply (`textOffset = 0`).
+- **Spoken Progress no longer replays old replies** when switching sessions, returning to
+  a session, or sending a new message after a DB re-sync.
+- **Compression progress card** is scoped to the `sessionId` that started it, so it no
+  longer bleeds onto other chats when switching sessions.
+
 ## v0.0.111
 
 ### Added
