@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Snapshot } from '../../../shared/snapshot'
 import houseRoom from '../assets/house-room.webp'
+import houseRoomBg from '../assets/house-room-bg.webp'
 import {
   dayPartFor,
   houseBubbles,
@@ -115,11 +116,52 @@ export default function HouseTab({
     return { hh, mm, ss, date }
   }, [now])
 
+  const customChar = houseState.settings.customCharacter
+  const bgSrc = !customChar
+    ? houseRoom
+    : customChar.mode === 'full'
+      ? customChar.dataUrl
+      : houseRoomBg
+
   return (
     <div className="house-stage-shell" data-house-accent={houseState.settings.accent}>
       <div className={`house-bg${houseState.settings.animation ? ' house-bg-animated' : ''}`}>
-        <img src={houseRoom} alt="Kamar Ineffa" />
+        <img
+          src={bgSrc}
+          alt="Kamar Ineffa"
+          style={
+            customChar && customChar.mode === 'full'
+              ? {
+                  transform: `translate(${customChar.offsetX ?? 0}%, ${customChar.offsetY ?? 0}%) scale(${(customChar.scale ?? 100) / 100})`,
+                }
+              : undefined
+          }
+        />
       </div>
+
+      {customChar && customChar.mode === 'overlay' && (
+        <div
+          className={`house-char-layer${houseState.settings.animation ? ' house-char-animated' : ''}`}
+          style={{
+            transform: `translate(calc(-50% + ${customChar.offsetX ?? 0}%), ${customChar.offsetY ?? 0}%) scale(${(customChar.scale ?? 100) / 100})`,
+          }}
+        >
+          <img src={customChar.dataUrl} alt="Karakter kustom" />
+        </div>
+      )}
+
+      <button
+        type="button"
+        className={`house-char-btn${panel === 'karakter' ? ' active' : ''}`}
+        onClick={() => setPanel(panel === 'karakter' ? null : 'karakter')}
+        title="Ganti karakter"
+        aria-label="Ganti karakter"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M5 20a7 7 0 0 1 14 0" />
+        </svg>
+      </button>
 
       <div className="house-clock-card">
         <div className="house-clock-row">

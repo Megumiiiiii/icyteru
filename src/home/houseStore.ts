@@ -8,6 +8,7 @@ export type HousePanelId =
   | 'cuaca'
   | 'hermes'
   | 'pengaturan'
+  | 'karakter'
 
 export type HouseAccent = 'sky' | 'rose' | 'lavender' | 'mint' | 'amber'
 
@@ -49,11 +50,22 @@ export interface HouseWeatherData {
   updatedAt: string
 }
 
+export type HouseCharacterMode = 'overlay' | 'full'
+
+export interface HouseCustomCharacter {
+  dataUrl: string
+  mode: HouseCharacterMode
+  scale: number
+  offsetX: number
+  offsetY: number
+}
+
 export interface HouseSettings {
   city: string
   coords: { lat: number; lon: number; label: string } | null
   accent: HouseAccent
   animation: boolean
+  customCharacter: HouseCustomCharacter | null
 }
 
 export interface HouseState {
@@ -76,6 +88,7 @@ export const defaultHouseState: HouseState = {
     coords: null,
     accent: 'sky',
     animation: true,
+    customCharacter: null,
   },
 }
 

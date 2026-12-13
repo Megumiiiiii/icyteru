@@ -28,6 +28,7 @@ const PANEL_TITLES: Record<HousePanelId, string> = {
   cuaca: 'Cuaca',
   hermes: 'Status Hermes',
   pengaturan: 'Tampilan House',
+  karakter: 'Ganti Karakter',
 }
 
 const WEATHER_TEXT: Record<number, string> = {
@@ -163,6 +164,10 @@ export default function HousePanels({
 
           {panel === 'pengaturan' && (
             <HouseSettingsPanel state={state} setState={setState} />
+          )}
+
+          {panel === 'karakter' && (
+            <CharacterPanel state={state} setState={setState} />
           )}
         </div>
       </section>
@@ -974,6 +979,253 @@ function HouseSettingsPanel({
           placeholder="Jakarta"
         />
       </div>
+    </div>
+  )
+}
+
+/* ── Ganti Karakter Kustom ────────────────────────────────────────────────── */
+
+function resizeCharacterFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'))
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : ''
+      if (!src) return reject(new Error('Gambar kosong.'))
+      const img = new Image()
+      img.onerror = () => reject(new Error('Format gambar tidak didukung.'))
+      img.onload = () => {
+        const maxSide = 1200
+        const ratio = Math.min(1, maxSide / Math.max(img.width, img.height))
+        const w = Math.max(1, Math.round(img.width * ratio))
+        const h = Math.max(1, Math.round(img.height * ratio))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return resolve(src)
+        ctx.drawImage(img, 0, 0, w, h)
+        // WebP supports alpha transparency and stays compact for localStorage.
+        const out = canvas.toDataURL('image/webp', 0.88)
+        resolve(out.startsWith('data:image/webp') ? out : canvas.toDataURL('image/png'))
+      }
+      img.src = src
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+function CharacterPanel({
+  state,
+  setState,
+}: {
+  state: HouseState
+  setState: SetHouseState
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const custom = state.settings.customCharacter
+
+  async function onPickFile(file: File | null) {
+    if (!file) return
+    setBusy(true)
+    setError(null)
+    try {
+      const dataUrl = await resizeCharacterFile(file)
+      const isTransparentType = /png|webp/i.test(file.type) || /\.(png|webp)$/i.test(file.name)
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          customCharacter: {
+            dataUrl,
+            mode: prev.settings.customCharacter?.mode ?? (isTransparentType ? 'overlay' : 'full'),
+            scale: prev.settings.customCharacter?.scale ?? 100,
+            offsetX: prev.settings.customCharacter?.offsetX ?? 0,
+            offsetY: prev.settings.customCharacter?.offsetY ?? 0,
+          },
+        },
+      }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat gambar karakter.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="house-stack">
+      <p className="house-hint">
+        Upload PNG/WebP transparan untuk menaruh karaktermu sendiri di dalam kamar ini, atau pilih mode penuh untuk mengganti seluruh latar.
+      </p>
+
+      <div className="house-actions-row">
+        <label className="house-btn" style={{ cursor: busy ? 'wait' : 'pointer' }}>
+          {busy ? 'Memproses…' : custom ? 'Ganti Gambar' : 'Pilih Gambar Karakter'}
+          <input
+            type="file"
+            accept="image/png,image/webp,image/jpeg"
+            style={{ display: 'none' }}
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null
+              e.target.value = ''
+              void onPickFile(file)
+            }}
+          />
+        </label>
+        {custom && (
+          <button
+            type="button"
+            className="house-btn ghost"
+            onClick={() =>
+              setState((prev) => ({
+                ...prev,
+                settings: { ...prev.settings, customCharacter: null },
+              }))
+            }
+          >
+            Reset ke Default
+          </button>
+        )}
+      </div>
+
+      {error && <p className="house-notice error">{error}</p>}
+
+      {custom && (
+        <>
+          <div className="house-subblock">
+            <p className="house-subblock-title">Mode Tampilan</p>
+            <div className="house-chips">
+              <button
+                type="button"
+                className={`house-chip${custom.mode === 'overlay' ? ' active' : ''}`}
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, mode: 'overlay' }
+                        : null,
+                    },
+                  }))
+                }
+              >
+                Sprite di atas kamar
+              </button>
+              <button
+                type="button"
+                className={`house-chip${custom.mode === 'full' ? ' active' : ''}`}
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, mode: 'full' }
+                        : null,
+                    },
+                  }))
+                }
+              >
+                Gambar penuh
+              </button>
+            </div>
+          </div>
+
+          <div className="house-stack">
+            <label className="house-subblock">
+              <span className="house-subblock-title">Zoom ({custom.scale}%)</span>
+              <input
+                type="range"
+                min={50}
+                max={200}
+                step={2}
+                value={custom.scale}
+                onChange={(e) => {
+                  const scale = Number(e.target.value)
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, scale }
+                        : null,
+                    },
+                  }))
+                }}
+              />
+            </label>
+
+            <label className="house-subblock">
+              <span className="house-subblock-title">Geser Kiri / Kanan ({custom.offsetX ?? 0}%)</span>
+              <input
+                type="range"
+                min={-35}
+                max={35}
+                step={1}
+                value={custom.offsetX ?? 0}
+                onChange={(e) => {
+                  const offsetX = Number(e.target.value)
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, offsetX }
+                        : null,
+                    },
+                  }))
+                }}
+              />
+            </label>
+
+            <label className="house-subblock">
+              <span className="house-subblock-title">Geser Atas / Bawah ({custom.offsetY}%)</span>
+              <input
+                type="range"
+                min={-35}
+                max={35}
+                step={1}
+                value={custom.offsetY}
+                onChange={(e) => {
+                  const offsetY = Number(e.target.value)
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, offsetY }
+                        : null,
+                    },
+                  }))
+                }}
+              />
+            </label>
+
+            <div className="house-actions-row">
+              <button
+                type="button"
+                className="house-btn small ghost"
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      customCharacter: prev.settings.customCharacter
+                        ? { ...prev.settings.customCharacter, scale: 100, offsetX: 0, offsetY: 0 }
+                        : null,
+                    },
+                  }))
+                }
+              >
+                Reset Zoom &amp; Posisi
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }
