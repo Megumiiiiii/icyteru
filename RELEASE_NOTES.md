@@ -1,3 +1,43 @@
+## v0.0.113
+
+### Added
+
+- **Rebuilt Home → House screen**: replaces the old pixel house with a full-bleed anime
+  bedroom stage that automatically shifts lighting across four times of day (**Pagi**,
+  **Siang**, **Sore**, **Malam**, plus manual preview in Tampilan), complete with a live
+  frosted clock + temperature pill, interactive speech bubble, and floating glass menus.
+- **Custom character picker with zoom & pan**: tap the top-right character icon in House
+  to upload your own character image (transparent PNG/WebP sprite standing over the
+  matching empty-room time-of-day backdrop, or full-stage mode) with live zoom (`50%–200%`),
+  horizontal/vertical pan sliders, and one-tap reset.
+- **Live Hermes integration in House**:
+  - **Sesi**: live list of Hermes sessions (green dot for running sessions, tap to open)
+    and background processes.
+  - **Jadwal**: automatically displays active Hermes cron jobs (`GET /api/cron/jobs`)
+    alongside personal checklist items.
+  - **Berita**: **AI · Hacker News · Crypto** headlines backed by a 6-hour gateway cron
+    feed (zero browser CORS errors) with one-tap **Bahas** to discuss in Hermes.
+  - **Kirim**: quick-send prompt directly to the active session or a new chat.
+  - **Cuaca**: Open-Meteo real-time weather + 3-day forecast, synced with Sukamara iPhone
+    location and searchable by city or device GPS.
+  - **Hermes**: active profile, model, running count, and one-tap profile switcher.
+
+### Changed
+
+- **Home now follows Icyteru's theme & Liquid Glass**: removed hardcoded opaque navy
+  surfaces so Home inherits theme CSS tokens and renders frosted glass (`backdrop-filter`)
+  with visible **Aksen Kamar** tinting (`Sky`, `Rose`, `Lavender`, `Mint`, `Amber`).
+- **Removed unused Wallet tab and coins badge** from the Home screen.
+
+### Fixed
+
+- **No duplicate messages or double Spoken Progress while streaming**: echoed preambles on
+  `message.interim` / `message.delta` are ignored when they match the immediately preceding
+  finalized assistant bubble verbatim.
+- **Inline subagent card stays in sync with the Subagents tab**: background `delegate_task`
+  cards now keep receiving `liveSubagents` progress (`Working…` + tool count) after the
+  parent turn finishes, and no longer bleed onto unrelated live turns.
+
 ## v0.0.112
 
 ### Added
