@@ -624,7 +624,7 @@ export async function installTauriHost(): Promise<void> {
       await invoke('notify_send', {
         title: payload.title,
         body: payload.body,
-        sessionId: client.state.activeSessionId || null
+        sessionId: payload.sessionId || client.state.activeSessionId || null
       }).catch(() => undefined)
     },
     interrupt: () => client.interrupt(),

@@ -1153,6 +1153,16 @@ export class HermesClient {
       changed = true
       return { ...row, running }
     })
+    // A background session that just finished has a newer reply in state.db than whatever
+    // we cached before leaving it — drop its stale cache entry so switching back loads fresh.
+    if (!running) {
+      const activeIds = new Set([this.live?.live, this.live?.stored].filter(Boolean))
+      for (const id of targets) {
+        if (!activeIds.has(id)) {
+          this.transcriptCache.delete(this.sessionCacheKey(id))
+        }
+      }
+    }
     return changed
   }
 
@@ -3089,6 +3099,26 @@ export class HermesClient {
     const pageSize = 200
     let painted = false
     try {
+      // Fetch the latest 200 rows first so the newest reply appears immediately when
+      // switching into a long session (instead of waiting for oldest-first pages 0..N).
+      const latestRaw = await this.getJson(this.profileApiPath(
+        `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=0&order=latest`
+      )).catch(() => null)
+      if (this.openEpoch !== epoch) return
+      const latestRows = Array.isArray(latestRaw) ? latestRaw : asRecord(latestRaw).messages
+      const latestPagination = asRecord(asRecord(latestRaw).pagination)
+      if (Array.isArray(latestRows) && latestRows.length > 0) {
+        const latestPage = historyFromRows(latestRows).messages.map((message, index) => ({ ...message, id: `hl-${index}` }))
+        this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
+        painted = true
+        this.emit()
+        const hasMore = latestPagination.has_more === true || latestRows.length >= pageSize
+        if (!hasMore) return
+      }
+
+      // Session has more than one page: backfill the full transcript silently in the
+      // background and swap once ready, keeping the latest reply visible the whole time.
+      const fullMessages: Transcript['messages'] = []
       for (let offset = 0; offset < 5000; offset += pageSize) {
         const raw = await this.getJson(this.profileApiPath(
           `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=${offset}&order=oldest`
@@ -3096,18 +3126,19 @@ export class HermesClient {
         if (this.openEpoch !== epoch) return
         const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
         if (!Array.isArray(rows) || rows.length === 0) break
-        // historyFromRows numbers ids per call: renumber with the global offset so the
-        // appended page never collides with the rows already on screen.
         const page = historyFromRows(rows).messages.map((message, index) => ({ ...message, id: `h-${offset + index}` }))
-        const streaming = this.transcript.streaming
-        // The first page is the stored truth: it replaces a cached (possibly partial) view
-        // instead of appending to it, so a reopened chat cannot show the same rows twice.
-        this.transcript = painted
-          ? { messages: [...this.transcript.messages, ...page], streaming }
-          : { messages: page, streaming }
+        fullMessages.push(...page)
+        if (!painted) {
+          this.transcript = { messages: [...fullMessages], streaming: this.transcript.streaming }
+          painted = true
+          this.emit()
+        }
+        if (rows.length < pageSize) break
+      }
+      if (fullMessages.length > 0 && this.openEpoch === epoch) {
+        this.transcript = { messages: fullMessages, streaming: this.transcript.streaming }
         painted = true
         this.emit()
-        if (rows.length < pageSize) break
       }
     } finally {
       if (this.historyHydration?.epoch === epoch) this.historyHydration = null

@@ -1007,6 +1007,7 @@ export function normalizeFallbackModels(payload: unknown): FallbackModelEntry[] 
 export interface NotificationPayload {
   title: string
   body: string
+  sessionId?: string
 }
 
 /** Model ids often carry the provider prefix in the current-model field but not in the list. */

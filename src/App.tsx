@@ -65,6 +65,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const notifyTimer = useRef<number | null>(null)
   const pendingReply = useRef<{ title: string; body: string; ids: string[] } | null>(null)
   const lastQuestion = useRef<string | null>(null)
+  const prevRunningSessionsRef = useRef<Map<string, string>>(new Map())
   const sizeRef = useRef({ left: leftWidth, right: rightWidth })
   const dark = useDark(snapshot.connection.theme)
   const mode = snapshot.connection.theme === 'system'
@@ -194,6 +195,31 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   useEffect(() => () => {
     if (notifyTimer.current != null) window.clearTimeout(notifyTimer.current)
   }, [])
+  // Notify when a non-active session finishes its turn in the background (its green
+  // running dot turns off). Android receives FCM, so only desktop/web fire here.
+  useEffect(() => {
+    const canNotify = Capacitor.getPlatform() !== 'android'
+    const currentRunning = new Map<string, string>()
+    for (const session of snapshot.sessions) {
+      if (session.running) currentRunning.set(session.id, session.title || 'Chat')
+    }
+    const prev = prevRunningSessionsRef.current
+    if (!muted && canNotify && snapshot.phase === 'ready') {
+      for (const [id, prevTitle] of prev.entries()) {
+        if (currentRunning.has(id)) continue
+        if (id === snapshot.activeSessionId) continue
+        const row = snapshot.sessions.find(session => session.id === id)
+        if (!row) continue
+        const title = row.title || prevTitle || 'Chat'
+        void window.icyteru.notify({
+          title: `${snapshot.profileName} · ${title}`,
+          body: 'Selesai membalas',
+          sessionId: id
+        })
+      }
+    }
+    prevRunningSessionsRef.current = currentRunning
+  }, [snapshot.sessions, snapshot.activeSessionId, snapshot.profileName, snapshot.phase, muted])
   useEffect(() => {
     const root = document.documentElement
     root.dataset.backdrop = mode === 'transparent'
