@@ -85,8 +85,16 @@ export function cleanTextForSpeech(raw: string, maxChars = 240): string {
     // Strip markdown formatting symbols
     .replace(/^[#>*\-\d.]+\s+/gm, '')
     .replace(/[*_~]+/g, '')
-    // Collapse whitespace
+    // Strip emoji, pictographs, dingbats, arrows, checkmarks, variation selectors & ZWJ
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u200d\ufe0e\ufe0f]/gu, ' ')
+    .replace(/[✓✔✗✘✕•·●○◆◇■□▪▫►▻▸→←↑↓↔⇒⇐⇔—–―|\\/()[\]{}<>]+/g, ' ')
+    // Turn standalone hyphens/dashes (and double dashes) into natural pauses, not "dash"
+    .replace(/\s+-+\s+/g, ', ')
+    .replace(/--+/g, ', ')
+    // Collapse whitespace and stray punctuation
+    .replace(/\s*,\s*,+/g, ', ')
     .replace(/\s+/g, ' ')
+    .replace(/^[,.\s]+|[,.\s]+$/g, '')
     .trim()
 
   if (!text) return ''
