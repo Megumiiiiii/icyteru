@@ -1,0 +1,262 @@
+export type SpokenEngine = 'local' | 'gateway'
+
+export interface SpokenProgressSettings {
+  enabled: boolean
+  engine: SpokenEngine
+  voiceUri: string
+  rate: number
+}
+
+const STORAGE_KEY = 'icyteru.spoken-progress.v1'
+export const SPOKEN_PROGRESS_EVENT = 'icyteru:spoken-progress-changed'
+
+const DEFAULT_SETTINGS: SpokenProgressSettings = {
+  enabled: false,
+  engine: 'local',
+  voiceUri: '',
+  rate: 1.05,
+}
+
+export function getSpokenProgressSettings(): SpokenProgressSettings {
+  if (typeof localStorage === 'undefined') return { ...DEFAULT_SETTINGS }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_SETTINGS }
+    const parsed = JSON.parse(raw) as Partial<SpokenProgressSettings>
+    return {
+      enabled: Boolean(parsed.enabled),
+      engine: parsed.engine === 'gateway' ? 'gateway' : 'local',
+      voiceUri: typeof parsed.voiceUri === 'string' ? parsed.voiceUri : '',
+      rate: typeof parsed.rate === 'number' && Number.isFinite(parsed.rate)
+        ? Math.min(1.5, Math.max(0.7, parsed.rate))
+        : DEFAULT_SETTINGS.rate,
+    }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+export function setSpokenProgressSettings(patch: Partial<SpokenProgressSettings>): SpokenProgressSettings {
+  const next: SpokenProgressSettings = {
+    ...getSpokenProgressSettings(),
+    ...patch,
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SPOKEN_PROGRESS_EVENT, { detail: next }))
+  }
+  return next
+}
+
+/**
+ * Turn an assistant preamble or reply into clean, natural spoken text:
+ * strips code blocks, tables, URLs, markdown syntax, file paths, and trims to
+ * a concise 1–2 sentence summary so it sounds conversational.
+ */
+export function cleanTextForSpeech(raw: string, maxChars = 240): string {
+  if (!raw) return ''
+  let text = raw
+    // Remove fenced code blocks completely
+    .replace(/```[\s\S]*?```/g, ' ')
+    // Remove [MEDIA:...] tags
+    .replace(/\[MEDIA:[^\]]+\]/gi, ' ')
+    // Remove markdown tables
+    .replace(/^\s*\|.*\|\s*$/gm, ' ')
+    // Replace markdown links [label](url) with label
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    // Remove bare URLs
+    .replace(/https?:\/\/\S+/g, ' ')
+    // Drop long Unix/Windows file paths
+    .replace(/(?:[A-Za-z]:\\|\/(?:home|usr|var|etc|tmp|Users)\/)\S+/g, ' ')
+    // Unwrap short inline code, drop long hashes/snippets
+    .replace(/`([^`]+)`/g, (_, inner: string) => (inner.length <= 28 && !/[{}[\]=;<>]/.test(inner) ? inner : ' '))
+    // Strip markdown formatting symbols
+    .replace(/^[#>*\-\d.]+\s+/gm, '')
+    .replace(/[*_~]+/g, '')
+    // Collapse whitespace
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (!text) return ''
+  if (text.length <= maxChars) return text
+
+  // Prefer cutting cleanly at the first 1–2 sentence boundaries within maxChars
+  const slice = text.slice(0, maxChars)
+  const sentenceEnd = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '))
+  if (sentenceEnd >= Math.floor(maxChars * 0.45)) {
+    return slice.slice(0, sentenceEnd + 1).trim()
+  }
+  const lastSpace = slice.lastIndexOf(' ')
+  return (lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim()
+}
+
+export function listAvailableVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return []
+  const raw = window.speechSynthesis.getVoices() || []
+  return [...raw].sort((a, b) => {
+    const score = (v: SpeechSynthesisVoice) => {
+      const n = `${v.name} ${v.lang}`.toLowerCase()
+      if (n.includes('id-id') && n.includes('natural')) return 0
+      if (n.includes('id-id') || n.includes('indonesia')) return 1
+      if (n.includes('en-') && n.includes('natural')) return 2
+      if (n.includes('en-')) return 3
+      return 4
+    }
+    return score(a) - score(b) || a.name.localeCompare(b.name)
+  })
+}
+
+function pickVoice(preferredUri: string): SpeechSynthesisVoice | null {
+  const voices = listAvailableVoices()
+  if (!voices.length) return null
+  if (preferredUri) {
+    const exact = voices.find(v => v.voiceURI === preferredUri || v.name === preferredUri)
+    if (exact) return exact
+  }
+  return voices[0] ?? null
+}
+
+class SpokenProgressPlayer {
+  private queue: string[] = []
+  private busy = false
+  private currentAudio: HTMLAudioElement | null = null
+  private generation = 0
+
+  enqueue(rawText: string, maxChars = 240): void {
+    const settings = getSpokenProgressSettings()
+    if (!settings.enabled) return
+    const cleaned = cleanTextForSpeech(rawText, maxChars)
+    if (!cleaned || cleaned.length < 3) return
+    // Keep queue bounded so spoken progress stays fresh and never lags behind
+    if (this.queue.length >= 2) this.queue.shift()
+    this.queue.push(cleaned)
+    if (!this.busy) void this.drain()
+  }
+
+  async speakNow(rawText: string, override?: Partial<SpokenProgressSettings>): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
+    this.stop()
+    const cleaned = cleanTextForSpeech(rawText, 260)
+    if (!cleaned) return { engineUsed: 'local' }
+    const settings = { ...getSpokenProgressSettings(), ...override }
+    const gen = this.generation
+    return this.playSingle(cleaned, settings, gen)
+  }
+
+  stop(): void {
+    this.generation += 1
+    this.queue = []
+    this.busy = false
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause()
+        this.currentAudio.src = ''
+      } catch {
+        // ignore
+      }
+      this.currentAudio = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private async drain(): Promise<void> {
+    if (this.busy) return
+    this.busy = true
+    const gen = this.generation
+    try {
+      while (this.queue.length > 0 && gen === this.generation) {
+        const text = this.queue.shift()!
+        const settings = getSpokenProgressSettings()
+        if (!settings.enabled) break
+        await this.playSingle(text, settings, gen)
+      }
+    } finally {
+      if (gen === this.generation) this.busy = false
+    }
+  }
+
+  private async playSingle(
+    text: string,
+    settings: SpokenProgressSettings,
+    gen: number
+  ): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
+    if (settings.engine === 'gateway' && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {
+      try {
+        const audioUrl = await window.icyteru.synthesizeSpeech(text)
+        if (gen !== this.generation) return { engineUsed: 'gateway' }
+        if (audioUrl) {
+          await this.playAudioUrl(audioUrl, settings.rate, gen)
+          return { engineUsed: 'gateway' }
+        }
+      } catch {
+        // Fall back to local speechSynthesis if gateway TTS is unavailable
+      }
+      if (gen !== this.generation) return { engineUsed: 'local', fallback: true }
+      await this.playLocalSpeech(text, settings, gen)
+      return { engineUsed: 'local', fallback: true }
+    }
+    await this.playLocalSpeech(text, settings, gen)
+    return { engineUsed: 'local' }
+  }
+
+  private playAudioUrl(url: string, rate: number, gen: number): Promise<void> {
+    return new Promise(resolve => {
+      if (gen !== this.generation || typeof Audio === 'undefined') {
+        resolve()
+        return
+      }
+      const audio = new Audio(url)
+      audio.playbackRate = Math.min(1.5, Math.max(0.7, rate))
+      this.currentAudio = audio
+      const done = () => {
+        if (this.currentAudio === audio) this.currentAudio = null
+        resolve()
+      }
+      audio.onended = done
+      audio.onerror = done
+      void audio.play().catch(done)
+    })
+  }
+
+  private playLocalSpeech(text: string, settings: SpokenProgressSettings, gen: number): Promise<void> {
+    return new Promise(resolve => {
+      if (gen !== this.generation || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        resolve()
+        return
+      }
+      try {
+        const u = new SpeechSynthesisUtterance(text)
+        const voice = pickVoice(settings.voiceUri)
+        if (voice) {
+          u.voice = voice
+          u.lang = voice.lang
+        }
+        u.rate = settings.rate
+        let settled = false
+        const finish = () => {
+          if (settled) return
+          settled = true
+          resolve()
+        }
+        u.onend = finish
+        u.onerror = finish
+        // Guard against WebView2 occasionally dropping onend
+        window.setTimeout(finish, Math.max(4000, text.length * 140))
+        window.speechSynthesis.speak(u)
+      } catch {
+        resolve()
+      }
+    })
+  }
+}
+
+export const spokenProgress = new SpokenProgressPlayer()

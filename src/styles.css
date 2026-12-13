@@ -5266,3 +5266,49 @@ html.app-hidden *::after {
   min-width: 0;
 }
 .connection-input:focus { outline: none; border-color: var(--accent); }
+
+/* ── Spoken Progress header toggle & Settings layout ──────────────────────── */
+.spoken-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.spoken-head-btn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.spoken-head-btn.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.spoken-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.spoken-settings-grid select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+@media (max-width: 680px) {
+  .spoken-settings-grid {
+    grid-template-columns: 1fr;
+  }
+}

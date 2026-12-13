@@ -968,6 +968,59 @@ export class HermesClient {
     return `data:${blob.type || 'application/octet-stream'};base64,${base64}`
   }
 
+  /** Synthesize speech through the Hermes gateway's TTS endpoint when available.
+   *  Returns a playable data:audio/... URL, or null so the renderer can fall back
+   *  to local Web Speech / Edge Natural voices. */
+  async synthesizeSpeech(text: string): Promise<string | null> {
+    const clean = text.trim()
+    if (!clean || !this.baseUrl) return null
+    const routes: Array<{ path: string; body: Record<string, unknown> }> = [
+      { path: '/api/voice/speak', body: { text: clean, profile: this.activeProfile } },
+      { path: '/api/plugins/icyteru-push/tts', body: { text: clean, profile: this.activeProfile } },
+      { path: '/v1/audio/speech', body: { input: clean, model: 'tts-1', voice: 'alloy' } }
+    ]
+    for (const route of routes) {
+      try {
+        const response = await this.authFetch(buildGatewayHttpUrl(this.baseUrl, route.path), {
+          method: 'POST',
+          headers: { ...this.headers(), 'Content-Type': 'application/json' },
+          body: JSON.stringify(route.body)
+        })
+        if (!response.ok) continue
+        const ctype = (response.headers.get('content-type') || '').toLowerCase()
+        if (ctype.includes('application/json')) {
+          const data = asRecord(await response.json())
+          if (typeof data.audio_base64 === 'string' && data.audio_base64) {
+            const mime = typeof data.mime === 'string' && data.mime ? data.mime : 'audio/mpeg'
+            return `data:${mime};base64,${data.audio_base64}`
+          }
+          if (typeof data.path === 'string' && data.path) {
+            return await this.mediaData(data.path)
+          }
+          continue
+        }
+        const blob = await response.blob()
+        if (!blob.size) continue
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        const NodeBuffer = (globalThis as { Buffer?: { from(data: Uint8Array): { toString(encoding: string): string } } }).Buffer
+        let base64: string
+        if (NodeBuffer) {
+          base64 = NodeBuffer.from(bytes).toString('base64')
+        } else {
+          const chunks: string[] = []
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)))
+          }
+          base64 = btoa(chunks.join(''))
+        }
+        return `data:${blob.type || 'audio/mpeg'};base64,${base64}`
+      } catch {
+        // Try next route
+      }
+    }
+    return null
+  }
+
   async refreshSessions(): Promise<void> {
     const key = `${this.activeGatewayId}:${this.activeProfile}:${this.profileEpoch}`
     const existing = this.sessionsRefreshInFlight.get(key)

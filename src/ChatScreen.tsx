@@ -23,6 +23,13 @@ import {
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
+import {
+  getSpokenProgressSettings,
+  setSpokenProgressSettings,
+  SPOKEN_PROGRESS_EVENT,
+  spokenProgress,
+  type SpokenProgressSettings,
+} from './spokenProgress'
 import { SakugaField } from './SakugaField'
 import { MessageActions } from './MessageActions'
 import { ensureSakugaElement, playSendEffect, showSakugaToast } from './sakuga-ui'
@@ -862,6 +869,87 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   const [petSettings, setPetSettingsState] = useState<PetSettings>(() => getPetSettings())
   const [petTransient, setPetTransient] = useState<PetState | null>(null)
+  const [spokenSettings, setSpokenSettings] = useState<SpokenProgressSettings>(() => getSpokenProgressSettings())
+  useEffect(() => {
+    const sync = () => setSpokenSettings(getSpokenProgressSettings())
+    window.addEventListener(SPOKEN_PROGRESS_EVENT, sync)
+    return () => window.removeEventListener(SPOKEN_PROGRESS_EVENT, sync)
+  }, [])
+  const spokenIdsRef = useRef<Set<string>>(new Set())
+  const spokenSessionRef = useRef<string>(snapshot.activeSessionId)
+  const spokenWasHydratingRef = useRef<boolean>(Boolean(snapshot.hydratingHistory))
+  const spokenWasStreamingRef = useRef<boolean>(false)
+  const spokenDebounceRef = useRef<number | null>(null)
+
+  // Speak live assistant progress preambles (mid-turn) and a concise summary of
+  // the final reply when Spoken Progress is turned on — never historical turns.
+  useEffect(() => {
+    const messages = snapshot.transcript.messages
+    const assistantWithText = messages.filter(m => m.role === 'assistant' && m.text.trim().length > 0)
+    if (spokenSessionRef.current !== snapshot.activeSessionId) {
+      spokenSessionRef.current = snapshot.activeSessionId
+      spokenIdsRef.current = new Set(assistantWithText.map(m => m.id))
+      spokenWasHydratingRef.current = Boolean(snapshot.hydratingHistory)
+      spokenWasStreamingRef.current = streaming
+      spokenProgress.stop()
+      return
+    }
+    if (snapshot.hydratingHistory) {
+      spokenWasHydratingRef.current = true
+      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      return
+    }
+    if (spokenWasHydratingRef.current) {
+      spokenWasHydratingRef.current = false
+      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      return
+    }
+    if (!spokenSettings.enabled) {
+      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      spokenWasStreamingRef.current = streaming
+      return
+    }
+
+    // 1. Mid-turn preamble progress lines (assistant text that already preceded a tool call or settled while streaming)
+    if (streaming) {
+      const lastUserIdx = messages.map(m => m.role).lastIndexOf('user')
+      const turnAssistants = messages.slice(lastUserIdx + 1).filter(m => m.role === 'assistant' && m.text.trim().length > 0)
+      const readyPreambles = turnAssistants.filter((m, idx) =>
+        !spokenIdsRef.current.has(m.id)
+        && (m.tools.length > 0 || !m.pending || idx < turnAssistants.length - 1)
+      )
+      if (readyPreambles.length > 0) {
+        if (spokenDebounceRef.current != null) window.clearTimeout(spokenDebounceRef.current)
+        spokenDebounceRef.current = window.setTimeout(() => {
+          spokenDebounceRef.current = null
+          for (const m of readyPreambles) {
+            if (spokenIdsRef.current.has(m.id)) continue
+            spokenIdsRef.current.add(m.id)
+            spokenProgress.enqueue(m.text, 260)
+          }
+        }, 450)
+      }
+    }
+
+    // 2. Final reply summary once the turn finishes streaming
+    if (spokenWasStreamingRef.current && !streaming) {
+      if (spokenDebounceRef.current != null) {
+        window.clearTimeout(spokenDebounceRef.current)
+        spokenDebounceRef.current = null
+      }
+      const fresh = assistantWithText.filter(m => !spokenIdsRef.current.has(m.id))
+      for (const m of fresh) spokenIdsRef.current.add(m.id)
+      const last = fresh[fresh.length - 1]
+      if (last) spokenProgress.enqueue(last.text, 220)
+    }
+
+    spokenWasStreamingRef.current = streaming
+  }, [snapshot.activeSessionId, snapshot.hydratingHistory, snapshot.transcript.messages, streaming, spokenSettings.enabled])
+
+  useEffect(() => () => {
+    if (spokenDebounceRef.current != null) window.clearTimeout(spokenDebounceRef.current)
+    spokenProgress.stop()
+  }, [])
   const [subagentInspectorId, setSubagentInspectorId] = useState<string | null>(null)
   const sessionSubagents = useMemo(
     () => mergeStoredSubagents(
@@ -1565,6 +1653,32 @@ useEffect(() => {
             <h1 title={active?.title || 'New chat'}>{active?.title || 'New chat'}</h1>
           </div>
           <div className="bar-actions">
+            <button
+              type="button"
+              className={`spoken-head-btn${spokenSettings.enabled ? ' active' : ''}`}
+              aria-pressed={spokenSettings.enabled}
+              title={spokenSettings.enabled ? 'Spoken Progress: On (click to mute)' : 'Spoken Progress: Off (click to hear live progress)'}
+              aria-label={spokenSettings.enabled ? 'Mute spoken progress' : 'Enable spoken progress'}
+              onClick={() => {
+                const next = setSpokenProgressSettings({ enabled: !spokenSettings.enabled })
+                setSpokenSettings(next)
+                if (!next.enabled) spokenProgress.stop()
+              }}
+            >
+              {spokenSettings.enabled ? (
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <line x1="23" y1="9" x2="17" y2="15" />
+                  <line x1="17" y1="9" x2="23" y2="15" />
+                </svg>
+              )}
+            </button>
             {sessionSubagents.length > 0 && (
               <button
                 type="button"

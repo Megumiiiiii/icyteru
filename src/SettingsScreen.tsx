@@ -8,6 +8,14 @@ import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, wi
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
 import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
+import {
+  getSpokenProgressSettings,
+  listAvailableVoices,
+  setSpokenProgressSettings,
+  SPOKEN_PROGRESS_EVENT,
+  spokenProgress,
+  type SpokenProgressSettings,
+} from './spokenProgress'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
@@ -653,6 +661,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
         </section>
         <VrmPetCard />
+        <SpokenProgressCard />
         <WorkspaceCard />
         <BackgroundConnectionCard />
         <div className="settings-row-3">
@@ -770,6 +779,133 @@ function WorkspaceCard() {
         <button className="solid" type="button" onClick={save}>Save workspace</button>
         {note && <span className="hint">{note}</span>}
       </div>
+    </section>
+  )
+}
+
+function SpokenProgressCard() {
+  const [settings, setSettings] = useState<SpokenProgressSettings>(() => getSpokenProgressSettings())
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => listAvailableVoices())
+  const [note, setNote] = useState('')
+  const [testing, setTesting] = useState(false)
+
+  useEffect(() => {
+    const sync = () => setSettings(getSpokenProgressSettings())
+    window.addEventListener(SPOKEN_PROGRESS_EVENT, sync)
+    const refreshVoices = () => setVoices(listAvailableVoices())
+    refreshVoices()
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = refreshVoices
+    }
+    const timer = window.setTimeout(refreshVoices, 500)
+    return () => {
+      window.removeEventListener(SPOKEN_PROGRESS_EVENT, sync)
+      window.clearTimeout(timer)
+    }
+  }, [])
+
+  const update = (patch: Partial<SpokenProgressSettings>) => {
+    const next = setSpokenProgressSettings(patch)
+    setSettings(next)
+    if (patch.enabled === false) spokenProgress.stop()
+  }
+
+  return (
+    <section>
+      <h2>Spoken Progress</h2>
+      <p className="hint">
+        Reads Hermes&apos;s live progress lines (preambles) and a concise summary of the final reply out loud in normal text chat.
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          className={settings.enabled ? 'solid' : 'ghost'}
+          aria-pressed={settings.enabled}
+          onClick={() => update({ enabled: !settings.enabled })}
+        >
+          Spoken Progress: {settings.enabled ? 'On' : 'Off'}
+        </button>
+        <button
+          type="button"
+          className={settings.engine === 'local' ? 'solid' : 'ghost'}
+          aria-pressed={settings.engine === 'local'}
+          onClick={() => update({ engine: 'local' })}
+        >
+          Local / Edge Natural
+        </button>
+        <button
+          type="button"
+          className={settings.engine === 'gateway' ? 'solid' : 'ghost'}
+          aria-pressed={settings.engine === 'gateway'}
+          onClick={() => update({ engine: 'gateway' })}
+        >
+          Gateway TTS
+        </button>
+      </div>
+      <div className="spoken-settings-grid">
+        <label className="field">
+          <span>{settings.engine === 'gateway' ? 'Fallback local voice' : 'Voice'}</span>
+          <select
+            value={settings.voiceUri}
+            onChange={e => update({ voiceUri: e.target.value })}
+          >
+            <option value="">Auto (prefer Indonesian / English Natural)</option>
+            {voices.map(v => (
+              <option key={`${v.voiceURI}-${v.name}`} value={v.voiceURI}>
+                {v.name} ({v.lang}){v.localService ? ' · offline' : ' · online'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Speed ({settings.rate.toFixed(2)}×)</span>
+          <input
+            type="range"
+            min="0.75"
+            max="1.45"
+            step="0.05"
+            value={settings.rate}
+            onChange={e => update({ rate: Number(e.target.value) })}
+          />
+        </label>
+      </div>
+      <div className="row">
+        <button
+          type="button"
+          className="ghost"
+          disabled={testing}
+          onClick={async () => {
+            setTesting(true)
+            setNote('')
+            try {
+              const res = await spokenProgress.speakNow(
+                'Halo, aku lagi cek file dan jalanin test dulu ya, sebentar lagi beres.',
+                settings
+              )
+              if (res.fallback) {
+                setNote('Gateway TTS route not available on this server — played using Local voice.')
+              } else {
+                setNote(res.engineUsed === 'gateway' ? 'Played via Gateway TTS.' : 'Played via Local voice.')
+              }
+            } finally {
+              setTesting(false)
+            }
+          }}
+        >
+          {testing ? 'Speaking…' : 'Test voice'}
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            spokenProgress.stop()
+            setNote('')
+          }}
+        >
+          Stop
+        </button>
+      </div>
+      {note && <p className="hint">{note}</p>}
     </section>
   )
 }
