@@ -62,18 +62,28 @@ export function setSpokenProgressSettings(patch: Partial<SpokenProgressSettings>
 
 /**
  * Turn an assistant preamble or reply into clean, natural spoken text:
- * strips code blocks, tables, URLs, markdown syntax, file paths, and trims to
- * a concise 1–2 sentence summary so it sounds conversational.
+ * takes only the first non-empty line/paragraph (stopping at the first newline /
+ * Shift+Enter break so bullet lists, tables and config details below are skipped),
+ * then strips markdown, code, URLs, paths, CLI --flags and emoji/symbols.
  */
-export function cleanTextForSpeech(raw: string, maxChars = 240): string {
+export function cleanTextForSpeech(raw: string, maxChars = 600): string {
   if (!raw) return ''
-  let text = raw
-    // Remove fenced code blocks completely
-    .replace(/```[\s\S]*?```/g, ' ')
-    // Remove [MEDIA:...] tags
-    .replace(/\[MEDIA:[^\]]+\]/gi, ' ')
-    // Remove markdown tables
-    .replace(/^\s*\|.*\|\s*$/gm, ' ')
+  // Remove fenced code blocks, media directives and markdown tables first,
+  // then pick the first non-empty line (stops at the first Shift+Enter / newline).
+  const strippedBlocks = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[\s\S]*?```/g, '\n')
+    .replace(/\[MEDIA:[^\]]+\]/gi, '\n')
+    .replace(/^\s*\|.*\|\s*$/gm, '\n')
+
+  const firstLine = strippedBlocks
+    .split('\n')
+    .map(line => line.trim())
+    .find(line => line.length > 0) ?? ''
+
+  if (!firstLine) return ''
+
+  let text = firstLine
     // Replace markdown links [label](url) with label
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     // Remove bare URLs
@@ -100,12 +110,13 @@ export function cleanTextForSpeech(raw: string, maxChars = 240): string {
     .trim()
 
   if (!text) return ''
-  if (text.length <= maxChars) return text
-
-  // Prefer cutting cleanly at the first 1–2 sentence boundaries within maxChars
-  const slice = text.slice(0, maxChars)
+  // Safety cap only for unusually long single-line paragraphs; normal first-line
+  // replies are spoken whole without mid-sentence chopping.
+  const limit = Math.max(maxChars, 600)
+  if (text.length <= limit) return text
+  const slice = text.slice(0, limit)
   const sentenceEnd = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '))
-  if (sentenceEnd >= Math.floor(maxChars * 0.45)) {
+  if (sentenceEnd >= Math.floor(limit * 0.45)) {
     return slice.slice(0, sentenceEnd + 1).trim()
   }
   const lastSpace = slice.lastIndexOf(' ')
