@@ -590,7 +590,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [sending, setSending] = useState(false)
   const [sendActions, setSendActions] = useState<{ text: string; files: OutgoingAttachment[] } | null>(null)
   const [notice, setNotice] = useState('')
-  const [compress, setCompress] = useState<{ status: 'running' | 'done' | 'error'; started: number; message: string } | null>(null)
+  const [compress, setCompress] = useState<{ sessionId: string; status: 'running' | 'done' | 'error'; started: number; message: string } | null>(null)
+  const activeCompress = compress && compress.sessionId === snapshot.activeSessionId ? compress : null
   const [compressElapsed, setCompressElapsed] = useState(0)
   const sakugaOn = useSakugaEnabled()
   const [responseStyle, setResponseStyleState] = useState<ResponseStyle>(getResponseStyle)
@@ -712,14 +713,16 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
 
   async function triggerCompress() {
     if (compress?.status === 'running' || streaming) return
+    const targetSessionId = snapshot.activeSessionId
     setSessionInfo(null)
-    setCompress({ status: 'running', started: Date.now(), message: 'Summarizing older turns…' })
+    setCompress({ sessionId: targetSessionId, status: 'running', started: Date.now(), message: 'Summarizing older turns…' })
     setCompressElapsed(0)
     try {
       const summary = await window.icyteru.compress()
-      setCompress({ status: 'done', started: Date.now(), message: summary })
+      setCompress({ sessionId: targetSessionId, status: 'done', started: Date.now(), message: summary })
     } catch (error) {
       setCompress({
+        sessionId: targetSessionId,
         status: 'error',
         started: Date.now(),
         message: error instanceof Error ? error.message : 'Could not compress this session.'
@@ -1570,16 +1573,18 @@ useEffect(() => {
       }
 
       if (name === 'compress' || name === 'compact') {
+        const targetSessionId = snapshot.activeSessionId
         setDraftValue('')
         setSending(true)
         setNotice('')
-        setCompress({ status: 'running', started: Date.now(), message: '' })
+        setCompress({ sessionId: targetSessionId, status: 'running', started: Date.now(), message: '' })
         setCompressElapsed(0)
         try {
           const summary = await window.icyteru.compress()
-          setCompress({ status: 'done', started: Date.now(), message: summary })
+          setCompress({ sessionId: targetSessionId, status: 'done', started: Date.now(), message: summary })
         } catch (error) {
           setCompress({
+            sessionId: targetSessionId,
             status: 'error',
             started: Date.now(),
             message: error instanceof Error ? error.message : 'Compression failed.'
@@ -1834,27 +1839,27 @@ useEffect(() => {
             title={notice}
           />
         )}
-        {compress && (
-          <div className={`compress-bar ${compress.status}`} role="status" aria-live="polite">
+        {activeCompress && (
+          <div className={`compress-bar ${activeCompress.status}`} role="status" aria-live="polite">
             <div className="compress-head">
               <span className="compress-spinner" aria-hidden="true" />
               <span className="compress-label">
-                {compress.status === 'running'
+                {activeCompress.status === 'running'
                   ? (compressElapsed < 2 ? 'Preparing compression…' : compressElapsed < 8 ? 'Summarizing the conversation…' : 'Summarizing a long conversation…')
-                  : compress.status === 'done' ? 'Compression complete' : 'Compression failed'}
+                  : activeCompress.status === 'done' ? 'Compression complete' : 'Compression failed'}
               </span>
-              {compress.status === 'running' && <span className="compress-time">{compressElapsed}s</span>}
+              {activeCompress.status === 'running' && <span className="compress-time">{compressElapsed}s</span>}
             </div>
-            {sakugaOn && compress.status !== 'error' ? (
+            {sakugaOn && activeCompress.status !== 'error' ? (
               <SakugaProgressBar
-                value={compress.status === 'done' ? 1 : Math.min(0.92, 0.14 + (1 - Math.exp(-compressElapsed / 7)) * 0.78)}
+                value={activeCompress.status === 'done' ? 1 : Math.min(0.92, 0.14 + (1 - Math.exp(-compressElapsed / 7)) * 0.78)}
                 label="Compressing conversation"
                 doneLabel="Compressed ✓"
               />
             ) : (
-              compress.status === 'running' && <div className="compress-track"><span /></div>
+              activeCompress.status === 'running' && <div className="compress-track"><span /></div>
             )}
-            {compress.status !== 'running' && <p className="compress-message">{compress.message}</p>}
+            {activeCompress.status !== 'running' && <p className="compress-message">{activeCompress.message}</p>}
           </div>
         )}
 
