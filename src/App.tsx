@@ -441,7 +441,15 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
             )}
             {homeOpen && snapshot.screen !== 'settings' && (
-              <HomeScreen onBack={() => setHomeOpen(false)} />
+              <HomeScreen
+                snapshot={snapshot}
+                onBack={() => setHomeOpen(false)}
+                onOpenSession={(sid) => {
+                  setHomeOpen(false)
+                  setPhoneView('chat')
+                  void window.icyteru.openSession(sid)
+                }}
+              />
             )}
             {wikiOpen && !homeOpen && snapshot.screen !== 'settings' && (
               <MemoryWikiScreen

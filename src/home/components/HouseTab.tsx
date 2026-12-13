@@ -1,186 +1,192 @@
-import { useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { Snapshot } from '../../../shared/snapshot'
+import houseRoom from '../assets/house-room.webp'
 import {
-  ROOMS,
-  clamp,
-  roomById,
-  timeStr,
-  uid,
-  type IcyHomeState,
-  type RoomId,
-} from '../types'
-import PixelHouse from './PixelHouse'
+  dayPartFor,
+  houseBubbles,
+  useHouseState,
+  type HousePanelId,
+} from '../houseStore'
+import HousePanels from './HousePanels'
 
-const TALK_LINES = [
-  'All systems nominal! Ready whenever you want to chat.',
-  'I brewed some iced tea in the kitchen. Take a short break too, okay?',
-  'This cobalt capelet is super comfy, even indoors.',
-  'Want to write a quick diary entry or check your to-do list?',
-  'Tap any room in the house and I’ll walk right over!',
+const LEFT_BUTTONS: { id: HousePanelId; label: string; icon: string }[] = [
+  { id: 'sesi', label: 'Sesi', icon: 'M4 6h11M4 12h7M4 18h13M18 15l2 2 3-4' },
+  { id: 'jadwal', label: 'Jadwal', icon: 'M5 6h14M5 6v13h14V6M5 6l2-2h10l2 2M8 3v4M16 3v4M8 11h3M8 15h5' },
+  { id: 'berita', label: 'Berita', icon: 'M5 4h11v16H5zM16 8h3v10a2 2 0 0 1-2 2M8 8h5M8 12h5M8 16h3' },
+  { id: 'request', label: 'Kirim', icon: 'M21 3L10 14M21 3l-7 18-4-7-7-4z' },
 ]
 
-export default function HouseTab({
-  state,
-  setState,
+const RIGHT_BUTTONS: { id: HousePanelId; label: string; icon: string }[] = [
+  { id: 'cuaca', label: 'Cuaca', icon: 'M7 18a4 4 0 1 1 .6-7.96A5.5 5.5 0 0 1 18.3 12 3.5 3.5 0 0 1 17.5 18zM12 3v2M5.6 5.6l1.4 1.4M18.4 5.6L17 7' },
+  { id: 'hermes', label: 'Hermes', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5' },
+  { id: 'pengaturan', label: 'Tampilan', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1' },
+]
+
+function SideButton({
+  label,
+  icon,
+  active,
+  badge,
+  onClick,
 }: {
-  state: IcyHomeState
-  setState: Dispatch<SetStateAction<IcyHomeState>>
+  label: string
+  icon: string
+  active: boolean
+  badge?: number
+  onClick: () => void
 }) {
-  const [zoomed, setZoomed] = useState(false)
-  const [replyInput, setReplyInput] = useState('')
-  const currentRoom = roomById(state.room)
+  return (
+    <button
+      type="button"
+      className={`house-side-btn${active ? ' active' : ''}`}
+      onClick={onClick}
+    >
+      <span className="house-side-icon">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d={icon} />
+        </svg>
+        {badge != null && badge > 0 && <span className="house-badge">{badge}</span>}
+      </span>
+      <span className="house-side-label">{label}</span>
+    </button>
+  )
+}
 
-  function moveRoom(r: RoomId) {
-    const info = roomById(r)
-    setState(s => ({
-      ...s,
-      room: r,
-      dialogue: [
-        ...s.dialogue.slice(-14),
-        { id: uid('d'), speaker: 'Icy', text: `Moved to ${info.name} — ${info.doing}.`, time: timeStr() },
-      ],
-    }))
-  }
+export default function HouseTab({
+  snapshot,
+  onOpenSession,
+  onBackToChat,
+}: {
+  snapshot: Snapshot
+  onOpenSession: (id: string) => void
+  onBackToChat: () => void
+}) {
+  const [houseState, setHouseState] = useHouseState()
+  const [panel, setPanel] = useState<HousePanelId | null>(null)
+  const [now, setNow] = useState(() => new Date())
+  const [bubbleIdx, setBubbleIdx] = useState(0)
 
-  function giveSnack() {
-    if (state.coins < 2) return
-    setState(s => ({
-      ...s,
-      coins: s.coins - 2,
-      energy: clamp(s.energy + 18),
-      mood: clamp(s.mood + 10),
-      snacksGiven: s.snacksGiven + 1,
-      dialogue: [
-        ...s.dialogue.slice(-14),
-        { id: uid('d'), speaker: 'Icy', text: 'Yum! Energy recharged +18 and mood +10.', time: timeStr() },
-      ],
-    }))
-  }
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
 
-  function playTogether() {
-    if (state.energy < 10) return
-    setState(s => ({
-      ...s,
-      energy: clamp(s.energy - 10),
-      mood: clamp(s.mood + 16),
-      coins: s.coins + 3,
-      plays: s.plays + 1,
-      dialogue: [
-        ...s.dialogue.slice(-14),
-        { id: uid('d'), speaker: 'Icy', text: 'That was fun! Earned +3 coins and mood +16.', time: timeStr() },
-      ],
-    }))
-  }
+  const part = dayPartFor(now)
+  useEffect(() => {
+    setBubbleIdx(0)
+  }, [part])
 
-  function talkToIcy() {
-    const line = TALK_LINES[Math.floor(Math.random() * TALK_LINES.length)]
-    setState(s => ({
-      ...s,
-      mood: clamp(s.mood + 4),
-      dialogue: [
-        ...s.dialogue.slice(-14),
-        { id: uid('d'), speaker: 'Icy', text: line, time: timeStr() },
-      ],
-    }))
-  }
+  const runningCount = useMemo(
+    () => snapshot.sessions.filter((s) => s.running).length,
+    [snapshot.sessions],
+  )
 
-  function sendChat() {
-    const clean = replyInput.trim()
-    if (!clean) return
-    const reply = TALK_LINES[clean.length % TALK_LINES.length]
-    setReplyInput('')
-    setState(s => ({
-      ...s,
-      mood: clamp(s.mood + 5),
-      dialogue: [
-        ...s.dialogue.slice(-12),
-        { id: uid('u'), speaker: 'You', text: clean, time: timeStr() },
-        { id: uid('d'), speaker: 'Icy', text: reply, time: timeStr() },
-      ],
-    }))
-  }
+  const messages = useMemo(() => {
+    const base = houseBubbles[part]
+    if (runningCount > 0) {
+      return [
+        `Ada ${runningCount} sesi Hermes sedang berjalan — tap Sesi untuk memantau ~`,
+        ...base,
+      ]
+    }
+    return base
+  }, [part, runningCount])
+
+  const bubble = messages[bubbleIdx % messages.length]
+
+  const clock = useMemo(() => {
+    const hh = String(now.getHours()).padStart(2, '0')
+    const mm = String(now.getMinutes()).padStart(2, '0')
+    const ss = String(now.getSeconds()).padStart(2, '0')
+    const date = now.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+    return { hh, mm, ss, date }
+  }, [now])
 
   return (
-    <>
-      {state.dailyGranted && (
-        <div className="banner">
-          Daily refresh bonus: +10 coins &amp; +25 energy granted!
-        </div>
-      )}
-
-      <PixelHouse
-        room={state.room}
-        outfitId={state.outfitId}
-        zoomed={zoomed}
-        onSelectRoom={moveRoom}
-        onToggleZoom={() => setZoomed(z => !z)}
-      />
-
-      <div className="card">
-        <div className="right-now-label">RIGHT NOW</div>
-        <div className="right-now-title">Icy is in the {currentRoom.name}</div>
-        <p className="muted">Currently {currentRoom.doing}.</p>
-
-        <div className="meter">
-          <span>Energy</span>
-          <div className="meter-bar"><div className="meter-fill" style={{ width: `${state.energy}%`, background: '#38bdf8' }} /></div>
-          <strong>{state.energy}%</strong>
-        </div>
-        <div className="meter">
-          <span>Mood</span>
-          <div className="meter-bar"><div className="meter-fill" style={{ width: `${state.mood}%`, background: '#ffd76a' }} /></div>
-          <strong>{state.mood}%</strong>
-        </div>
-
-        <div className="actions" style={{ marginTop: 12 }}>
-          <button className="btn small" type="button" disabled={state.coins < 2} onClick={giveSnack}>
-            🍰 Snack (-2 coins)
-          </button>
-          <button className="btn small" type="button" disabled={state.energy < 10} onClick={playTogether}>
-            🎮 Play (+3 coins)
-          </button>
-          <button className="btn small" type="button" onClick={talkToIcy}>
-            💬 Talk
-          </button>
-          <button className="btn small" type="button" onClick={() => setZoomed(z => !z)}>
-            {zoomed ? '🏠 Full House' : '🔍 Zoom Room'}
-          </button>
-        </div>
-
-        <div className="dialogue">
-          {state.dialogue.map(d => (
-            <p key={d.id}>
-              <strong className={d.speaker === 'Icy' ? 'icy-name' : 'you-name'}>{d.speaker}</strong>{' '}
-              <span className="muted">[{d.time}]</span>: {d.text}
-            </p>
-          ))}
-        </div>
-        <div className="row">
-          <input
-            value={replyInput}
-            onChange={e => setReplyInput(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') sendChat() }}
-            placeholder="Say something to Icy…"
-          />
-          <button className="btn small" type="button" onClick={sendChat}>Send</button>
-        </div>
+    <div className="house-stage-shell" data-house-accent={houseState.settings.accent}>
+      <div className={`house-bg${houseState.settings.animation ? ' house-bg-animated' : ''}`}>
+        <img src={houseRoom} alt="Kamar Ineffa" />
       </div>
 
-      <div className="card">
-        <h3>Rooms</h3>
-        <div className="rooms-grid">
-          {ROOMS.map(r => (
+      <div className="house-clock-card">
+        <div className="house-clock-row">
+          <div className="house-clock-time">
+            {clock.hh}:{clock.mm}
+            <span className="house-clock-sec">{clock.ss}</span>
+          </div>
+          {houseState.weather && (
             <button
-              key={r.id}
               type="button"
-              className={`room-btn${state.room === r.id ? ' active' : ''}`}
-              onClick={() => moveRoom(r.id)}
+              className="house-clock-weather"
+              onClick={() => setPanel('cuaca')}
+              title={houseState.weather.place}
             >
-              <strong>{r.floor}F · {r.name}</strong>
-              <small>{r.desc}</small>
+              {houseState.weather.temp}°
             </button>
-          ))}
+          )}
         </div>
+        <div className="house-clock-date">{clock.date}</div>
       </div>
-    </>
+
+      <button
+        type="button"
+        className="house-bubble"
+        onClick={() => setBubbleIdx((i) => i + 1)}
+        title="Tap untuk ganti pesan"
+      >
+        {bubble}
+        <span className="house-bubble-tail" aria-hidden="true" />
+      </button>
+
+      <nav className="house-side house-side-left" aria-label="Menu kiri">
+        {LEFT_BUTTONS.map((b) => (
+          <SideButton
+            key={b.id}
+            label={b.label}
+            icon={b.icon}
+            active={panel === b.id}
+            badge={b.id === 'sesi' ? runningCount : undefined}
+            onClick={() => setPanel(panel === b.id ? null : b.id)}
+          />
+        ))}
+      </nav>
+
+      <nav className="house-side house-side-right" aria-label="Menu kanan">
+        {RIGHT_BUTTONS.map((b) => (
+          <SideButton
+            key={b.id}
+            label={b.label}
+            icon={b.icon}
+            active={panel === b.id}
+            onClick={() => setPanel(panel === b.id ? null : b.id)}
+          />
+        ))}
+      </nav>
+
+      {panel && (
+        <HousePanels
+          panel={panel}
+          state={houseState}
+          setState={setHouseState}
+          snapshot={snapshot}
+          onClose={() => setPanel(null)}
+          onOpenSession={onOpenSession}
+          onBackToChat={onBackToChat}
+        />
+      )}
+    </div>
   )
 }

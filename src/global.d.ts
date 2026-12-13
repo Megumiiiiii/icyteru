@@ -89,3 +89,8 @@ declare global {
 }
 
 export {}
+
+declare module '*.webp' {
+  const src: string
+  export default src
+}
