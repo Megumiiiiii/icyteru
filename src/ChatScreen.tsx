@@ -2884,7 +2884,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
               return todos.length > 0 ? <div className="tool-todo-standalone"><TodoChecklist todos={todos} /></div> : null
             })()}
             {(() => {
-              const turnSubagents = extractTurnSubagents(turnTools, isLiveTurn ? liveSubagents : [])
+              const turnSubagents = extractTurnSubagents(turnTools, liveSubagents)
               if (!turnSubagents.length) return null
               // Show the card while the children work too: hiding it until every task finished
               // left the turn with no sign that work was delegated at all.

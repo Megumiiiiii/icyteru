@@ -210,7 +210,10 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
     }
   }
 
-  // Merge live SubagentProgress data onto matching records (or append unmatched live children)
+  // Merge live SubagentProgress data onto matching records; only append unmatched live
+  // children onto a turn that actually owns a running delegate_task (never bleed them
+  // onto unrelated turns that are just running normal tools).
+  const hasRunningDelegate = turnTools.some(t => isDelegateTool(t) && t.status === 'running')
   for (const live of liveSubagents) {
     const liveRunning = !isTerminalSubagentStatus(live.status)
     const liveKey = normalizeGoalKey(live.goal)
@@ -234,7 +237,7 @@ export function extractTurnSubagents(turnTools: ToolCall[], liveSubagents: Subag
       if (live.inputTokens) match.inputTokens = live.inputTokens
       if (live.outputTokens) match.outputTokens = live.outputTokens
       if (live.apiCalls) match.apiCalls = live.apiCalls
-    } else {
+    } else if (hasRunningDelegate) {
       records.push({
         id: live.childSessionId || live.id,
         goal: live.goal || 'Subagent',
