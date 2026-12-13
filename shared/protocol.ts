@@ -377,12 +377,33 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
   }
   const next = cloneTranscriptTail(transcript)
   if (type === 'message.delta' || type === 'message.interim') {
+    const incomingText = typeof payload.text === 'string' ? payload.text : null
+    // After a preamble completes (`message.complete` sets pending=false) and the next tool
+    // starts a fresh assistant bubble, the gateway can echo that same preamble via
+    // `message.interim` (or a full-text delta). Skip it so the bubble and Spoken Progress
+    // do not duplicate the previous message verbatim while streaming.
+    if (incomingText && incomingText.trim()) {
+      const lastMsg = next.messages[next.messages.length - 1]
+      const prevAssistant = lastMsg && lastMsg.role === 'assistant' && lastMsg.pending
+        ? next.messages[next.messages.length - 2]
+        : lastMsg
+      const currentIsEmpty = !(lastMsg && lastMsg.role === 'assistant' && lastMsg.pending && lastMsg.text.trim())
+      if (
+        currentIsEmpty
+        && prevAssistant?.role === 'assistant'
+        && !prevAssistant.pending
+        && prevAssistant.text.trim() === incomingText.trim()
+      ) {
+        next.streaming = true
+        return next
+      }
+    }
     const message = ensureAssistant(next)
     const key = segmentKey(
       typeof payload.turn_id === 'string' ? payload.turn_id : null,
       typeof payload.segment === 'number' ? payload.segment : type === 'message.interim' ? 1000 : 0
     )
-    writeSegment(message, key, typeof payload.text === 'string' ? payload.text : null, numberOrNull(payload.offset))
+    writeSegment(message, key, incomingText, numberOrNull(payload.offset))
     next.streaming = true
     return next
   }

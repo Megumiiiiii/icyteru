@@ -746,3 +746,19 @@ test('message.complete without streamed preamble keeps pre-answer tools above th
   transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Final answer here.' } })
   assert.equal(transcript.messages[0].tools[0].textOffset, 0)
 })
+
+test('a replayed preamble on message.interim does not duplicate the previous assistant bubble', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 't1', name: 'manage_connections' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 't1', name: 'manage_connections', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Pulih — sudah terverifikasi.' } })
+  // Next tool in the same turn opens a fresh pending assistant bubble; gateway echoes the same preamble.
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 't2', name: 'cronjob_manage' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.interim', payload: { text: 'Pulih — sudah terverifikasi.' } })
+  assert.equal(transcript.messages.length, 2)
+  assert.equal(transcript.messages[0].text, 'Pulih — sudah terverifikasi.')
+  assert.equal(transcript.messages[1].text, '')
+  // A genuinely new text still writes normally.
+  transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { text: 'Cron selesai dijalankan.', offset: 0 } })
+  assert.equal(transcript.messages[1].text, 'Cron selesai dijalankan.')
+})
