@@ -2500,6 +2500,42 @@ export class HermesClient {
       : 'Fallback models cleared on Hermes.'
   }
 
+  /** Active scheduled cron jobs on the connected Hermes profile. */
+  async listCronJobs(): Promise<Array<{
+    id: string
+    name: string
+    schedule: string
+    nextRunAt: string | null
+    lastStatus: string | null
+    enabled: boolean
+    state: string
+  }>> {
+    try {
+      const profile = encodeURIComponent(this.activeProfile || 'default')
+      const raw = await this.getJson(`/api/cron/jobs?profile=${profile}`)
+      const rec = asRecord(raw)
+      const rows = Array.isArray(raw) ? raw : (Array.isArray(rec.jobs) ? rec.jobs : [])
+      return rows.flatMap((entry) => {
+        const row = asRecord(entry)
+        const id = String(row.job_id || row.id || '').trim()
+        if (!id) return []
+        const enabled = row.enabled !== false
+        const state = String(row.state || (enabled ? 'scheduled' : 'paused')).trim()
+        return [{
+          id,
+          name: String(row.name || id).trim(),
+          schedule: String(row.schedule_display || row.schedule || '').trim(),
+          nextRunAt: typeof row.next_run_at === 'string' ? row.next_run_at : null,
+          lastStatus: typeof row.last_status === 'string' ? row.last_status : null,
+          enabled,
+          state,
+        }]
+      })
+    } catch {
+      return []
+    }
+  }
+
   /** The gateway's own background-process registry for this session.
    *  null when the gateway does not serve process.list (older build), so the
    *  caller can keep its tool-call heuristic instead of showing an empty card. */

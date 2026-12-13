@@ -554,6 +554,7 @@ export function installWebHost(): void {
     setModel: (model: string, provider: string, confirm = false) => client.setModel(model, provider, confirm),
     setReasoningVisible: (enabled: boolean) => client.setReasoningVisible(enabled),
     listProcesses: () => client.listProcesses(),
+    listCronJobs: () => client.listCronJobs(),
     setFallbackModels: (entries: FallbackModelEntry[]) => client.setFallbackModels(entries),
     setSessionModel: (model: string, provider: string, confirm = false) => client.setSessionModel(model, provider, confirm),
     cancelSessionModel: () => client.cancelSessionModel(),

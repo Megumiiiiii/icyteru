@@ -642,6 +642,7 @@ export function installPreview(shot: string): void {
     setGlobalReasoning: () => Promise.resolve('Global reasoning set in preview.'),
     setReasoningVisible: () => Promise.resolve(),
     listProcesses: () => Promise.resolve(null),
+    listCronJobs: () => Promise.resolve([]),
     selectProfile: () => Promise.resolve(),
     setPinned: () => Promise.resolve(),
     setProfileHidden: () => Promise.resolve(),

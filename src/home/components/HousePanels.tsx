@@ -114,7 +114,6 @@ export default function HousePanels({
             <SchedulePanel
               state={state}
               setState={setState}
-              onAskCron={() => sendToHermes('Tampilkan daftar cron job yang aktif sekarang.', false)}
             />
           )}
 
@@ -278,19 +277,54 @@ function SessionsPanel({
   )
 }
 
-/* ── Jadwal + Hermes Cron ─────────────────────────────────────────────────── */
+/* ── Jadwal + Cron Aktif Hermes ───────────────────────────────────────────── */
+
+function formatCronNext(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+}
 
 function SchedulePanel({
   state,
   setState,
-  onAskCron,
 }: {
   state: HouseState
   setState: SetHouseState
-  onAskCron: () => void
 }) {
   const [title, setTitle] = useState('')
   const [time, setTime] = useState('')
+  const [crons, setCrons] = useState<
+    Array<{ id: string; name: string; schedule: string; nextRunAt: string | null; lastStatus: string | null }>
+  >([])
+  const [loadingCrons, setLoadingCrons] = useState(true)
+
+  useEffect(() => {
+    let alive = true
+    const loader = window.icyteru.listCronJobs
+    if (!loader) {
+      setLoadingCrons(false)
+      return
+    }
+    loader()
+      .then((rows) => {
+        if (!alive) return
+        const active = rows
+          .filter((r) => r.enabled && r.state !== 'paused' && r.state !== 'completed')
+          .sort((a, b) => (a.nextRunAt || 'z').localeCompare(b.nextRunAt || 'z'))
+        setCrons(active)
+      })
+      .catch(() => {
+        if (alive) setCrons([])
+      })
+      .finally(() => {
+        if (alive) setLoadingCrons(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   function add(e: FormEvent) {
     e.preventDefault()
@@ -306,57 +340,83 @@ function SchedulePanel({
 
   return (
     <div className="house-stack">
-      <div className="house-meta-bar">
-        <span>Checklist pribadi &amp; cron Hermes</span>
-        <button className="house-btn small ghost" type="button" onClick={onAskCron}>
-          Cek Cron Hermes
-        </button>
+      <div className="house-subblock">
+        <p className="house-subblock-title">
+          Cron Aktif Hermes {!loadingCrons ? `(${crons.length})` : ''}
+        </p>
+        {loadingCrons ? (
+          <p className="house-hint">Memuat cron aktif…</p>
+        ) : crons.length === 0 ? (
+          <p className="house-hint">Tidak ada cron aktif di profil ini.</p>
+        ) : (
+          <ul className="house-list">
+            {crons.map((c) => {
+              const nextTime = formatCronNext(c.nextRunAt)
+              return (
+                <li key={c.id} className="house-row-static">
+                  <span className="house-dot running" aria-hidden="true" />
+                  <span className="house-list-main">
+                    <span className="house-list-title">{c.name}</span>
+                    <span className="house-list-sub">
+                      {c.schedule || 'terjadwal'}
+                      {nextTime ? ` · next ${nextTime}` : ''}
+                      {c.lastStatus ? ` · ${c.lastStatus}` : ''}
+                    </span>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </div>
 
-      {state.schedule.length === 0 ? (
-        <div className="house-empty">
-          <p className="house-empty-title">Belum ada jadwal hari ini</p>
-          <p className="house-empty-hint">Tambahkan agenda cepat di bawah, atau cek cron terjadwal lewat Hermes.</p>
-        </div>
-      ) : (
-        <ul className="house-list">
-          {state.schedule.map((item) => (
-            <li key={item.id} className="house-row-static">
-              <label className="house-check">
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() =>
+      <div className="house-subblock">
+        <p className="house-subblock-title">Agenda Pribadi</p>
+        {state.schedule.length === 0 ? (
+          <div className="house-empty">
+            <p className="house-empty-title">Belum ada agenda pribadi</p>
+            <p className="house-empty-hint">Tambahkan catatan atau jadwal cepat di bawah.</p>
+          </div>
+        ) : (
+          <ul className="house-list">
+            {state.schedule.map((item) => (
+              <li key={item.id} className="house-row-static">
+                <label className="house-check">
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    onChange={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        schedule: prev.schedule.map((s) =>
+                          s.id === item.id ? { ...s, done: !s.done } : s,
+                        ),
+                      }))
+                    }
+                  />
+                  <span className={item.done ? 'is-done' : ''}>
+                    {item.time && <strong>{item.time} · </strong>}
+                    {item.title}
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  className="house-del"
+                  aria-label={`Hapus ${item.title}`}
+                  onClick={() =>
                     setState((prev) => ({
                       ...prev,
-                      schedule: prev.schedule.map((s) =>
-                        s.id === item.id ? { ...s, done: !s.done } : s,
-                      ),
+                      schedule: prev.schedule.filter((s) => s.id !== item.id),
                     }))
                   }
-                />
-                <span className={item.done ? 'is-done' : ''}>
-                  {item.time && <strong>{item.time} · </strong>}
-                  {item.title}
-                </span>
-              </label>
-              <button
-                type="button"
-                className="house-del"
-                aria-label={`Hapus ${item.title}`}
-                onClick={() =>
-                  setState((prev) => ({
-                    ...prev,
-                    schedule: prev.schedule.filter((s) => s.id !== item.id),
-                  }))
-                }
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <form className="house-form" onSubmit={add}>
         <input
@@ -396,10 +456,38 @@ interface CryptoCompareNewsItem {
   source?: string
 }
 
-async function fetchTopicNews(): Promise<HouseState['news']> {
+const GATEWAY_NEWS_FILE = '/home/ubuntu/.hermes/cache/icyteru-media/house-news.json'
+const GATEWAY_WEATHER_FILE = '/home/ubuntu/.hermes/cache/icyteru-media/house-weather.json'
+
+async function readGatewayJson<T>(filePath: string): Promise<T | null> {
+  try {
+    const dataUrl = await window.icyteru.mediaData(filePath)
+    if (!dataUrl || !dataUrl.includes(',')) return null
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+    const bin = atob(base64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+    const text = new TextDecoder('utf-8').decode(bytes)
+    return JSON.parse(text) as T
+  } catch {
+    return null
+  }
+}
+
+async function fetchTopicNews(): Promise<{ items: HouseState['news']; updatedAt: string }> {
+  // Primary: server-side cron feed (updated every 6h on VPS — zero CORS/CSP issues).
+  const cached = await readGatewayJson<{ updatedAt?: string; items?: HouseState['news'] }>(GATEWAY_NEWS_FILE)
+  if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
+    return {
+      items: cached.items,
+      updatedAt: cached.updatedAt || new Date().toISOString(),
+    }
+  }
+
+  // Fallback: direct client fetch if running outside the VPS gateway.
   const [aiRes, hnRes, cryptoRes] = await Promise.allSettled([
     fetch(
-      'https://hn.algolia.com/api/v1/search_by_date?query=AI%20OR%20LLM%20OR%20Gemini%20OR%20Claude%20OR%20OpenAI&tags=story&numericFilters=points%3E20&hitsPerPage=6',
+      'https://hn.algolia.com/api/v1/search_by_date?query=AI&tags=story&numericFilters=points%3E15&hitsPerPage=6',
     ).then((r) => (r.ok ? r.json() : null)),
     fetch('https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6').then((r) =>
       r.ok ? r.json() : null,
@@ -457,8 +545,8 @@ async function fetchTopicNews(): Promise<HouseState['news']> {
     }
   }
 
-  if (!items.length) throw new Error('Semua sumber berita gagal dihubungi')
-  return items
+  if (!items.length) throw new Error('Feed berita belum tersedia dari gateway maupun browser')
+  return { items, updatedAt: new Date().toISOString() }
 }
 
 function NewsPanel({
@@ -478,14 +566,19 @@ function NewsPanel({
     setLoading(true)
     setError(null)
     try {
-      const items = await fetchTopicNews()
-      setState((prev) => ({ ...prev, news: items, newsUpdatedAt: new Date().toISOString() }))
+      const { items, updatedAt } = await fetchTopicNews()
+      setState((prev) => ({ ...prev, news: items, newsUpdatedAt: updatedAt }))
     } catch (err) {
       setError(err instanceof Error ? `Gagal ambil berita: ${err.message}` : 'Gagal ambil berita.')
     } finally {
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const filtered = topic === 'all'
     ? state.news
@@ -763,8 +856,30 @@ function WeatherPanel({
   }
 
   useEffect(() => {
-    if (!state.weather && state.settings.city.trim()) {
-      void loadByCity(state.settings.city)
+    let alive = true
+    readGatewayJson<HouseWeatherData>(GATEWAY_WEATHER_FILE)
+      .then((gw) => {
+        if (!alive) return
+        if (gw && typeof gw.temp === 'number') {
+          setState((prev) => ({
+            ...prev,
+            weather: gw,
+            settings: {
+              ...prev.settings,
+              city: prev.settings.city === 'Jakarta' ? gw.place : prev.settings.city,
+            },
+          }))
+        } else if (!state.weather && state.settings.city.trim()) {
+          void loadByCity(state.settings.city)
+        }
+      })
+      .catch(() => {
+        if (alive && !state.weather && state.settings.city.trim()) {
+          void loadByCity(state.settings.city)
+        }
+      })
+    return () => {
+      alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

@@ -64,6 +64,7 @@ declare global {
       setGlobalReasoning: (value: string) => Promise<string>
       setReasoningVisible: (enabled: boolean) => Promise<void>
       listProcesses: () => Promise<Array<{ id: string; label: string; status: 'running' | 'done' | 'failed'; exitCode?: number | null; rawStatus?: string; detail?: string; pid?: number; startedAt?: number }> | null>
+      listCronJobs?: () => Promise<Array<{ id: string; name: string; schedule: string; nextRunAt: string | null; lastStatus: string | null; enabled: boolean; state: string }>>
       selectProfile: (gatewayId: string, name: string) => Promise<void>
       setPinned: (gatewayId: string, name: string, pinned: boolean) => Promise<void>
       setProfileHidden: (gatewayId: string, name: string, hidden: boolean) => Promise<void>
