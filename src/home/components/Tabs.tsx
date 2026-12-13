@@ -337,9 +337,9 @@ export function CheckinTab({ state, setState }: Props) {
   return (
     <div className="card">
       <h3>Daily Check-in</h3>
-      <p className="muted">Total check-ins: <strong>{state.checkins.length}</strong> days. Checking in grants +2 coins.</p>
+      <p className="muted">Total check-ins: <strong>{state.checkins.length}</strong> days.</p>
       <button className="btn small" type="button" disabled={checkedToday} onClick={checkIn}>
-        {checkedToday ? '✓ Checked in today' : '📅 Check in now (+2 coins)'}
+        {checkedToday ? '✓ Checked in today' : 'Check in now'}
       </button>
       <div className="chips" style={{ marginTop: 12 }}>
         {state.checkins.slice(0, 30).map(d => (

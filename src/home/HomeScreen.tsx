@@ -4,14 +4,13 @@ import { clearAllIcyHome, useIcyHomeState } from './store'
 import { emptyState, sampleState, timeLabel, timeOfDayFor, timeStr, type HomeTabId, type IcyHomeState } from './types'
 import HouseTab from './components/HouseTab'
 import TetrisTab from './components/TetrisTab'
-import { DiaryTab, FeedTab, ListsTab, TravelTab, WalletTab, WorksTab } from './components/Tabs'
+import { DiaryTab, FeedTab, ListsTab, TravelTab, WorksTab } from './components/Tabs'
 import './home.css'
 
 const TABS: ReadonlyArray<{ id: HomeTabId; label: string }> = [
   { id: 'house', label: 'House' },
   { id: 'diary', label: 'Diary' },
   { id: 'feed', label: 'Feed' },
-  { id: 'wallet', label: 'Wallet' },
   { id: 'lists', label: 'Lists' },
   { id: 'works', label: 'Works' },
   { id: 'travel', label: 'Travel' },
@@ -59,7 +58,6 @@ export function HomeScreen({
           <span className={`pill${runningCount > 0 ? ' live' : ''}`}>
             ● {runningCount > 0 ? `${runningCount} aktif` : `${timeStr(now)} ${timeLabel(tod)}`}
           </span>
-          {tab !== 'house' && <span className="pill gold">{state.coins} coins</span>}
         </div>
       </header>
 
@@ -78,7 +76,6 @@ export function HomeScreen({
               <main>
                 {tab === 'diary' && <DiaryTab state={state} setState={setState} />}
                 {tab === 'feed' && <FeedTab state={state} setState={setState} />}
-                {tab === 'wallet' && <WalletTab state={state} setState={setState} />}
                 {tab === 'lists' && <ListsTab state={state} setState={setState} />}
                 {tab === 'works' && <WorksTab state={state} setState={setState} />}
                 {tab === 'travel' && <TravelTab state={state} setState={setState} />}

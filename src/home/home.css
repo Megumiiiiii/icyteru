@@ -99,20 +99,22 @@
 
 .house-stage-shell {
   --house-accent: #38bdf8;
-  --house-glass-bg: color-mix(in srgb, var(--panel) 72%, transparent);
-  --house-glass-strong: color-mix(in srgb, var(--surface) 82%, transparent);
-  --house-glass-border: color-mix(in srgb, var(--line) 90%, rgba(255, 255, 255, 0.25));
+  --house-glass-bg: color-mix(in srgb, var(--panel) 70%, color-mix(in srgb, var(--house-accent) 12%, transparent));
+  --house-glass-strong: color-mix(in srgb, var(--surface) 80%, color-mix(in srgb, var(--house-accent) 14%, transparent));
+  --house-glass-border: color-mix(in srgb, var(--house-accent) 42%, var(--line));
   --house-glass-blur: var(--panel-blur, 18px);
+  accent-color: var(--house-accent);
   position: relative;
   width: 100%;
   max-width: 560px;
   height: 100%;
   border-radius: 24px;
   overflow: hidden;
-  border: 1px solid var(--house-glass-border);
+  border: 1.5px solid var(--house-glass-border);
   box-shadow:
     0 20px 50px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    0 0 28px color-mix(in srgb, var(--house-accent) 20%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
   background: color-mix(in srgb, var(--panel) 60%, #0d1026);
 }
 
@@ -332,11 +334,11 @@
   border: 1px solid var(--house-glass-border);
   backdrop-filter: blur(var(--house-glass-blur)) saturate(1.55);
   -webkit-backdrop-filter: blur(var(--house-glass-blur)) saturate(1.55);
-  color: var(--ink);
+  color: color-mix(in srgb, var(--house-accent) 45%, var(--ink));
   box-shadow:
     0 6px 20px rgba(5, 8, 28, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .house-side-icon svg {
   width: 23px;
@@ -417,6 +419,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 700;
+  color: color-mix(in srgb, var(--house-accent) 45%, var(--ink));
 }
 .house-sheet-close {
   width: 30px;
@@ -775,8 +778,8 @@
 :root[data-theme="liquid-light"] .house-stage-shell,
 :root[data-theme="transparent"] .house-stage-shell {
   --house-glass-blur: 22px;
-  --house-glass-bg: var(--glass, var(--panel));
-  --house-glass-strong: var(--surface);
+  --house-glass-bg: color-mix(in srgb, var(--glass, var(--panel)) 84%, color-mix(in srgb, var(--house-accent) 16%, transparent));
+  --house-glass-strong: color-mix(in srgb, var(--surface) 84%, color-mix(in srgb, var(--house-accent) 16%, transparent));
 }
 :root[data-theme="liquid-dark"] .icy-home-pixel .card,
 :root[data-theme="liquid-light"] .icy-home-pixel .card,

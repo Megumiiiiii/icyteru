@@ -1,6 +1,6 @@
 export type RoomId = 'bedroom' | 'bathroom' | 'living' | 'kitchen' | 'study' | 'garden'
 export type TimeOfDay = 'morning' | 'afternoon' | 'evening' | 'night' | 'late'
-export type HomeTabId = 'house' | 'diary' | 'feed' | 'wallet' | 'lists' | 'works' | 'travel' | 'tetris'
+export type HomeTabId = 'house' | 'diary' | 'feed' | 'lists' | 'works' | 'travel' | 'tetris'
 
 export interface Outfit {
   id: string
