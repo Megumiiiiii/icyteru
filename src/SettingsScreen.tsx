@@ -842,6 +842,46 @@ function SpokenProgressCard() {
           Gateway TTS
         </button>
       </div>
+      {settings.engine === 'gateway' && (
+        <div className="spoken-settings-grid">
+          <label className="field">
+            <span>Gateway TTS provider</span>
+            <select
+              value={settings.gatewayProvider}
+              onChange={e => update({ gatewayProvider: e.target.value })}
+            >
+              <option value="">Auto (gateway config.yaml)</option>
+              <option value="fish-audio">Fish Audio (fish-audio)</option>
+              <option value="elevenlabs">ElevenLabs (elevenlabs)</option>
+              <option value="openai">OpenAI (openai)</option>
+              <option value="edge">Edge TTS (edge)</option>
+              <option value="xai">xAI (xai)</option>
+              <option value="minimax">MiniMax (minimax)</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Voice ID (opsional)</span>
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                settings.gatewayProvider === 'fish-audio'
+                  ? 'Fish Audio reference ID (kosong = default)'
+                  : settings.gatewayProvider === 'elevenlabs'
+                    ? 'ElevenLabs voice ID (kosong = default)'
+                    : settings.gatewayProvider === 'openai'
+                      ? 'alloy, nova, shimmer…'
+                      : settings.gatewayProvider === 'edge'
+                        ? 'id-ID-GadisNeural…'
+                        : 'Voice / reference ID (kosong = default)'
+              }
+              value={settings.gatewayVoiceId}
+              onChange={e => update({ gatewayVoiceId: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
       <div className="spoken-settings-grid">
         <label className="field">
           <span>{settings.engine === 'gateway' ? 'Fallback local voice' : 'Voice'}</span>

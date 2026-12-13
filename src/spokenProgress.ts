@@ -5,6 +5,10 @@ export interface SpokenProgressSettings {
   engine: SpokenEngine
   voiceUri: string
   rate: number
+  /** Optional gateway TTS provider override (e.g. 'fish-audio', 'elevenlabs', 'openai', 'edge'). Empty = gateway config.yaml default. */
+  gatewayProvider: string
+  /** Optional gateway TTS voice / reference ID override (e.g. Fish Audio reference ID, ElevenLabs voice_id, OpenAI/Edge voice). */
+  gatewayVoiceId: string
 }
 
 const STORAGE_KEY = 'icyteru.spoken-progress.v1'
@@ -15,6 +19,8 @@ const DEFAULT_SETTINGS: SpokenProgressSettings = {
   engine: 'local',
   voiceUri: '',
   rate: 1.05,
+  gatewayProvider: '',
+  gatewayVoiceId: '',
 }
 
 export function getSpokenProgressSettings(): SpokenProgressSettings {
@@ -30,6 +36,8 @@ export function getSpokenProgressSettings(): SpokenProgressSettings {
       rate: typeof parsed.rate === 'number' && Number.isFinite(parsed.rate)
         ? Math.min(1.5, Math.max(0.7, parsed.rate))
         : DEFAULT_SETTINGS.rate,
+      gatewayProvider: typeof parsed.gatewayProvider === 'string' ? parsed.gatewayProvider.trim() : '',
+      gatewayVoiceId: typeof parsed.gatewayVoiceId === 'string' ? parsed.gatewayVoiceId.trim() : '',
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -191,7 +199,11 @@ class SpokenProgressPlayer {
   ): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
     if (settings.engine === 'gateway' && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {
       try {
-        const audioUrl = await window.icyteru.synthesizeSpeech(text)
+        const audioUrl = await window.icyteru.synthesizeSpeech(text, {
+          provider: settings.gatewayProvider || undefined,
+          voiceId: settings.gatewayVoiceId || undefined,
+          speed: settings.rate,
+        })
         if (gen !== this.generation) return { engineUsed: 'gateway' }
         if (audioUrl) {
           await this.playAudioUrl(audioUrl, settings.rate, gen)

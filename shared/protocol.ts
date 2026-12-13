@@ -167,6 +167,9 @@ export interface TranscriptMessage {
 export interface Transcript {
   messages: TranscriptMessage[]
   streaming: boolean
+  /** Live gateway kaomoji/status text from `thinking.delta` (e.g. "(´_`) mulling..."),
+   *  kept separate from model `reasoningSteps` so it never pollutes Thought blocks. */
+  thinkingStatus?: string
 }
 
 export function orderedParts(message: TranscriptMessage) {
@@ -321,7 +324,8 @@ function cloneMessage(message: TranscriptMessage): TranscriptMessage {
 export function cloneTranscript(transcript: Transcript): Transcript {
   return {
     messages: transcript.messages.map(cloneMessage),
-    streaming: transcript.streaming
+    streaming: transcript.streaming,
+    ...(transcript.thinkingStatus ? { thinkingStatus: transcript.thinkingStatus } : {})
   }
 }
 
@@ -333,7 +337,11 @@ function cloneTranscriptTail(transcript: Transcript): Transcript {
   if (lastIndex >= 0 && messages[lastIndex].role === 'assistant') {
     messages[lastIndex] = cloneMessage(messages[lastIndex])
   }
-  return { messages, streaming: transcript.streaming }
+  return {
+    messages,
+    streaming: transcript.streaming,
+    ...(transcript.thinkingStatus ? { thinkingStatus: transcript.thinkingStatus } : {})
+  }
 }
 
 function writeSegment(message: TranscriptMessage, key: string, text: string | null | undefined, offset?: number | null): void {
@@ -378,7 +386,20 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
     next.streaming = true
     return next
   }
-  if (type === 'reasoning.delta' || type === 'thinking.delta' || type === 'reasoning.complete' || type === 'thinking.complete') {
+  if (type === 'thinking.delta' || type === 'thinking.complete') {
+    // `thinking.delta` carries the gateway's status spinner text (e.g. "(´_`) mulling..."),
+    // not the model's reasoning — keep it on `thinkingStatus` for the live status indicator
+    // without touching `reasoningSteps`.
+    const status = type === 'thinking.complete'
+      ? ''
+      : typeof (payload.text ?? payload.delta) === 'string'
+        ? String(payload.text ?? payload.delta).trim()
+        : ''
+    next.thinkingStatus = status || undefined
+    next.streaming = true
+    return next
+  }
+  if (type === 'reasoning.delta' || type === 'reasoning.complete') {
     // Keep the model's reasoning on the message; the UI decides whether to show
     // it (Settings → Show reasoning) and interleaves it with the tool rows.
     const message = ensureAssistant(next)
@@ -397,8 +418,11 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
     } else if (last && last.afterTools === message.tools.length) {
       last.text = applyDelta(last.text, text, offset)
     } else {
-      steps.push({ text: applyDelta('', text, offset), afterTools: message.tools.length })
-      message.reasoningSteps = steps
+      const nextText = applyDelta('', text, offset)
+      if (nextText) {
+        steps.push({ text: nextText, afterTools: message.tools.length })
+        message.reasoningSteps = steps
+      }
     }
     message.reasoning = steps.map(step => step.text).filter(Boolean).join('\n\n')
     next.streaming = true
@@ -507,13 +531,14 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
         meta.order.length = 0
       }
       assistant.text = full
-      // A tool-call preamble can be replaced by a different final answer. Its
-      // textOffset then points into the middle of the new text and would split
-      // the final bubble around the tool block. Keep tools after the final text
-      // unless the completed text is a continuation of what was streamed.
+      // A tool-call preamble can be replaced by a different final answer (or no
+      // preamble was streamed at all). Its textOffset would otherwise split the
+      // final bubble or push pre-answer tools BELOW the final reply; anchor them
+      // at 0 (before the final answer) unless the completed text continues what
+      // was already streamed.
       const continues = Boolean(previous) && (full.startsWith(previous) || previous.startsWith(full))
       if (!continues) {
-        for (const tool of assistant.tools) tool.textOffset = full.length
+        for (const tool of assistant.tools) tool.textOffset = 0
       }
     }
     if (typeof payload.error === 'string' && payload.error) assistant.error = payload.error
@@ -523,6 +548,7 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
     assistant.pending = false
     assistant.timestamp = Date.now()
     next.streaming = false
+    next.thinkingStatus = undefined
     for (const tool of assistant.tools) {
       if (tool.status === 'running') {
         tool.status = 'done'

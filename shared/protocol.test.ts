@@ -53,7 +53,7 @@ test('applies streamed chunks and ignores a resent prefix', () => {
 test('keeps streamed reasoning on the assistant message', () => {
   let transcript = emptyTranscript()
   transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'First I check ', offset: 0 } })
-  transcript = applyGatewayEvent(transcript, { type: 'thinking.delta', payload: { text: 'the vault.' } })
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'the vault.' } })
   // A replayed delta at the same offset must not duplicate the text.
   transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'First I check ', offset: 0 } })
   transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { text: 'Done', offset: 0, turn_id: 't', segment: 0 } })
@@ -106,7 +106,7 @@ test('replaces a tool.generating placeholder with the real tool call', () => {
   assert.equal(transcript.messages[0].tools[0].status, 'done')
 })
 
-test('keeps tool calls after the final text when a preamble is replaced', () => {
+test('keeps tool calls above the final text without splitting it when a preamble is replaced', () => {
   let transcript = emptyTranscript()
   transcript = applyGatewayEvent(transcript, {
     type: 'message.delta', payload: { text: 'Checking the data.', offset: 0, turn_id: 't', segment: 0 }
@@ -121,9 +121,11 @@ test('keeps tool calls after the final text when a preamble is replaced', () => 
     type: 'message.complete', payload: { text: 'Final answer with results.', status: 'ok' }
   })
   const parts = orderedParts(transcript.messages[0])
-  assert.equal(parts.length, 1)
-  assert.equal(parts[0].text, 'Final answer with results.')
+  assert.equal(parts.filter(p => p.text.trim()).length, 1)
+  assert.equal(parts[0].text, '')
   assert.equal(parts[0].tools.length, 1)
+  assert.equal(parts[1].text, 'Final answer with results.')
+  assert.equal(parts[1].tools.length, 0)
 })
 
 test('folds subagent lifecycle events into one live row', () => {
@@ -716,4 +718,31 @@ test('storedSubagentsFromRows accepts the plugin route\'s scoped answer', () => 
   assert.equal(rows[0].id, 'c1')
   assert.equal(rows[0].ended, false)
   assert.equal(rows[1].ended, true)
+})
+
+test('an empty reasoning.delta does not mint a blank reasoningStep, while real text still shows', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: '' } })
+  assert.equal(transcript.messages[0].reasoningSteps?.length ?? 0, 0)
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: 'Thinking it through.' } })
+  assert.deepEqual(transcript.messages[0].reasoningSteps, [{ text: 'Thinking it through.', afterTools: 0 }])
+})
+
+test('thinking.delta spinner text updates thinkingStatus without polluting model reasoningSteps', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'reasoning.delta', payload: { text: '**Evaluating**' } })
+  transcript = applyGatewayEvent(transcript, { type: 'thinking.delta', payload: { text: "(´_`) mulling...", offset: 0 } })
+  assert.equal(transcript.thinkingStatus, "(´_`) mulling...")
+  assert.deepEqual(transcript.messages[0].reasoningSteps, [{ text: '**Evaluating**', afterTools: 0 }])
+  transcript = applyGatewayEvent(transcript, { type: 'thinking.delta', payload: { text: '' } })
+  assert.equal(transcript.thinkingStatus, undefined)
+  assert.deepEqual(transcript.messages[0].reasoningSteps, [{ text: '**Evaluating**', afterTools: 0 }])
+})
+
+test('message.complete without streamed preamble keeps pre-answer tools above the final reply', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 't1', name: 'read_file', args: { path: 'a.ts' } } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 't1', name: 'read_file', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Final answer here.' } })
+  assert.equal(transcript.messages[0].tools[0].textOffset, 0)
 })

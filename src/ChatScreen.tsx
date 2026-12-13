@@ -1015,7 +1015,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const phaseIcon: PhaseKind = toolRunning ? (writingTool ? 'writing' : 'working') : 'thinking'
   // The chat line names the phase only: the sidebar row already says which tool
   // is running ("Using terminal…"), and doubling it read as "Using Ran command".
-  const phaseLabel = toolRunning ? (writingTool ? 'Writing file' : 'Working') : 'Thinking'
+  const phaseLabel = toolRunning
+    ? (writingTool ? 'Writing file' : 'Working')
+    : (snapshot.transcript.thinkingStatus || 'Thinking')
   const toolCount = useMemo(
     () => snapshot.transcript.messages.reduce((count, message) => count + message.tools.length, 0),
     [snapshot.transcript.messages]
@@ -2696,13 +2698,14 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
               const message = block.message
               const parts = block.parts
               const botTime = message && block.isLastMsg ? formatBubbleTime(message.timestamp) : null
+              const visibleReasoning = showReasoning ? block.reasoning.filter(step => step.text.trim().length > 0) : []
               return (
                 <Fragment key={block.key}>
-                  {(block.tools.length > 0 || block.reasoning.length > 0) && (
+                  {(block.tools.length > 0 || visibleReasoning.length > 0) && (
                     <div className="tool-standalone">
                       <ToolGroup
                         tools={block.tools}
-                        reasoning={block.reasoning}
+                        reasoning={visibleReasoning}
                         showReasoning={showReasoning}
                         live={isLiveTurn && blockIdx === blocks.length - 1}
                       />
@@ -2981,11 +2984,12 @@ function WorkingPhase({ startedAt, icon, label }: { startedAt: number | null; ic
     return () => window.clearInterval(timer)
   }, [startedAt])
   const seconds = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
+  const displayLabel = label.replace(/[.…]+$/, '')
   return (
     <p className="working">
       <span className="working-emoji" aria-hidden="true"><PhaseIcon kind={icon} /></span>
       <span>
-        {label}
+        {displayLabel}
         <span className="thinking-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
         <span className="tok-elapsed">{seconds}s</span>
       </span>
@@ -3075,7 +3079,8 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false 
   useEffect(() => {
     if (!running) setNow(Date.now())
   }, [running])
-  const steps = showReasoning ? reasoning : []
+  const steps = showReasoning ? reasoning.filter(step => step.text.trim().length > 0) : []
+  if (tools.length === 0 && steps.length === 0) return null
   const rows: ReactNode[] = []
   let stepIndex = 0
   for (let index = 0; index <= tools.length; index += 1) {
@@ -3085,6 +3090,13 @@ function ToolGroup({ tools, reasoning = [], showReasoning = false, live = false 
       stepIndex += 1
     }
     if (index < tools.length) rows.push(<ToolRow key={tools[index].id} tool={tools[index]} now={now} />)
+  }
+  // Any trailing step whose afterTools exceeded this block's tool count (e.g. split turn)
+  // still renders instead of leaving an expanded "Thought process" pill empty.
+  while (stepIndex < steps.length) {
+    const isLast = stepIndex === steps.length - 1
+    rows.push(<ReasoningRow key={`reasoning-${stepIndex}`} step={steps[stepIndex]} live={live && isLast} />)
+    stepIndex += 1
   }
   return (
     <div className={`tools ${running ? 'running' : 'done'} ${open ? 'expanded' : ''}`}>

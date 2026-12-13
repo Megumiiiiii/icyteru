@@ -971,13 +971,37 @@ export class HermesClient {
   /** Synthesize speech through the Hermes gateway's TTS endpoint when available.
    *  Returns a playable data:audio/... URL, or null so the renderer can fall back
    *  to local Web Speech / Edge Natural voices. */
-  async synthesizeSpeech(text: string): Promise<string | null> {
+  async synthesizeSpeech(
+    text: string,
+    options?: { provider?: string; voiceId?: string; speed?: number }
+  ): Promise<string | null> {
     const clean = text.trim()
     if (!clean || !this.baseUrl) return null
+    const provider = options?.provider?.trim() || undefined
+    const voiceId = options?.voiceId?.trim() || undefined
+    const speed = typeof options?.speed === 'number' && Number.isFinite(options.speed) ? options.speed : undefined
     const routes: Array<{ path: string; body: Record<string, unknown> }> = [
-      { path: '/api/voice/speak', body: { text: clean, profile: this.activeProfile } },
-      { path: '/api/plugins/icyteru-push/tts', body: { text: clean, profile: this.activeProfile } },
-      { path: '/v1/audio/speech', body: { input: clean, model: 'tts-1', voice: 'alloy' } }
+      {
+        path: '/api/plugins/icyteru-push/tts',
+        body: {
+          text: clean,
+          profile: this.activeProfile,
+          ...(provider ? { provider } : {}),
+          ...(voiceId ? { voice_id: voiceId } : {}),
+          ...(speed ? { speed } : {}),
+        }
+      },
+      {
+        path: '/api/voice/speak',
+        body: {
+          text: clean,
+          profile: this.activeProfile,
+          ...(provider ? { provider } : {}),
+          ...(voiceId ? { voice_id: voiceId } : {}),
+          ...(speed ? { speed } : {}),
+        }
+      },
+      { path: '/v1/audio/speech', body: { input: clean, model: 'tts-1', voice: voiceId || 'alloy' } }
     ]
     for (const route of routes) {
       try {

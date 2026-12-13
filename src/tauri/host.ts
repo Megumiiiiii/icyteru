@@ -606,7 +606,8 @@ export async function installTauriHost(): Promise<void> {
     renameProfile: (gatewayId: string, name: string, title: string) => client.renameProfile(gatewayId, name, title),
     setProfileAvatar: (gatewayId: string, name: string, dataUrl: string | null) => client.setProfileAvatar(gatewayId, name, dataUrl),
     mediaData: async (path: string) => client.mediaData(path),
-    synthesizeSpeech: async (text: string) => client.synthesizeSpeech(text),
+    synthesizeSpeech: async (text: string, options?: { provider?: string; voiceId?: string; speed?: number }) =>
+      client.synthesizeSpeech(text, options),
     workspaceLoad: async () => invoke<string>('workspace_load').catch(() => ''),
     workspaceSave: async (json: string) => { await invoke('workspace_save', { json }).catch(() => undefined) },
     saveDownload: async (name: string, dataUrl: string) => {

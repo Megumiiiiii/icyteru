@@ -41,7 +41,7 @@ declare global {
       handsStatus?: () => Promise<{ running: boolean; lines: string[] }>
       mediaUrl: (path: string) => Promise<string>
       mediaData: (path: string) => Promise<string>
-      synthesizeSpeech?: (text: string) => Promise<string | null>
+      synthesizeSpeech?: (text: string, options?: { provider?: string; voiceId?: string; speed?: number }) => Promise<string | null>
       saveDownload: (name: string, dataUrl: string) => Promise<string>
       compress: () => Promise<string>
       slash: (command: string) => Promise<string>
