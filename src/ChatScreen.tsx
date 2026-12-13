@@ -876,46 +876,84 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     return () => window.removeEventListener(SPOKEN_PROGRESS_EVENT, sync)
   }, [])
   const spokenIdsRef = useRef<Set<string>>(new Set())
+  const spokenTextSigsRef = useRef<Set<string>>(new Set())
   const spokenSessionRef = useRef<string>(snapshot.activeSessionId)
   const spokenWasHydratingRef = useRef<boolean>(Boolean(snapshot.hydratingHistory))
   const spokenWasStreamingRef = useRef<boolean>(false)
+  const spokenTurnSawLiveRef = useRef<boolean>(false)
   const spokenDebounceRef = useRef<number | null>(null)
 
   // Speak live assistant progress preambles (mid-turn) and a concise summary of
-  // the final reply when Spoken Progress is turned on — never historical turns.
+  // the final reply when Spoken Progress is turned on — never historical turns,
+  // never on session switch, and never replaying when DB re-sync renumbers message IDs.
   useEffect(() => {
     const messages = snapshot.transcript.messages
     const assistantWithText = messages.filter(m => m.role === 'assistant' && m.text.trim().length > 0)
+    const sigOf = (m: { text: string }) => m.text.trim().slice(0, 180)
+    const markSeen = (list: typeof assistantWithText) => {
+      for (const m of list) {
+        spokenIdsRef.current.add(m.id)
+        spokenTextSigsRef.current.add(sigOf(m))
+      }
+    }
+    const alreadySpoken = (m: { id: string; text: string }) =>
+      spokenIdsRef.current.has(m.id) || spokenTextSigsRef.current.has(sigOf(m))
+
     if (spokenSessionRef.current !== snapshot.activeSessionId) {
       spokenSessionRef.current = snapshot.activeSessionId
-      spokenIdsRef.current = new Set(assistantWithText.map(m => m.id))
+      spokenIdsRef.current = new Set()
+      spokenTextSigsRef.current = new Set()
+      markSeen(assistantWithText)
       spokenWasHydratingRef.current = Boolean(snapshot.hydratingHistory)
       spokenWasStreamingRef.current = streaming
+      spokenTurnSawLiveRef.current = false
+      if (spokenDebounceRef.current != null) {
+        window.clearTimeout(spokenDebounceRef.current)
+        spokenDebounceRef.current = null
+      }
       spokenProgress.stop()
       return
     }
     if (snapshot.hydratingHistory) {
       spokenWasHydratingRef.current = true
-      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      spokenTurnSawLiveRef.current = false
+      markSeen(assistantWithText)
       return
     }
     if (spokenWasHydratingRef.current) {
       spokenWasHydratingRef.current = false
-      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      spokenTurnSawLiveRef.current = false
+      markSeen(assistantWithText)
       return
     }
     if (!spokenSettings.enabled) {
-      for (const m of assistantWithText) spokenIdsRef.current.add(m.id)
+      markSeen(assistantWithText)
       spokenWasStreamingRef.current = streaming
+      spokenTurnSawLiveRef.current = false
       return
     }
 
-    // 1. Mid-turn preamble progress lines (assistant text that already preceded a tool call or settled while streaming)
+    // Only consider assistant messages belonging to the CURRENT turn (strictly after the last user message).
+    const lastUserIdx = messages.map(m => m.role).lastIndexOf('user')
+    const turnAssistants = lastUserIdx >= 0
+      ? messages.slice(lastUserIdx + 1).filter(m => m.role === 'assistant' && m.text.trim().length > 0)
+      : []
+
+    // While not streaming and not transitioning out of streaming, mark any newly loaded
+    // history rows as seen so a later stream flicker can never speak an old session's tail.
+    if (!streaming && !spokenWasStreamingRef.current) {
+      markSeen(assistantWithText)
+      spokenTurnSawLiveRef.current = false
+      return
+    }
+
+    // 1. Mid-turn preamble progress lines (assistant text that preceded a tool call or settled while streaming)
     if (streaming) {
-      const lastUserIdx = messages.map(m => m.role).lastIndexOf('user')
-      const turnAssistants = messages.slice(lastUserIdx + 1).filter(m => m.role === 'assistant' && m.text.trim().length > 0)
+      if (turnAssistants.some(m => !alreadySpoken(m))) {
+        spokenTurnSawLiveRef.current = true
+      }
       const readyPreambles = turnAssistants.filter((m, idx) =>
-        !spokenIdsRef.current.has(m.id)
+        !alreadySpoken(m)
         && (m.tools.length > 0 || !m.pending || idx < turnAssistants.length - 1)
       )
       if (readyPreambles.length > 0) {
@@ -923,24 +961,28 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
         spokenDebounceRef.current = window.setTimeout(() => {
           spokenDebounceRef.current = null
           for (const m of readyPreambles) {
-            if (spokenIdsRef.current.has(m.id)) continue
+            if (alreadySpoken(m)) continue
             spokenIdsRef.current.add(m.id)
+            spokenTextSigsRef.current.add(sigOf(m))
             spokenProgress.enqueue(m.text, 260)
           }
         }, 450)
       }
     }
 
-    // 2. Final reply summary once the turn finishes streaming
+    // 2. Final reply summary once the turn finishes streaming (strictly for the turn that just ran)
     if (spokenWasStreamingRef.current && !streaming) {
       if (spokenDebounceRef.current != null) {
         window.clearTimeout(spokenDebounceRef.current)
         spokenDebounceRef.current = null
       }
-      const fresh = assistantWithText.filter(m => !spokenIdsRef.current.has(m.id))
-      for (const m of fresh) spokenIdsRef.current.add(m.id)
-      const last = fresh[fresh.length - 1]
-      if (last) spokenProgress.enqueue(last.text, 220)
+      const fresh = turnAssistants.filter(m => !alreadySpoken(m))
+      markSeen(assistantWithText)
+      if (spokenTurnSawLiveRef.current || fresh.length > 0) {
+        const last = fresh[fresh.length - 1]
+        if (last) spokenProgress.enqueue(last.text, 220)
+      }
+      spokenTurnSawLiveRef.current = false
     }
 
     spokenWasStreamingRef.current = streaming
