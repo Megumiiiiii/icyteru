@@ -82,6 +82,8 @@ export function cleanTextForSpeech(raw: string, maxChars = 240): string {
     .replace(/(?:[A-Za-z]:\\|\/(?:home|usr|var|etc|tmp|Users)\/)\S+/g, ' ')
     // Unwrap short inline code, drop long hashes/snippets
     .replace(/`([^`]+)`/g, (_, inner: string) => (inner.length <= 28 && !/[{}[\]=;<>]/.test(inner) ? inner : ' '))
+    // Drop CLI flags like --json, --no-cache, --yes (including the word attached to --)
+    .replace(/(?:^|\s)--[A-Za-z0-9][A-Za-z0-9._=-]*/g, ' ')
     // Strip markdown formatting symbols
     .replace(/^[#>*\-\d.]+\s+/gm, '')
     .replace(/[*_~]+/g, '')
