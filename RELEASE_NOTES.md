@@ -1,3 +1,44 @@
+## v0.0.114
+
+### Added
+
+- **Inbox view (`inbox.list` / `inbox.read`)**: dedicated Inbox button with unread count
+  badge in the left sidebar (above the Hidden / Identity icons) showing automated routine
+  and cron deliveries, with unread green dots, relative timestamps, mark read/unread, and
+  one-tap session open. `Schedule` and `Jobs` groups are now hidden from the chat history
+  list so history stays focused on conversations.
+- **Bot Screen start, stop & Take over (`display.*` RPCs)**: the Screen pane now shows
+  **Screen is off + Start screen** when the agent's desktop is stopped, and live
+  **Agent is in control / You are in control**, **Take over / Hand back**, and **Stop (`■`)**
+  controls beside Reload when running.
+- **Rich Link Previews**: automatic rich embeds for **YouTube** (16:9 thumbnail + click-to-play
+  `youtube-nocookie` player), **X / Twitter** (auto-resizing theme-synced tweet embed with no
+  internal scrollbar), **Spotify** (152px player), and **Vimeo**, alongside clean favicon cards
+  for general URLs.
+- **Model Picker quotas & favorites**: added a **★ Favorite** tab, per-model star toggle
+  (`★ / ☆` + `Shift+Click`), and live provider quota/reset progress bar (`% left · resets …`)
+  from `/api/model/options`.
+- **Clickable draft image previews**: tap any uploaded image chip above the composer to
+  inspect it in a full-screen lightbox before sending.
+
+### Changed
+
+- **Fast session switching matching Hermes Webapp**: `session.resume` now passes
+  `omit_messages: true, defer_history: true` while fetching the newest **120 rows** in
+  parallel (`order=latest&tool_preview_chars=2048`), replacing the old eager 5,000-row
+  backfill loop with an on-demand **Load earlier messages** button.
+- **Solid opaque popups on Liquid themes**: model picker, reasoning picker, slash menu,
+  queue popup, and session history Show/Hide reasoning menus now render with solid
+  backgrounds (`#161d2f` / `#ffffff`) on `liquid-dark`, `liquid-light`, and `transparent`.
+- **Archived unused legacy pixel-house files** (`PixelHouse.tsx`, `IcySprite.tsx`, and
+  `public/home/*`, ~3.4 MB) out of the repo.
+
+### Fixed
+
+- **Home Berita refresh**: `mediaData()` now uses `cache: 'no-store'` + cache-busting on
+  mutable `.json` feeds, and clicking **Perbarui** triggers the House news cron before
+  re-reading the latest headlines.
+
 ## v0.0.113
 
 ### Added
