@@ -1,3 +1,41 @@
+## v0.0.115
+
+### Added
+
+- **Custom theme builder (`Settings → Appearance → Custom`)**: centered **Custom** button
+  below the theme grid that activates the `custom` theme and opens a dedicated modal with
+  **Panel style** (`Liquid Glass` / `Solid`), **Background image** (`Dark` / `Light` /
+  `None`), **Text colour** (`Light text` / `Dark text`), and a full Google-style **Colour
+  picker** (live preview swatch, 2D saturation/brightness canvas, rainbow hue slider,
+  editable HEX with Copy button, and live RGB / CMYK / HSV / HSL readouts) with keyboard
+  arrow navigation, focus trap, and theme-aware surfaces.
+
+### Changed
+
+- **Cleaner Appearance settings**: removed the verbose multi-theme description paragraph
+  under the theme grid.
+- **Smaller initial bundle (`−140 kB` JS, `−30 kB` CSS)**: lazy-loaded `SettingsScreen`,
+  `HomeScreen`, `InboxScreen`, `MemoryWikiScreen`, `InsightsReport`, `CustomThemeModal`,
+  `GalaxyBackdrop`, `SeaBackdrop`, and dynamic `html-to-image` on demand.
+- **Accessibility & UX polish (v0.0.114 UI audit sweep)**:
+  - Fixed live contrast on `.chat-identity > .mark` badges, global `::placeholder` text,
+    and WCAG 2.1 relative-luminance accent ink selection (`contrastInkForHex`).
+  - Added `<main>` landmarks to `ChatScreen` and `SettingsScreen` and eliminated duplicate
+    `<h1>` when Chat is hidden.
+  - Added two-step confirmation (`Confirm clear` / `Keep`) to Home's `Clear all data`.
+  - Honored `prefers-reduced-motion: reduce` in `GalaxyBackdrop` and `SeaBackdrop`.
+  - Switched `.slash-item` activation to `onClick`, added `:focus-visible` rings across
+    `home`/`wiki`/`subagents`, raised touch/slider hit targets, added `role="alert"` /
+    `role="status"` live regions, replaced UI emoji (`🪙`/`🎮`) with inline SVGs, added
+    `aria-label`s & explicit `type="button"` attributes, and refined `.haui-notice` borders.
+
+### Fixed
+
+- **Hermes hands popover on Liquid / Transparent / Galaxy / Sea themes**: `.hands-panel`
+  now uses the same opaque solid surface as the header model and reasoning pickers.
+- **Portaled `CustomThemeModal`**: wrapped in `createPortal(..., document.body)` so it
+  always covers the full viewport on `backdrop-filter` themes.
+
 ## v0.0.114
 
 ### Added
