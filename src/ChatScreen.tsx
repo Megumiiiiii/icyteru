@@ -10,6 +10,7 @@ import { autoFocusSearch } from '../shared/model-choice'
 
 import { Avatar } from './Avatar'
 import { HtmlPreviewBlock, Markdown, copyText, splitPreviewSegments } from './Markdown'
+import { RichLinkPreviewCard } from './RichLinkPreview'
 import { AssistantContent } from './VividUi'
 import {
   getLinkPreviews,
@@ -591,6 +592,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [sendActions, setSendActions] = useState<{ text: string; files: OutgoingAttachment[] } | null>(null)
   const [notice, setNotice] = useState('')
   const [compress, setCompress] = useState<{ sessionId: string; status: 'running' | 'done' | 'error'; started: number; message: string } | null>(null)
+  const [draftPreview, setDraftPreview] = useState<{ src: string; name: string } | null>(null)
   const activeCompress = compress && compress.sessionId === snapshot.activeSessionId ? compress : null
   const [compressElapsed, setCompressElapsed] = useState(0)
   const sakugaOn = useSakugaEnabled()
@@ -1780,6 +1782,18 @@ useEffect(() => {
         )}
         <div className="transcript-stage">
           <div className="transcript" ref={scroller}>
+            {snapshot.hasMoreHistory && (
+              <div className="load-earlier-wrap">
+                <button
+                  type="button"
+                  className="ghost tiny load-earlier-btn"
+                  disabled={snapshot.loadingEarlierHistory === true}
+                  onClick={() => void window.icyteru.loadEarlierHistory?.()}
+                >
+                  {snapshot.loadingEarlierHistory ? 'Loading earlier messages…' : 'Load earlier messages'}
+                </button>
+              </div>
+            )}
             <TranscriptMessages
               messages={snapshot.transcript.messages}
               profileName={snapshot.profileName}
@@ -1865,42 +1879,75 @@ useEffect(() => {
 
         {files.length > 0 && (
           <div className="attachments">
-            {files.map((file, index) => (
-              <span className="attachment-chip" key={`${file.name}-${index}`}>
-                {file.mime.startsWith('image/') && file.base64 ? (
-                  <img className="attachment-thumb" src={`data:${file.mime};base64,${file.base64}`} alt={file.name} />
-                ) : (
-                  <span className="attachment-badge" aria-hidden="true">
-                    {file.mime.startsWith('video/') ? (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                        <rect x="3" y="5" width="14" height="14" rx="2.5" />
-                        <path d="m17 10 4-2.5v9L17 14Z" />
-                      </svg>
-                    ) : file.mime.startsWith('audio/') ? (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                        <path d="M9 18V6l10-2v12" />
-                        <circle cx="6.5" cy="18" r="2.5" />
-                        <circle cx="16.5" cy="16" r="2.5" />
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
-                        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
-                        <path d="M14 3v5h5" />
-                      </svg>
-                    )}
-                  </span>
-                )}
-                <span className="attachment-name" title={file.name}>{file.name}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${file.name}`}
-                  onClick={() => setFiles(current => current.filter((_, at) => at !== index))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+            {files.map((file, index) => {
+              const imgSrc = file.mime.startsWith('image/') && file.base64
+                ? `data:${file.mime};base64,${file.base64}`
+                : null
+              return (
+                <span className={`attachment-chip${imgSrc ? ' is-previewable' : ''}`} key={`${file.name}-${index}`}>
+                  {imgSrc ? (
+                    <button
+                      type="button"
+                      className="attachment-preview-trigger"
+                      title={`Preview ${file.name}`}
+                      onClick={() => setDraftPreview({ src: imgSrc, name: file.name })}
+                    >
+                      <img className="attachment-thumb" src={imgSrc} alt={file.name} />
+                      <span className="attachment-name">{file.name}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <span className="attachment-badge" aria-hidden="true">
+                        {file.mime.startsWith('video/') ? (
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <rect x="3" y="5" width="14" height="14" rx="2.5" />
+                            <path d="m17 10 4-2.5v9L17 14Z" />
+                          </svg>
+                        ) : file.mime.startsWith('audio/') ? (
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path d="M9 18V6l10-2v12" />
+                            <circle cx="6.5" cy="18" r="2.5" />
+                            <circle cx="16.5" cy="16" r="2.5" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                            <path d="M14 3v5h5" />
+                          </svg>
+                        )}
+                      </span>
+                      <span className="attachment-name" title={file.name}>{file.name}</span>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${file.name}`}
+                    onClick={() => setFiles(current => current.filter((_, at) => at !== index))}
+                  >
+                    ×
+                  </button>
+                </span>
+              )
+            })}
           </div>
+        )}
+        {draftPreview && createPortal(
+          <div
+            className="draft-image-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={draftPreview.name}
+            onClick={() => setDraftPreview(null)}
+          >
+            <div className="draft-image-lightbox-inner" onClick={e => e.stopPropagation()}>
+              <div className="draft-image-lightbox-bar">
+                <span>{draftPreview.name}</span>
+                <button type="button" onClick={() => setDraftPreview(null)} aria-label="Close preview">×</button>
+              </div>
+              <img src={draftPreview.src} alt={draftPreview.name} />
+            </div>
+          </div>,
+          document.body
         )}
         {snapshot.queued.length > 0 && (
           <div className="queue-wrap" ref={queueWrap}>
@@ -2794,26 +2841,11 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                               {links.length > 0 && (
                                 <div className="link-preview-list">
                                   {links.map(link => (
-                                    <a
+                                    <RichLinkPreviewCard
                                       key={link.url}
-                                      className="link-preview-card"
-                                      href={link.url}
-                                      target="_blank"
-                                      rel="noreferrer noopener"
-                                    >
-                                      <img
-                                        className="link-preview-icon"
-                                        src={`https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(link.host)}`}
-                                        alt=""
-                                        width="16"
-                                        height="16"
-                                      />
-                                      <span className="link-preview-meta">
-                                        <strong>{link.host}</strong>
-                                        <small>{link.path}</small>
-                                      </span>
-                                      <span className="link-preview-ext" aria-hidden="true">↗</span>
-                                    </a>
+                                      url={link.url}
+                                      onOpen={u => void window.icyteru.openExternal(u)}
+                                    />
                                   ))}
                                 </div>
                               )}
@@ -4066,6 +4098,45 @@ function ModelMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (text
     }
   }, [open, pending])
 
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('icyteru-favorite-models')
+      const parsed = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const [quotas, setQuotas] = useState<Record<string, { remainingPercent: number; resetsAt: string | null; label: string }>>({})
+
+  useEffect(() => {
+    if (!open || !window.icyteru.getProviderQuotas) return
+    let alive = true
+    window.icyteru.getProviderQuotas().then(data => {
+      if (alive && data) setQuotas(data)
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [open, snapshot.activeProfile])
+
+  const favSet = useMemo(() => new Set(favorites), [favorites])
+  const modelKey = (m: { providerId?: string; provider?: string; id: string }) => `${m.providerId || m.provider || 'other'}:${m.id}`
+  const toggleFavorite = (key: string) => {
+    setFavorites(prev => {
+      const next = prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+      try { localStorage.setItem('icyteru-favorite-models', JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+  const formatQuotaReset = (iso: string | null): string => {
+    if (!iso) return ''
+    const ts = Date.parse(iso)
+    if (Number.isNaN(ts)) return ''
+    const d = new Date(ts)
+    const daysLeft = Math.max(0, Math.ceil((ts - Date.now()) / 86400000))
+    const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    return daysLeft > 1 ? `resets ${dateStr} (${daysLeft}d)` : `resets ${dateStr}`
+  }
+
   const providerRows = useMemo(() => {
     const labels = new Map<string, string>()
     for (const model of snapshot.models) {
@@ -4077,10 +4148,18 @@ function ModelMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (text
   const models = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     return snapshot.models.filter(model => {
-      if (provider !== 'all' && (model.providerId || model.provider || 'other') !== provider) return false
+      if (provider === 'favorites') {
+        if (!favSet.has(modelKey(model))) return false
+      } else if (provider !== 'all' && (model.providerId || model.provider || 'other') !== provider) {
+        return false
+      }
       return `${model.label} ${model.provider} ${model.id}`.toLowerCase().includes(needle)
     })
-  }, [filter, provider, snapshot.models])
+  }, [filter, provider, snapshot.models, favSet])
+  const activeQuotaSlug = provider !== 'all' && provider !== 'favorites'
+    ? provider.toLowerCase()
+    : (snapshot.currentProvider || '').toLowerCase()
+  const activeQuota = activeQuotaSlug ? quotas[activeQuotaSlug] : undefined
   if (snapshot.models.length === 0) return null
   const current = snapshot.currentModel || 'Model'
   const currentLabel = modelShortName(current)
@@ -4144,6 +4223,15 @@ function ModelMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (text
               >
                 All
               </button>
+              <button
+                className={provider === 'favorites' ? 'active' : ''}
+                onClick={() => chooseProvider('favorites')}
+                type="button"
+                role="tab"
+                aria-selected={provider === 'favorites'}
+              >
+                ★ Favorite{favorites.length > 0 ? ` (${favorites.length})` : ''}
+              </button>
               {providerRows.map(item => (
                 <button
                   key={item.id}
@@ -4159,39 +4247,77 @@ function ModelMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (text
               ))}
             </div>
           )}
+          {activeQuota && (
+            <div className={`model-quota-bar${activeQuota.remainingPercent <= 20 ? ' is-low' : ''}`}>
+              <div className="model-quota-head">
+                <span className="model-quota-provider">{activeQuotaSlug}</span>
+                <span className="model-quota-text">
+                  {activeQuota.remainingPercent}% left
+                  {activeQuota.resetsAt ? ` · ${formatQuotaReset(activeQuota.resetsAt)}` : ''}
+                </span>
+              </div>
+              <div className="model-quota-track">
+                <span style={{ width: `${activeQuota.remainingPercent}%` }} />
+              </div>
+            </div>
+          )}
           <div className="model-list">
             {models.map(model => {
               const active = isModelActive(model)
+              const key = modelKey(model)
+              const isFav = favSet.has(key)
               return (
-                <button
-                  key={`${model.provider}:${model.id}`}
-                  className={active ? 'active' : ''}
-                  onClick={() => {
-                    const targetModel = model.id
-                    const targetProvider = model.providerId || model.provider
-                    void window.icyteru.setSessionModel(targetModel, targetProvider).then(result => {
-                      if (typeof result === 'string') {
-                        setPending(null)
-                        closeMenu()
-                        onNotice(result)
+                <div className={`model-row${active ? ' active' : ''}`} key={`${model.provider}:${model.id}`}>
+                  <button
+                    type="button"
+                    className={`model-fav-btn${isFav ? ' is-fav' : ''}`}
+                    title={isFav ? 'Remove from favorites (⇧ Click)' : 'Add to favorites (⇧ Click)'}
+                    aria-label={isFav ? `Remove ${model.label} from favorites` : `Add ${model.label} to favorites`}
+                    onClick={e => {
+                      e.stopPropagation()
+                      toggleFavorite(key)
+                    }}
+                  >
+                    {isFav ? '★' : '☆'}
+                  </button>
+                  <button
+                    className={`model-pick-btn${active ? ' active' : ''}`}
+                    onClick={e => {
+                      if (e.shiftKey) {
+                        e.preventDefault()
+                        toggleFavorite(key)
                         return
                       }
-                      setPending({ message: result.message, model: result.model, provider: result.provider })
-                    }).catch(error => {
-                      onNotice(error instanceof Error ? error.message : 'Could not change the model.')
-                    })
-                  }}
-                  type="button"
-                >
-                  <span className="model-label">
-                    <strong>{model.label}</strong>
-                    <em>{model.provider}</em>
-                  </span>
-                  {active && <span className="model-check" aria-label="Current model">✓</span>}
-                </button>
+                      const targetModel = model.id
+                      const targetProvider = model.providerId || model.provider
+                      void window.icyteru.setSessionModel(targetModel, targetProvider).then(result => {
+                        if (typeof result === 'string') {
+                          setPending(null)
+                          closeMenu()
+                          onNotice(result)
+                          return
+                        }
+                        setPending({ message: result.message, model: result.model, provider: result.provider })
+                      }).catch(error => {
+                        onNotice(error instanceof Error ? error.message : 'Could not change the model.')
+                      })
+                    }}
+                    type="button"
+                  >
+                    <span className="model-label">
+                      <strong>{model.label}</strong>
+                      <em>{model.provider}</em>
+                    </span>
+                    {active && <span className="model-check" aria-label="Current model">✓</span>}
+                  </button>
+                </div>
               )
             })}
-            {models.length === 0 && <p className="hint">No models in this provider.</p>}
+            {models.length === 0 && (
+              <p className="hint">
+                {provider === 'favorites' ? 'No favorite models yet. Click ★ on any model to pin it here.' : 'No models in this provider.'}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -4415,6 +4541,8 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
   }
   const order = groupOrder
   const groups = [...bySource.entries()]
+    // Schedule / Jobs outputs now live in the dedicated Inbox view; hide them from chat history.
+    .filter(([label]) => label !== 'Schedule' && label !== 'Jobs')
     .map(([label, list]) => [label, [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0))] as const)
     .sort(([a], [b]) => {
       const ia = order.indexOf(a)

@@ -65,6 +65,17 @@ declare global {
       setReasoningVisible: (enabled: boolean) => Promise<void>
       listProcesses: () => Promise<Array<{ id: string; label: string; status: 'running' | 'done' | 'failed'; exitCode?: number | null; rawStatus?: string; detail?: string; pid?: number; startedAt?: number }> | null>
       listCronJobs?: () => Promise<Array<{ id: string; name: string; schedule: string; nextRunAt: string | null; lastStatus: string | null; enabled: boolean; state: string }>>
+      triggerCronJob?: (jobId: string) => Promise<boolean>
+      loadEarlierHistory?: () => Promise<boolean>
+      listInbox?: (limit?: number) => Promise<{ items: Array<{ session_id: string; job_id: string; job_name: string; delivered_at: number; preview: string; unread: boolean; running: boolean }>; unreadCount: number }>
+      markInboxRead?: (sessionId: string, read?: boolean) => Promise<boolean>
+      displayStatus?: () => Promise<Record<string, unknown> | null>
+      displayStart?: () => Promise<Record<string, unknown> | null>
+      displayStop?: (force?: boolean) => Promise<Record<string, unknown> | null>
+      displayObserve?: (viewerId?: string) => Promise<Record<string, unknown> | null>
+      displayLeaseAcquire?: (viewerId: string, reason?: string) => Promise<Record<string, unknown> | null>
+      displayLeaseRelease?: (viewerId: string, force?: boolean) => Promise<Record<string, unknown> | null>
+      getProviderQuotas?: () => Promise<Record<string, { remainingPercent: number; resetsAt: string | null; label: string }>>
       selectProfile: (gatewayId: string, name: string) => Promise<void>
       setPinned: (gatewayId: string, name: string, pinned: boolean) => Promise<void>
       setProfileHidden: (gatewayId: string, name: string, hidden: boolean) => Promise<void>

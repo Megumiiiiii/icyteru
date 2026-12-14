@@ -79,6 +79,10 @@ export interface Snapshot {
   transcript: Transcript
   /** A deferred resume is still paging its transcript in. */
   hydratingHistory?: boolean
+  /** True when older transcript pages exist and can be loaded on demand. */
+  hasMoreHistory?: boolean
+  /** True while an older page is being prepended. */
+  loadingEarlierHistory?: boolean
   models: ModelChoice[]
   currentModel: string
   currentProvider: string

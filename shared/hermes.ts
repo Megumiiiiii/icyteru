@@ -229,6 +229,8 @@ export class HermesClient {
       version: this.version,
       transcript: this.transcript,
       hydratingHistory: Boolean(this.historyHydration) || (this.openingEpoch > 0 && this.openingEpoch === this.openEpoch),
+      hasMoreHistory: this.historyHasMore,
+      loadingEarlierHistory: this.loadingEarlier,
       sessions: this.sessions,
       question: this.question,
       connectionCard: this.connectionCard,
@@ -950,7 +952,11 @@ export class HermesClient {
 
   /** Fetch an authenticated MEDIA: file and return it as a data URL. */
   async mediaData(path: string): Promise<string> {
-    const response = await this.authFetch(this.mediaUrl(path), { headers: this.headers() })
+    const base = this.mediaUrl(path)
+    // Cache-bust mutable JSON feeds (e.g. house-news.json / house-weather.json) so WebView2
+    // and proxies never serve a stale snapshot when the user clicks Refresh.
+    const url = path.endsWith('.json') ? `${base}&_=${Date.now()}` : base
+    const response = await this.authFetch(url, { headers: this.headers(), cache: 'no-store' })
     if (!response.ok) throw new Error(`Hermes did not send that file (${response.status}).`)
     const blob = await response.blob()
     const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -1273,23 +1279,31 @@ export class HermesClient {
       this.emit()
     }
     let resumed: unknown
-    // Deferred: the gateway answers at once and hydrates the transcript in a worker —
-    // the way the mobile client opens a long chat. A gateway without the flag refuses it
-    // as extra input, so the plain resume stays the fallback.
+    // Start the lightweight latest-page REST fetch immediately at click time in parallel
+    // with `session.resume({ omit_messages: true })` — matching Hermes Desktop so long
+    // historical sessions paint in <150ms without shipping megabytes over WebSocket.
+    const restHydrationId = id
+    if (!cached) {
+      this.startHistoryHydration(restHydrationId, epoch, rowHint?.messageCount || 0)
+    }
     try {
-      resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true, defer_history: true }))
+      resumed = await this.rpc('session.resume', this.scope({ session_id: id, omit_messages: true, defer_history: true }))
     } catch (firstError) {
       if (epoch !== this.openEpoch) return
       const firstMessage = firstError instanceof Error ? firstError.message : String(firstError)
       if (/invalid params|extra inputs/i.test(firstMessage)) {
         try {
-          resumed = await this.rpc('session.resume', this.scope({ session_id: id, display_projection: true }))
-        } catch (err) {
-          if (this.openingEpoch === epoch) {
-            this.openingEpoch = 0
-            this.emit()
+          resumed = await this.rpc('session.resume', this.scope({ session_id: id, defer_history: true }))
+        } catch {
+          try {
+            resumed = await this.rpc('session.resume', this.scope({ session_id: id }))
+          } catch (err) {
+            if (this.openingEpoch === epoch) {
+              this.openingEpoch = 0
+              this.emit()
+            }
+            throw err
           }
-          throw err
         }
       } else {
       try {
@@ -1298,18 +1312,20 @@ export class HermesClient {
         // One-shot/job rows are stored history without a resumable live
         // subscription. Open them read-only from the profile's REST store.
         if (epoch !== this.openEpoch) return
-        const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`)).catch(() => null)
-        if (epoch !== this.openEpoch) return
-        const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
-        if (!Array.isArray(rows)) {
-          if (this.openingEpoch === epoch) {
-            this.openingEpoch = 0
-            this.emit()
+        if (!this.transcript.messages.length) {
+          const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=120&order=latest&tool_preview_chars=2048`)).catch(() => null)
+          if (epoch !== this.openEpoch) return
+          const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
+          if (!Array.isArray(rows)) {
+            if (this.openingEpoch === epoch) {
+              this.openingEpoch = 0
+              this.emit()
+            }
+            throw error
           }
-          throw error
+          this.transcript = historyFromRows(rows)
         }
         this.live = { live: id, stored: id, subscriptionId: '', profile: this.activeProfile }
-        this.transcript = historyFromRows(rows)
         this.question = null
         this.subagents = []
         if (this.openingEpoch === epoch) this.openingEpoch = 0
@@ -1340,9 +1356,13 @@ export class HermesClient {
     // assistant step; display_messages is one collapsed bubble per turn, which is
     // why a restored chat showed the whole reasoning as a single block.
     const messages = rawRows ?? displayRows
-    // A deferred resume has no transcript yet: paint the shell, then page the history in.
-    const hydrating = resumeNeedsHistory(body)
-    this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
+    const omitted = body.messages_omitted === true
+    const hydrating = omitted || resumeNeedsHistory(body)
+    if (messages && messages.length > 0) {
+      this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
+    } else if (!hydrating && !this.transcript.messages.length) {
+      this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
+    }
     if (typeof body.running === 'boolean') {
       this.transcript = { ...this.transcript, streaming: body.running }
       if (body.running) this.setSessionRunning([id, stored, ids.live], true)
@@ -1361,10 +1381,7 @@ export class HermesClient {
     if (hydrating) {
       this.startHistoryHydration(stored, epoch, Number(body.message_count || 0))
     } else if (!this.transcript.messages.length) {
-      const rest = await this.getJson(`/api/sessions/${encodeURIComponent(id)}/messages?limit=200&order=oldest`).catch(() => null)
-      if (epoch !== this.openEpoch) return
-      const rows = Array.isArray(rest) ? rest : asRecord(rest).messages
-      if (rows) this.transcript = historyFromRows(rows)
+      this.startHistoryHydration(stored, epoch, Number(body.message_count || 0))
     }
     this.question = null
     this.subagents = []
@@ -2536,6 +2553,180 @@ export class HermesClient {
     }
   }
 
+  /** Trigger a cron job immediately on the connected Hermes profile. */
+  async triggerCronJob(jobId: string): Promise<boolean> {
+    try {
+      const profile = encodeURIComponent(this.activeProfile || 'default')
+      const response = await this.authFetch(
+        buildGatewayHttpUrl(this.baseUrl, `/api/cron/jobs/${encodeURIComponent(jobId)}/trigger?profile=${profile}`),
+        { method: 'POST', headers: this.headers(), cache: 'no-store' },
+      )
+      return response.ok
+    } catch {
+      return false
+    }
+  }
+
+  /** Inbox: automated routine / cron deliveries via gateway WS RPC `inbox.list`. */
+  async listInbox(limit = 200): Promise<{
+    items: Array<{
+      session_id: string
+      job_id: string
+      job_name: string
+      delivered_at: number
+      preview: string
+      unread: boolean
+      running: boolean
+    }>
+    unreadCount: number
+  }> {
+    try {
+      const res = await this.rpc('inbox.list', this.scope({ limit }))
+      const rec = asRecord(res)
+      const rawItems = Array.isArray(rec.items) ? rec.items : []
+      const items = rawItems.flatMap((entry) => {
+        const r = asRecord(entry)
+        const session_id = String(r.session_id || '').trim()
+        if (!session_id) return []
+        return [{
+          session_id,
+          job_id: String(r.job_id || '').trim(),
+          job_name: String(r.job_name || r.job_id || 'Routine').trim(),
+          delivered_at: Number(r.delivered_at || 0),
+          preview: String(r.preview || '').trim(),
+          unread: Boolean(r.unread),
+          running: Boolean(r.running),
+        }]
+      })
+      const unreadCount = typeof rec.unread_count === 'number'
+        ? rec.unread_count
+        : items.filter(i => i.unread).length
+      return { items, unreadCount }
+    } catch {
+      return { items: [], unreadCount: 0 }
+    }
+  }
+
+  /** Mark an Inbox item read or unread via gateway WS RPC `inbox.read`. */
+  async markInboxRead(sessionId: string, read = true): Promise<boolean> {
+    try {
+      await this.rpc('inbox.read', this.scope({ session_id: sessionId, read }))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Bot desktop display controls (`display.status/start/stop/observe/lease.*`). */
+  async displayStatus(): Promise<Record<string, unknown> | null> {
+    try {
+      return asRecord(await this.rpc('display.status', this.scope({})))
+    } catch {
+      return null
+    }
+  }
+
+  async displayStart(): Promise<Record<string, unknown> | null> {
+    return asRecord(await this.rpc('display.start', this.scope({})))
+  }
+
+  async displayStop(force = false): Promise<Record<string, unknown> | null> {
+    return asRecord(await this.rpc('display.stop', this.scope({ force })))
+  }
+
+  async displayObserve(viewerId?: string): Promise<Record<string, unknown> | null> {
+    const params = viewerId ? { viewer_id: viewerId } : {}
+    return asRecord(await this.rpc('display.observe', this.scope(params)))
+  }
+
+  async displayLeaseAcquire(viewerId: string, reason = 'user takeover'): Promise<Record<string, unknown> | null> {
+    return asRecord(await this.rpc('display.lease.acquire', this.scope({ viewer_id: viewerId, reason })))
+  }
+
+  async displayLeaseRelease(viewerId: string, force = false): Promise<Record<string, unknown> | null> {
+    const params = force ? { force: true } : { viewer_id: viewerId }
+    return asRecord(await this.rpc('display.lease.release', this.scope(params)))
+  }
+
+  /** Provider quota / subscription remaining windows from `/api/model/options`. */
+  async getProviderQuotas(): Promise<Record<string, { remainingPercent: number; resetsAt: string | null; label: string }>> {
+    const out: Record<string, { remainingPercent: number; resetsAt: string | null; label: string }> = {}
+    const extractFromProviders = (providers: unknown[]) => {
+      const nowMs = Date.now()
+      for (const raw of providers) {
+        const p = asRecord(raw)
+        const slug = String(p.slug || '').trim().toLowerCase()
+        if (!slug) continue
+        const usage = asRecord(p.usage)
+        const windows: Array<Record<string, unknown>> = []
+        if (Array.isArray(usage.windows)) {
+          for (const w of usage.windows) windows.push(asRecord(w))
+        }
+        if (Array.isArray(usage.accounts)) {
+          for (const acc of usage.accounts) {
+            const a = asRecord(acc)
+            if (Array.isArray(a.windows)) {
+              for (const w of a.windows) windows.push(asRecord(w))
+            }
+          }
+        }
+        let tightest: { remainingPercent: number; resetsAt: string | null; label: string } | null = null
+        for (const w of windows) {
+          const used = typeof w.used_percent === 'number' ? w.used_percent : null
+          if (used === null) continue
+          const resetsAt = typeof w.resets_at === 'string' && w.resets_at ? w.resets_at : null
+          if (resetsAt) {
+            const ts = Date.parse(resetsAt)
+            if (!Number.isNaN(ts) && ts <= nowMs) continue
+          }
+          const remaining = Math.max(0, Math.min(100, Math.round(100 - used)))
+          if (!tightest || remaining < tightest.remainingPercent) {
+            tightest = {
+              remainingPercent: remaining,
+              resetsAt,
+              label: String(w.label || '').trim(),
+            }
+          }
+        }
+        // Also support Nous-style plan_usage.gauges[]
+        if (!tightest) {
+          const planUsage = asRecord(p.plan_usage)
+          if (Array.isArray(planUsage.gauges)) {
+            for (const gRaw of planUsage.gauges) {
+              const g = asRecord(gRaw)
+              const frac = typeof g.left_fraction === 'number' ? g.left_fraction : null
+              if (frac === null) continue
+              const remaining = Math.max(0, Math.min(100, Math.round(frac * 100)))
+              const resetsAt = typeof g.resets_at_ms === 'number' ? new Date(g.resets_at_ms).toISOString() : null
+              if (!tightest || remaining < tightest.remainingPercent) {
+                tightest = {
+                  remainingPercent: remaining,
+                  resetsAt,
+                  label: String(g.label || g.title || '').trim(),
+                }
+              }
+            }
+          }
+        }
+        if (tightest) out[slug] = tightest
+      }
+    }
+    try {
+      const profile = encodeURIComponent(this.activeProfile || 'default')
+      const base = asRecord(await this.getJson(`/api/model/options?profile=${profile}&explicit_only=1`))
+      const providers = Array.isArray(base.providers) ? base.providers : []
+      extractFromProviders(providers)
+      const needsOnDemand = providers.some(raw => asRecord(asRecord(raw).usage).on_demand === true)
+      if (needsOnDemand) {
+        const extra = asRecord(await this.getJson(`/api/model/options?profile=${profile}&picker_usage=1`).catch(() => ({})))
+        if (Array.isArray(extra.providers)) extractFromProviders(extra.providers)
+      }
+    } catch {
+      // Older gateway without /api/model/options
+    }
+    return out
+  }
+
   /** The gateway's own background-process registry for this session.
    *  null when the gateway does not serve process.list (older build), so the
    *  caller can keep its tool-call heuristic instead of showing an empty card. */
@@ -3123,57 +3314,44 @@ export class HermesClient {
    *  ``openEpoch`` so a chat opened meanwhile always wins. */
   private historyHydration: { id: string; epoch: number } | null = null
   private hydratedEpoch: number | null = null
+  private historyHasMore = false
+  private historyBeforeCursor: string | null = null
+  private historyLoadedRows = 0
+  private loadingEarlier = false
 
   private startHistoryHydration(id: string, epoch: number, expected: number): void {
     if (this.openEpoch !== epoch || this.hydratedEpoch === epoch) return
     if (this.historyHydration && this.historyHydration.epoch === epoch) return
     this.historyHydration = { id, epoch }
+    this.historyHasMore = false
+    this.historyBeforeCursor = null
+    this.historyLoadedRows = 0
     void this.hydrateSessionHistory(id, epoch, expected)
   }
 
   private async hydrateSessionHistory(id: string, epoch: number, expected: number): Promise<void> {
-    const pageSize = 200
+    const pageSize = 120
     let painted = false
     try {
-      // Fetch the latest 200 rows first so the newest reply appears immediately when
-      // switching into a long session (instead of waiting for oldest-first pages 0..N).
+      // Fetch ONLY the newest 120 rows with bounded tool previews (matching Hermes Desktop).
+      // Older pages are fetched on demand via loadEarlierHistory() instead of eagerly
+      // downloading 5,000 rows and mounting them all into React DOM at once.
       const latestRaw = await this.getJson(this.profileApiPath(
-        `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=0&order=latest`
+        `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=0&order=latest&include_compacted=true&tool_preview_chars=2048`
       )).catch(() => null)
       if (this.openEpoch !== epoch) return
       const latestRows = Array.isArray(latestRaw) ? latestRaw : asRecord(latestRaw).messages
       const latestPagination = asRecord(asRecord(latestRaw).pagination)
       if (Array.isArray(latestRows) && latestRows.length > 0) {
-        const latestPage = historyFromRows(latestRows).messages.map((message, index) => ({ ...message, id: `hl-${index}` }))
+        const latestPage = historyFromRows(latestRows).messages
         this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
+        this.historyLoadedRows = latestRows.length
+        this.historyBeforeCursor = typeof latestPagination.next_cursor === 'string' && latestPagination.next_cursor
+          ? latestPagination.next_cursor
+          : null
+        this.historyHasMore = latestPagination.has_more === true || latestRows.length >= pageSize
         painted = true
-        this.emit()
-        const hasMore = latestPagination.has_more === true || latestRows.length >= pageSize
-        if (!hasMore) return
-      }
-
-      // Session has more than one page: backfill the full transcript silently in the
-      // background and swap once ready, keeping the latest reply visible the whole time.
-      const fullMessages: Transcript['messages'] = []
-      for (let offset = 0; offset < 5000; offset += pageSize) {
-        const raw = await this.getJson(this.profileApiPath(
-          `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=${offset}&order=oldest`
-        )).catch(() => null)
-        if (this.openEpoch !== epoch) return
-        const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
-        if (!Array.isArray(rows) || rows.length === 0) break
-        const page = historyFromRows(rows).messages.map((message, index) => ({ ...message, id: `h-${offset + index}` }))
-        fullMessages.push(...page)
-        if (!painted) {
-          this.transcript = { messages: [...fullMessages], streaming: this.transcript.streaming }
-          painted = true
-          this.emit()
-        }
-        if (rows.length < pageSize) break
-      }
-      if (fullMessages.length > 0 && this.openEpoch === epoch) {
-        this.transcript = { messages: fullMessages, streaming: this.transcript.streaming }
-        painted = true
+        if (this.openingEpoch === epoch) this.openingEpoch = 0
         this.emit()
       }
     } finally {
@@ -3181,9 +3359,52 @@ export class HermesClient {
       if (painted && this.openEpoch === epoch) {
         this.hydratedEpoch = epoch
         this.cacheActiveTranscript()
+        this.emit()
       }
     }
     if (!painted && expected === 0) return
+  }
+
+  /** Prepend one older page of 120 messages when the user clicks "Load earlier messages". */
+  async loadEarlierHistory(): Promise<boolean> {
+    const id = this.live?.stored || this.live?.live
+    if (!id || !this.historyHasMore || this.loadingEarlier) return false
+    const epoch = this.openEpoch
+    const pageSize = 120
+    this.loadingEarlier = true
+    this.emit()
+    try {
+      const qs = this.historyBeforeCursor
+        ? `limit=${pageSize}&order=latest&before_cursor=${encodeURIComponent(this.historyBeforeCursor)}&include_compacted=true&tool_preview_chars=2048`
+        : `limit=${pageSize}&offset=${this.historyLoadedRows}&order=latest&include_compacted=true&tool_preview_chars=2048`
+      const raw = await this.getJson(this.profileApiPath(
+        `/api/sessions/${encodeURIComponent(id)}/messages?${qs}`
+      )).catch(() => null)
+      if (this.openEpoch !== epoch) return false
+      const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
+      const pagination = asRecord(asRecord(raw).pagination)
+      if (!Array.isArray(rows) || rows.length === 0) {
+        this.historyHasMore = false
+        return false
+      }
+      const older = historyFromRows(rows).messages.map((m, idx) => ({
+        ...m,
+        id: `older-${this.historyLoadedRows}-${idx}-${m.id}`,
+      }))
+      this.transcript = {
+        messages: [...older, ...this.transcript.messages],
+        streaming: this.transcript.streaming,
+      }
+      this.historyLoadedRows += rows.length
+      this.historyBeforeCursor = typeof pagination.next_cursor === 'string' && pagination.next_cursor
+        ? pagination.next_cursor
+        : null
+      this.historyHasMore = pagination.has_more === true || rows.length >= pageSize
+      return true
+    } finally {
+      this.loadingEarlier = false
+      if (this.openEpoch === epoch) this.emit()
+    }
   }
 
   private withProfile(path: string): string {

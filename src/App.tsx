@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
@@ -14,6 +14,7 @@ import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
 import { SettingsScreen } from './SettingsScreen'
 import { HomeScreen } from './home/HomeScreen'
+import { InboxScreen, type InboxItem } from './InboxScreen'
 import { MemoryWikiScreen } from './wiki/MemoryWikiScreen'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
@@ -43,6 +44,49 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const [leftTitle, setLeftTitle] = useState(() => localStorage.getItem('icyteru-left-title') || 'Agents')
   const [homeOpen, setHomeOpen] = useState(false)
   const [wikiOpen, setWikiOpen] = useState(false)
+  const [inboxOpen, setInboxOpen] = useState(false)
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
+  const [inboxUnread, setInboxUnread] = useState(0)
+  const [inboxLoading, setInboxLoading] = useState(false)
+  const [inboxError, setInboxError] = useState('')
+
+  const refreshInbox = useCallback(async () => {
+    if (!window.icyteru.listInbox) return
+    setInboxLoading(true)
+    setInboxError('')
+    try {
+      const res = await window.icyteru.listInbox(200)
+      setInboxItems(res.items)
+      setInboxUnread(res.unreadCount)
+    } catch (err) {
+      setInboxError(err instanceof Error ? err.message : 'Could not load inbox.')
+    } finally {
+      setInboxLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (snapshot.phase !== 'ready') return
+    void refreshInbox()
+  }, [snapshot.phase, snapshot.activeProfile, refreshInbox])
+
+  const handleMarkInboxRead = useCallback(async (sessionId: string, read: boolean) => {
+    setInboxItems(prev => {
+      const next = prev.map(item => (item.session_id === sessionId ? { ...item, unread: !read } : item))
+      setInboxUnread(next.filter(item => item.unread).length)
+      return next
+    })
+    await window.icyteru.markInboxRead?.(sessionId, read)
+  }, [])
+
+  const handleOpenInboxItem = useCallback((item: InboxItem) => {
+    if (item.unread) void handleMarkInboxRead(item.session_id, true)
+    setInboxOpen(false)
+    setHomeOpen(false)
+    setWikiOpen(false)
+    setPhoneView('chat')
+    void window.icyteru.openSession(item.session_id)
+  }, [handleMarkInboxRead])
   const [appHidden, setAppHidden] = useState(() => typeof document !== 'undefined' && document.hidden)
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null)
   const [muted, setMuted] = useState(() => {
@@ -428,12 +472,26 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               updateAvailable={updateAvailable}
               homeOpen={homeOpen}
               wikiOpen={wikiOpen}
-              onToggleHome={() => { setWikiOpen(false); setHomeOpen(open => !open) }}
-              onCloseHome={() => { setHomeOpen(false); setWikiOpen(false) }}
+              inboxOpen={inboxOpen}
+              inboxUnread={inboxUnread}
+              onToggleHome={() => { setWikiOpen(false); setInboxOpen(false); setHomeOpen(open => !open) }}
+              onCloseHome={() => { setHomeOpen(false); setWikiOpen(false); setInboxOpen(false) }}
               onToggleWiki={() => {
                 if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
                 setHomeOpen(false)
+                setInboxOpen(false)
                 setWikiOpen(open => !open)
+                setPhoneView('chat')
+              }}
+              onToggleInbox={() => {
+                if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                setHomeOpen(false)
+                setWikiOpen(false)
+                setInboxOpen(open => {
+                  const next = !open
+                  if (next) void refreshInbox()
+                  return next
+                })
                 setPhoneView('chat')
               }}
             />
@@ -451,7 +509,18 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                 }}
               />
             )}
-            {wikiOpen && !homeOpen && snapshot.screen !== 'settings' && (
+            {inboxOpen && !homeOpen && snapshot.screen !== 'settings' && (
+              <InboxScreen
+                items={inboxItems}
+                loading={inboxLoading}
+                error={inboxError}
+                onRefresh={() => void refreshInbox()}
+                onOpenItem={handleOpenInboxItem}
+                onMarkRead={(sid, read) => void handleMarkInboxRead(sid, read)}
+                onBack={() => setInboxOpen(false)}
+              />
+            )}
+            {wikiOpen && !homeOpen && !inboxOpen && snapshot.screen !== 'settings' && (
               <MemoryWikiScreen
                 activeProfile={snapshot.activeProfile}
                 profiles={snapshot.profiles}
@@ -469,7 +538,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                 onClose={() => setWikiOpen(false)}
               />
             )}
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
               role="separator"
@@ -484,7 +553,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, onToggleHome, onCloseHome, onToggleWiki }: {
+function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, inboxOpen, inboxUnread, onToggleHome, onCloseHome, onToggleWiki, onToggleInbox }: {
   snapshot: Snapshot
   title: string
   muted: boolean
@@ -492,9 +561,12 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
   updateAvailable: string | null
   homeOpen: boolean
   wikiOpen: boolean
+  inboxOpen: boolean
+  inboxUnread: number
   onToggleHome: () => void
   onCloseHome: () => void
   onToggleWiki: () => void
+  onToggleInbox: () => void
 }) {
   const phone = useContext(PhoneNav)
   const [adding, setAdding] = useState(false)
@@ -808,6 +880,25 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
           )
         })}
         {visibleProfiles.length === 0 && <p className="empty-list">All agents are hidden. Use the eye button beside Settings to unhide one.</p>}
+      </div>
+      <div className="side-inbox-wrap">
+        <button
+          className={`side-inbox-btn${inboxOpen ? ' active' : ''}`}
+          type="button"
+          title="Inbox (routine & cron deliveries)"
+          aria-label="Inbox"
+          aria-pressed={inboxOpen}
+          onClick={onToggleInbox}
+        >
+          <span className="side-inbox-left">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+            </svg>
+            <span className="side-inbox-label">Inbox</span>
+          </span>
+          {inboxUnread > 0 && <span className="side-inbox-badge">{inboxUnread}</span>}
+        </button>
       </div>
       <div className="side-footer" ref={footerRef}>
         {hiddenOpen && (

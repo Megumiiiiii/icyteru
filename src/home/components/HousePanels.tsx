@@ -562,10 +562,20 @@ function NewsPanel({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function refresh() {
+  async function refresh(triggerLive = false) {
     setLoading(true)
     setError(null)
     try {
+      if (triggerLive && window.icyteru.listCronJobs && window.icyteru.triggerCronJob) {
+        const jobs = await window.icyteru.listCronJobs().catch(() => [])
+        const newsJob = jobs.find((j) => /house news/i.test(j.name))
+        if (newsJob) {
+          const ok = await window.icyteru.triggerCronJob(newsJob.id).catch(() => false)
+          if (ok) {
+            await new Promise((r) => window.setTimeout(r, 2500))
+          }
+        }
+      }
       const { items, updatedAt } = await fetchTopicNews()
       setState((prev) => ({ ...prev, news: items, newsUpdatedAt: updatedAt }))
     } catch (err) {
@@ -576,7 +586,7 @@ function NewsPanel({
   }
 
   useEffect(() => {
-    void refresh()
+    void refresh(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -592,7 +602,7 @@ function NewsPanel({
             ? `Diperbarui ${new Date(state.newsUpdatedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`
             : 'AI · Hacker News · Crypto'}
         </span>
-        <button className="house-btn small" type="button" onClick={refresh} disabled={loading}>
+        <button className="house-btn small" type="button" onClick={() => void refresh(true)} disabled={loading}>
           {loading ? 'Mengambil…' : 'Perbarui'}
         </button>
       </div>

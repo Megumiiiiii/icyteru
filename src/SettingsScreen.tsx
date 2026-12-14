@@ -550,7 +550,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
                 </span>
                 <div>
                   <strong>Link previews</strong>
-                  <small>Shows a preview card for each web page a reply links to.</small>
+                  <small>Rich embeds from sites like YouTube and X.</small>
                 </div>
               </div>
               <button
