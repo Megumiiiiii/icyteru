@@ -170,8 +170,9 @@ export function SeaBackdrop() {
       raf = window.requestAnimationFrame(draw)
     }
 
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onVisibility = () => {
-      if (!document.hidden && !raf) {
+      if (!document.hidden && !raf && !reducedMotion.matches) {
         raf = window.requestAnimationFrame(draw)
       }
     }
@@ -180,7 +181,12 @@ export function SeaBackdrop() {
     window.addEventListener('resize', resize)
     window.addEventListener('pointerdown', onPointerDown, { passive: true })
     document.addEventListener('visibilitychange', onVisibility)
-    raf = window.requestAnimationFrame(draw)
+    if (reducedMotion.matches) {
+      draw(performance.now())
+      if (raf) { window.cancelAnimationFrame(raf); raf = 0 }
+    } else {
+      raf = window.requestAnimationFrame(draw)
+    }
 
     return () => {
       if (raf) window.cancelAnimationFrame(raf)

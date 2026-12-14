@@ -424,13 +424,13 @@ function SchedulePanel({
           onChange={(e) => setTime(e.target.value)}
           placeholder="Jam"
           className="house-input house-input-time"
-        />
+         aria-label="Jam"/>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Agenda baru…"
           className="house-input"
-        />
+         aria-label="Agenda baru…"/>
         <button className="house-btn" type="submit">
           Tambah
         </button>
@@ -710,7 +710,7 @@ function RequestPanel({
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Tulis perintah atau pertanyaan untuk Hermes…"
-      />
+       aria-label="Tulis perintah atau pertanyaan untuk Hermes…"/>
 
       <div className="house-meta-bar">
         <label className="house-check">
@@ -910,7 +910,7 @@ function WeatherPanel({
           value={cityInput}
           onChange={(e) => setCityInput(e.target.value)}
           placeholder="Cari kota (mis. Jakarta, Bandung)…"
-        />
+         aria-label="Cari kota (mis. Jakarta, Bandung)…"/>
         <button className="house-btn" type="submit" disabled={loading || !cityInput.trim()}>
           {loading ? '…' : 'Cek'}
         </button>
@@ -1129,7 +1129,7 @@ function HouseSettingsPanel({
             }))
           }
           placeholder="Jakarta"
-        />
+         aria-label="Jakarta"/>
       </div>
     </div>
   )

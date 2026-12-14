@@ -214,7 +214,7 @@ export function WorkspacePane({
             )}
           </div>
         </div>
-        {displayError && <p className="workspace-error">{displayError}</p>}
+        {displayError && <p className="workspace-error" role="alert">{displayError}</p>}
         {isOff ? (
           <div className="workspace-empty screen-off-card">
             <strong>Screen is off</strong>

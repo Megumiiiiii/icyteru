@@ -28,6 +28,7 @@ export function HomeScreen({
 }) {
   const { state, setState } = useIcyHomeState()
   const [tab, setTab] = useState<HomeTabId>('house')
+  const [confirmClear, setConfirmClear] = useState(false)
   const now = new Date()
   const tod = timeOfDayFor(now)
   const runningCount = snapshot.sessions.filter(s => s.running).length
@@ -89,7 +90,20 @@ export function HomeScreen({
                   </p>
                   <div className="row">
                     <button className="btn small" onClick={loadSample} type="button">Load sample data</button>
-                    <button className="btn small danger" onClick={() => clearAllIcyHome(setState)} type="button">Clear all data</button>
+                    {confirmClear ? (
+                      <>
+                        <button
+                          className="btn small danger"
+                          onClick={() => { clearAllIcyHome(setState); setConfirmClear(false) }}
+                          type="button"
+                        >
+                          Confirm clear
+                        </button>
+                        <button className="btn small" onClick={() => setConfirmClear(false)} type="button">Keep</button>
+                      </>
+                    ) : (
+                      <button className="btn small danger" onClick={() => setConfirmClear(true)} type="button">Clear all data</button>
+                    )}
                     <button
                       className="btn small"
                       onClick={() => setState((s: IcyHomeState) => ({ ...emptyState, lastDaily: s.lastDaily }))}

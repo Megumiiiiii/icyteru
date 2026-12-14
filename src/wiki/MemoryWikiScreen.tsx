@@ -208,6 +208,7 @@ export function MemoryWikiScreen({
                       value={query}
                       onChange={e => setQuery(e.target.value)}
                       placeholder={`Search ${chapterMeta.label.toLowerCase()}…`}
+                      aria-label={`Search ${chapterMeta.label.toLowerCase()}`}
                     />
                   </div>
                 )}

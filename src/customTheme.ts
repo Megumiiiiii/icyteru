@@ -159,10 +159,30 @@ export function rgbToCmyk({ r, g, b }: RgbColor): CmykColor {
   }
 }
 
-export function contrastInkForHex(hex: string): string {
+function srgbChannelToLinear(c: number): number {
+  const s = c / 255
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+}
+
+function relativeLuminance(hex: string): number {
   const { r, g, b } = hexToRgb(hex)
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.62 ? '#0f172a' : '#ffffff'
+  return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b)
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const lighter = Math.max(lumA, lumB)
+  const darker = Math.min(lumA, lumB)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+const DARK_INK = '#0f172a'
+const LIGHT_INK = '#ffffff'
+const DARK_INK_LUM = relativeLuminance(DARK_INK)
+const LIGHT_INK_LUM = 1
+
+export function contrastInkForHex(hex: string): string {
+  const bgLum = relativeLuminance(hex)
+  return contrastRatio(bgLum, DARK_INK_LUM) >= contrastRatio(bgLum, LIGHT_INK_LUM) ? DARK_INK : LIGHT_INK
 }
 
 const CUSTOM_CSS_VARS = ['--accent', '--accent-ink', '--liquid-base', '--user', '--bubble-user'] as const

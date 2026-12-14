@@ -41,7 +41,7 @@ export function DiaryTab({ state, setState }: Props) {
             </button>
           ))}
         </div>
-        <textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="Write about today…" />
+        <textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="Write about today…"  aria-label="Write about today…"/>
         <button className="btn small" type="button" onClick={add}>Save Entry</button>
       </div>
       <div className="card">
@@ -90,7 +90,7 @@ export function FeedTab({ state, setState }: Props) {
     <>
       <div className="card">
         <h3>Icytter Feed</h3>
-        <textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="Share a quick thought…" />
+        <textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="Share a quick thought…"  aria-label="Share a quick thought…"/>
         <button className="btn small" type="button" onClick={addPost}>Post</button>
         <div style={{ marginTop: 12 }}>
           {state.posts.length === 0 && <p className="muted">No posts yet.</p>}
@@ -105,8 +105,8 @@ export function FeedTab({ state, setState }: Props) {
 
       <div className="card">
         <h3>Bookmarks ({state.bookmarks.length})</h3>
-        <input value={bmTitle} onChange={e => setBmTitle(e.target.value)} placeholder="Title" />
-        <input value={bmUrl} onChange={e => setBmUrl(e.target.value)} placeholder="https://…" />
+        <input value={bmTitle} onChange={e => setBmTitle(e.target.value)} placeholder="Title"  aria-label="Title"/>
+        <input value={bmUrl} onChange={e => setBmUrl(e.target.value)} placeholder="https://…"  aria-label="https://…"/>
         <div className="row">
           <select value={bmCat} onChange={e => setBmCat(e.target.value)}>
             {BOOKMARK_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -147,11 +147,11 @@ export function WalletTab({ state, setState }: Props) {
     <>
       <div className="card">
         <h3>Wallet Summary</h3>
-        <p className="muted">House coins: <strong>🪙 {state.coins}</strong> · Logged spending: <strong>{formatMoney(total)}</strong></p>
-        <input value={label} onChange={e => setLabel(e.target.value)} placeholder="Item or expense" />
+        <p className="muted">Logged spending: <strong>{formatMoney(total)}</strong></p>
+        <input value={label} onChange={e => setLabel(e.target.value)} placeholder="Item or expense" aria-label="Item or expense" />
         <div className="row">
-          <input type="number" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} placeholder="Amount" />
-          <select value={category} onChange={e => setCategory(e.target.value)}>
+          <input type="number" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} placeholder="Amount" aria-label="Amount" />
+          <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Expense category">
             {EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
@@ -197,7 +197,7 @@ export function ListsTab({ state, setState }: Props) {
   return (
     <div className="card">
       <h3>Lists &amp; Wishlist</h3>
-      <input value={text} onChange={e => setText(e.target.value)} placeholder="Add a task, wishlist item, or title…" />
+      <input value={text} onChange={e => setText(e.target.value)} placeholder="Add a task, wishlist item, or title…"  aria-label="Add a task, wishlist item, or title…"/>
       <div className="row">
         <select value={category} onChange={e => setCategory(e.target.value as ListItem['category'])}>
           <option value="To-Do">To-Do</option>
@@ -243,7 +243,7 @@ export function WorksTab({ state, setState }: Props) {
   return (
     <div className="card">
       <h3>Works &amp; Projects</h3>
-      <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Project title" />
+      <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Project title"  aria-label="Project title"/>
       <div className="row">
         <select value={kind} onChange={e => setKind(e.target.value as WorkItem['kind'])}>
           <option value="Code">Code</option>
@@ -257,7 +257,7 @@ export function WorksTab({ state, setState }: Props) {
           <option value="Idea">Idea</option>
         </select>
       </div>
-      <input value={note} onChange={e => setNote(e.target.value)} placeholder="Short note (optional)" />
+      <input value={note} onChange={e => setNote(e.target.value)} placeholder="Short note (optional)"  aria-label="Short note (optional)"/>
       <button className="btn small" type="button" onClick={add}>Add Project</button>
       <div style={{ marginTop: 10 }}>
         {state.works.length === 0 && <p className="muted">No projects tracked yet.</p>}
@@ -295,15 +295,15 @@ export function TravelTab({ state, setState }: Props) {
   return (
     <div className="card">
       <h3>Travel Log</h3>
-      <input value={place} onChange={e => setPlace(e.target.value)} placeholder="City or destination" />
+      <input value={place} onChange={e => setPlace(e.target.value)} placeholder="City or destination"  aria-label="City or destination"/>
       <div className="row">
-        <input value={date} onChange={e => setDate(e.target.value)} placeholder="YYYY-MM" />
+        <input value={date} onChange={e => setDate(e.target.value)} placeholder="YYYY-MM"  aria-label="YYYY-MM"/>
         <select value={status} onChange={e => setStatus(e.target.value as TravelItem['status'])}>
           <option value="Dream">Dream</option>
           <option value="Visited">Visited</option>
         </select>
       </div>
-      <input value={note} onChange={e => setNote(e.target.value)} placeholder="Memories or plans…" />
+      <input value={note} onChange={e => setNote(e.target.value)} placeholder="Memories or plans…"  aria-label="Memories or plans…"/>
       <button className="btn small" type="button" onClick={add}>Add Place</button>
       <div style={{ marginTop: 10 }}>
         {state.travels.length === 0 && <p className="muted">No travel entries yet.</p>}

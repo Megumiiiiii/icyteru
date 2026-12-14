@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import {
   DEFAULT_CUSTOM_THEME,
   hexToRgb,
@@ -28,17 +29,45 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
   const [copied, setCopied] = useState(false)
   const svRef = useRef<HTMLDivElement | null>(null)
   const hueRef = useRef<HTMLDivElement | null>(null)
+  const modalRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setHexDraft(config.accent)
   }, [config.accent])
 
   useEffect(() => {
+    const prevFocus = document.activeElement as HTMLElement | null
+    const modal = modalRef.current
+    const focusables = () => modal
+      ? Array.from(modal.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      : []
+    const first = focusables()[0]
+    first?.focus()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+        return
+      }
+      if (event.key === 'Tab') {
+        const list = focusables()
+        if (list.length === 0) return
+        const head = list[0]
+        const tail = list[list.length - 1]
+        if (event.shiftKey && document.activeElement === head) {
+          event.preventDefault()
+          tail.focus()
+        } else if (!event.shiftKey && document.activeElement === tail) {
+          event.preventDefault()
+          head.focus()
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      prevFocus?.focus?.()
+    }
   }, [onClose])
 
   const rgb = hsvToRgb(hsv)
@@ -91,6 +120,33 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
     updateHueFromClient(event.clientX)
   }
 
+  function handleSvKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 10 : 2
+    let nextS = hsv.s
+    let nextV = hsv.v
+    if (event.key === 'ArrowRight') nextS = Math.min(100, hsv.s + step)
+    else if (event.key === 'ArrowLeft') nextS = Math.max(0, hsv.s - step)
+    else if (event.key === 'ArrowUp') nextV = Math.min(100, hsv.v + step)
+    else if (event.key === 'ArrowDown') nextV = Math.max(0, hsv.v - step)
+    else if (event.key === 'Home') nextS = 0
+    else if (event.key === 'End') nextS = 100
+    else return
+    event.preventDefault()
+    commitHsv({ h: hsv.h, s: nextS, v: nextV })
+  }
+
+  function handleHueKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 15 : 3
+    let nextH = hsv.h
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') nextH = Math.min(359, hsv.h + step)
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') nextH = Math.max(0, hsv.h - step)
+    else if (event.key === 'Home') nextH = 0
+    else if (event.key === 'End') nextH = 359
+    else return
+    event.preventDefault()
+    commitHsv({ h: nextH, s: hsv.s, v: hsv.v })
+  }
+
   function handleHexInput(raw: string) {
     setHexDraft(raw)
     const stripped = raw.trim().replace(/^#/, '')
@@ -126,9 +182,9 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
     onChange({ ...DEFAULT_CUSTOM_THEME })
   }
 
-  return (
+  return createPortal(
     <div className="custom-theme-backdrop" role="dialog" aria-modal="true" aria-label="Custom theme" onClick={onClose}>
-      <div className="custom-theme-modal" onClick={event => event.stopPropagation()}>
+      <div ref={modalRef} className="custom-theme-modal" onClick={event => event.stopPropagation()}>
         <header className="custom-theme-head">
           <div>
             <h3>Custom theme</h3>
@@ -140,9 +196,10 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
         <div className="custom-theme-options">
           <div className="custom-option-row">
             <span className="custom-option-label">Panel style</span>
-            <div className="custom-seg">
+            <div className="custom-seg" role="group" aria-label="Panel style">
               <button
                 type="button"
+                aria-pressed={config.surface === 'liquid'}
                 className={config.surface === 'liquid' ? 'solid' : 'ghost'}
                 onClick={() => setSurface('liquid')}
               >
@@ -150,6 +207,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
               </button>
               <button
                 type="button"
+                aria-pressed={config.surface === 'solid'}
                 className={config.surface === 'solid' ? 'solid' : 'ghost'}
                 onClick={() => setSurface('solid')}
               >
@@ -160,9 +218,10 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
 
           <div className="custom-option-row">
             <span className="custom-option-label">Background image</span>
-            <div className="custom-seg">
+            <div className="custom-seg" role="group" aria-label="Background image">
               <button
                 type="button"
+                aria-pressed={config.imageSource === 'dark'}
                 className={config.imageSource === 'dark' ? 'solid' : 'ghost'}
                 onClick={() => setImageSource('dark')}
               >
@@ -170,6 +229,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
               </button>
               <button
                 type="button"
+                aria-pressed={config.imageSource === 'light'}
                 className={config.imageSource === 'light' ? 'solid' : 'ghost'}
                 onClick={() => setImageSource('light')}
               >
@@ -177,6 +237,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
               </button>
               <button
                 type="button"
+                aria-pressed={config.imageSource === 'none'}
                 className={config.imageSource === 'none' ? 'solid' : 'ghost'}
                 onClick={() => setImageSource('none')}
               >
@@ -187,9 +248,10 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
 
           <div className="custom-option-row">
             <span className="custom-option-label">Text colour</span>
-            <div className="custom-seg">
+            <div className="custom-seg" role="group" aria-label="Text colour">
               <button
                 type="button"
+                aria-pressed={config.textScheme === 'light'}
                 className={config.textScheme === 'light' ? 'solid' : 'ghost'}
                 onClick={() => setTextScheme('light')}
               >
@@ -197,6 +259,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
               </button>
               <button
                 type="button"
+                aria-pressed={config.textScheme === 'dark'}
                 className={config.textScheme === 'dark' ? 'solid' : 'ghost'}
                 onClick={() => setTextScheme('dark')}
               >
@@ -220,8 +283,12 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
               style={{ backgroundColor: pureHueHex }}
               onPointerDown={handleSvPointerDown}
               onPointerMove={handleSvPointerMove}
+              onKeyDown={handleSvKeyDown}
               role="slider"
               aria-label="Saturation and brightness"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={hsv.s}
               aria-valuetext={`Saturation ${hsv.s}%, brightness ${hsv.v}%`}
               tabIndex={0}
             >
@@ -239,6 +306,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
             className="cp-hue"
             onPointerDown={handleHuePointerDown}
             onPointerMove={handleHuePointerMove}
+            onKeyDown={handleHueKeyDown}
             role="slider"
             aria-label="Hue"
             aria-valuemin={0}
@@ -246,6 +314,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
             aria-valuenow={hsv.h}
             tabIndex={0}
           >
+            <div className="cp-hue-track" aria-hidden="true" />
             <span
               className="cp-hue-thumb"
               style={{ left: `${(hsv.h / 359) * 100}%`, backgroundColor: pureHueHex }}
@@ -297,6 +366,7 @@ export function CustomThemeModal({ config, hasLightImage, hasDarkImage, onChange
           <button type="button" className="solid tiny" onClick={onClose}>Done</button>
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

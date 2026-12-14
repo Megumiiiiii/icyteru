@@ -1,32 +1,33 @@
-import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import type { AgentProfile, ProfileInsights } from '../shared/protocol'
-import { InsightsReport } from './InsightsReport'
 import { AvatarCrop } from './AvatarCrop'
 import { hydrateWorkspaceSettings } from './workspace-config'
-import { toPng } from 'html-to-image'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
 import { isTerminalSubagentStatus } from '../shared/protocol'
 import { Avatar } from './Avatar'
 import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
-import { SettingsScreen } from './SettingsScreen'
-import { HomeScreen } from './home/HomeScreen'
-import { InboxScreen, type InboxItem } from './InboxScreen'
-import { MemoryWikiScreen } from './wiki/MemoryWikiScreen'
+import type { InboxItem } from './InboxScreen'
 import { applyCustomThemeOverrides, CUSTOM_THEME_EVENT, getCustomTheme, resolveCustomBaseTheme, type CustomThemeConfig } from './customTheme'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
 import { SakuraPetals } from './SakuraPetals'
 import { Starfield } from './Starfield'
 import { Snowflakes } from './Snowflakes'
-import { GalaxyBackdrop } from './GalaxyBackdrop'
-import { SeaBackdrop } from './SeaBackdrop'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
 import { isRecent } from './time'
+
+const SettingsScreen = lazy(() => import('./SettingsScreen').then(m => ({ default: m.SettingsScreen })))
+const HomeScreen = lazy(() => import('./home/HomeScreen').then(m => ({ default: m.HomeScreen })))
+const InboxScreen = lazy(() => import('./InboxScreen').then(m => ({ default: m.InboxScreen })))
+const MemoryWikiScreen = lazy(() => import('./wiki/MemoryWikiScreen').then(m => ({ default: m.MemoryWikiScreen })))
+const InsightsReport = lazy(() => import('./InsightsReport').then(m => ({ default: m.InsightsReport })))
+const GalaxyBackdrop = lazy(() => import('./GalaxyBackdrop').then(m => ({ default: m.GalaxyBackdrop })))
+const SeaBackdrop = lazy(() => import('./SeaBackdrop').then(m => ({ default: m.SeaBackdrop })))
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 
@@ -461,8 +462,8 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         {!appHidden && mode === 'dark' && !image && <Starfield />}
         {!appHidden && mode === 'sakura' && !image && <SakuraPetals />}
         {!appHidden && mode === 'antartika' && !image && <Snowflakes />}
-        {!appHidden && mode === 'galaxy' && !image && <GalaxyBackdrop />}
-        {!appHidden && mode === 'sea' && !image && <SeaBackdrop />}
+        {!appHidden && mode === 'galaxy' && !image && <Suspense fallback={null}><GalaxyBackdrop /></Suspense>}
+        {!appHidden && mode === 'sea' && !image && <Suspense fallback={null}><SeaBackdrop /></Suspense>}
         {image && <div className="sky-photo" style={{ backgroundImage: `url("${image}")` }} />}
         <div className="sky-dim" />
       </div>
@@ -509,49 +510,51 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                 setPhoneView('chat')
               }}
             />
-            {snapshot.screen === 'settings' && (
-              <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
-            )}
-            {homeOpen && snapshot.screen !== 'settings' && (
-              <HomeScreen
-                snapshot={snapshot}
-                onBack={() => setHomeOpen(false)}
-                onOpenSession={(sid) => {
-                  setHomeOpen(false)
-                  setPhoneView('chat')
-                  void window.icyteru.openSession(sid)
-                }}
-              />
-            )}
-            {inboxOpen && !homeOpen && snapshot.screen !== 'settings' && (
-              <InboxScreen
-                items={inboxItems}
-                loading={inboxLoading}
-                error={inboxError}
-                onRefresh={() => void refreshInbox()}
-                onOpenItem={handleOpenInboxItem}
-                onMarkRead={(sid, read) => void handleMarkInboxRead(sid, read)}
-                onBack={() => setInboxOpen(false)}
-              />
-            )}
-            {wikiOpen && !homeOpen && !inboxOpen && snapshot.screen !== 'settings' && (
-              <MemoryWikiScreen
-                activeProfile={snapshot.activeProfile}
-                profiles={snapshot.profiles}
-                onOpenSession={async (sid, wikiProfile) => {
-                  try {
-                    if (wikiProfile && wikiProfile !== snapshot.activeProfile) {
-                      await window.icyteru.selectProfile(snapshot.activeGatewayId, wikiProfile)
-                    }
-                    await window.icyteru.openSession(sid)
-                  } finally {
-                    setWikiOpen(false)
+            <Suspense fallback={null}>
+              {snapshot.screen === 'settings' && (
+                <SettingsScreen snapshot={snapshot} appearance={appearance} onAppearance={setAppearance} leftTitle={leftTitle} onLeftTitle={changeLeftTitle} />
+              )}
+              {homeOpen && snapshot.screen !== 'settings' && (
+                <HomeScreen
+                  snapshot={snapshot}
+                  onBack={() => setHomeOpen(false)}
+                  onOpenSession={(sid) => {
+                    setHomeOpen(false)
                     setPhoneView('chat')
-                  }
-                }}
-                onClose={() => setWikiOpen(false)}
-              />
-            )}
+                    void window.icyteru.openSession(sid)
+                  }}
+                />
+              )}
+              {inboxOpen && !homeOpen && snapshot.screen !== 'settings' && (
+                <InboxScreen
+                  items={inboxItems}
+                  loading={inboxLoading}
+                  error={inboxError}
+                  onRefresh={() => void refreshInbox()}
+                  onOpenItem={handleOpenInboxItem}
+                  onMarkRead={(sid, read) => void handleMarkInboxRead(sid, read)}
+                  onBack={() => setInboxOpen(false)}
+                />
+              )}
+              {wikiOpen && !homeOpen && !inboxOpen && snapshot.screen !== 'settings' && (
+                <MemoryWikiScreen
+                  activeProfile={snapshot.activeProfile}
+                  profiles={snapshot.profiles}
+                  onOpenSession={async (sid, wikiProfile) => {
+                    try {
+                      if (wikiProfile && wikiProfile !== snapshot.activeProfile) {
+                        await window.icyteru.selectProfile(snapshot.activeGatewayId, wikiProfile)
+                      }
+                      await window.icyteru.openSession(sid)
+                    } finally {
+                      setWikiOpen(false)
+                      setPhoneView('chat')
+                    }
+                  }}
+                  onClose={() => setWikiOpen(false)}
+                />
+              )}
+            </Suspense>
             <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
@@ -601,6 +604,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
     if (!node || insightsShot === 'saving') return
     setInsightsShot('saving')
     try {
+      const { toPng } = await import('html-to-image')
       const dataUrl = await toPng(node, {
         pixelRatio: 2,
         cacheBust: true,
@@ -1088,7 +1092,9 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
               <div className="insights-body">
                 {insightsModal.data.report ? (
                   <div ref={insightsShotRef} className="insights-shot">
-                    <InsightsReport report={insightsModal.data.report} firstSessionAt={insightsModal.data.firstSessionAt} />
+                    <Suspense fallback={null}>
+                      <InsightsReport report={insightsModal.data.report} firstSessionAt={insightsModal.data.firstSessionAt} />
+                    </Suspense>
                   </div>
                 ) : insightsModal.data.rawText ? (
                   <pre className="insights-raw">{insightsModal.data.rawText}</pre>

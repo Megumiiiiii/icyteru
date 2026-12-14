@@ -244,7 +244,15 @@ export default function TetrisTab({
   return (
     <div className="card">
       <div className="bar-row" style={{ marginBottom: 10 }}>
-        <h3>🎮 Icy Tetris</h3>
+        <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+          </svg>
+          Icy Tetris
+        </h3>
         <div className="actions">
           {!running && !gameOver && (
             <button className="btn small" type="button" onClick={() => setRunning(true)}>

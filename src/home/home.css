@@ -823,3 +823,8 @@
   .house-bg-animated img,
   .house-sheet { animation: none; }
 }
+
+.icy-home-screen :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

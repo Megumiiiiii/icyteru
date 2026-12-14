@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { PhoneNav } from './phone'
 import { SakugaField } from './SakugaField'
@@ -7,8 +7,9 @@ import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
-import { CustomThemeModal } from './CustomThemeModal'
 import { getCustomTheme, setCustomTheme, type CustomThemeConfig } from './customTheme'
+
+const CustomThemeModal = lazy(() => import('./CustomThemeModal').then(m => ({ default: m.CustomThemeModal })))
 import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
 import {
   getSpokenProgressSettings,
@@ -208,7 +209,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   }
 
   return (
-    <section className="settings">
+    <main className="settings">
       <header className="chat-bar">
         <div>
           <h1>Settings</h1>
@@ -371,19 +372,21 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             </button>
           </div>
           {customModalOpen && (
-            <CustomThemeModal
-              config={customTheme}
-              hasLightImage={Boolean(appearance?.light)}
-              hasDarkImage={Boolean(appearance?.dark)}
-              onChange={next => {
-                const saved = setCustomTheme(next)
-                setCustomThemeState(saved)
-                if (snapshot.connection.theme !== 'custom') {
-                  void window.icyteru.setTheme('custom')
-                }
-              }}
-              onClose={() => setCustomModalOpen(false)}
-            />
+            <Suspense fallback={null}>
+              <CustomThemeModal
+                config={customTheme}
+                hasLightImage={Boolean(appearance?.light)}
+                hasDarkImage={Boolean(appearance?.dark)}
+                onChange={next => {
+                  const saved = setCustomTheme(next)
+                  setCustomThemeState(saved)
+                  if (snapshot.connection.theme !== 'custom') {
+                    void window.icyteru.setTheme('custom')
+                  }
+                }}
+                onClose={() => setCustomModalOpen(false)}
+              />
+            </Suspense>
           )}
           <div className="presentation-section">
             <h3 className="presentation-heading">Chat layout</h3>
@@ -749,7 +752,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </section>
         </div>
       </div>
-    </section>
+    </main>
   )
 }
 

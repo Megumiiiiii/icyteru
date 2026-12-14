@@ -184,7 +184,7 @@ export function ConnectScreen({ snapshot }: { snapshot: Snapshot }) {
         <p className="hint">
           A phone cannot use <code>127.0.0.1</code>, because that means the phone itself. Use the computer's LAN address or its Tailscale address, such as <code>http://100.x.x.x:9119</code>. A Telegram or Discord pairing code is not a session token.
         </p>
-        {result && <p className={ok ? 'banner ok' : 'banner'}>{result}</p>}
+        {result && <p className={ok ? 'banner ok' : 'banner'} role={ok ? 'status' : 'alert'}>{result}</p>}
         <div className="row">
           <button className="ghost" disabled={Boolean(busy)} onClick={() => void test()} type="button">
             {busy === 'test' ? 'Testing…' : 'Test connection'}

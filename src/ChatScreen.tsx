@@ -1673,7 +1673,7 @@ useEffect(() => {
 
   return (
     <>
-      <section className="chat">
+      <main className="chat" aria-hidden={hidden || undefined}>
         <header className="chat-bar">
           <div className="chat-left">
             <button
@@ -1701,7 +1701,9 @@ useEffect(() => {
             </div>
           </div>
           <div className="chat-title">
-            <h1 title={active?.title || 'New chat'}>{active?.title || 'New chat'}</h1>
+            {hidden
+              ? <span className="chat-title-hidden" title={active?.title || 'New chat'}>{active?.title || 'New chat'}</span>
+              : <h1 title={active?.title || 'New chat'}>{active?.title || 'New chat'}</h1>}
           </div>
           <div className="bar-actions">
             <button
@@ -2059,8 +2061,8 @@ useEffect(() => {
                 className={`slash-item${idx === slashIndex ? ' active' : ''}`}
                 onMouseDown={event => {
                   event.preventDefault()
-                  selectSlashCommand(item)
                 }}
+                onClick={() => selectSlashCommand(item)}
               >
                 <strong>{item.cmd}</strong>
                 <span>{item.desc}</span>
@@ -2285,7 +2287,7 @@ useEffect(() => {
           </div>,
           document.body
         )}
-      </section>
+      </main>
       {panel && (
         <SidePanel
           snapshot={snapshot}
