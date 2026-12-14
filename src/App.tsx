@@ -16,6 +16,7 @@ import { SettingsScreen } from './SettingsScreen'
 import { HomeScreen } from './home/HomeScreen'
 import { InboxScreen, type InboxItem } from './InboxScreen'
 import { MemoryWikiScreen } from './wiki/MemoryWikiScreen'
+import { applyCustomThemeOverrides, CUSTOM_THEME_EVENT, getCustomTheme, resolveCustomBaseTheme, type CustomThemeConfig } from './customTheme'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
 import { SakuraPetals } from './SakuraPetals'
@@ -111,13 +112,26 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const lastQuestion = useRef<string | null>(null)
   const prevRunningSessionsRef = useRef<Map<string, string>>(new Map())
   const sizeRef = useRef({ left: leftWidth, right: rightWidth })
-  const dark = useDark(snapshot.connection.theme)
+  const [customTheme, setCustomThemeState] = useState<CustomThemeConfig>(getCustomTheme)
+  useEffect(() => {
+    const onCustom = () => setCustomThemeState(getCustomTheme())
+    window.addEventListener(CUSTOM_THEME_EVENT, onCustom)
+    return () => window.removeEventListener(CUSTOM_THEME_EVENT, onCustom)
+  }, [])
+  const dark = useDark(snapshot.connection.theme, customTheme)
   const mode = snapshot.connection.theme === 'system'
     ? (dark ? 'github-dark' : 'github-light')
-    : snapshot.connection.theme
-  const image = mode === 'github-light' || mode === 'github-dark' || mode === 'liquid-light' || mode === 'liquid-dark'
-    ? (mode === 'github-dark' || mode === 'liquid-dark' ? appearance?.dark : appearance?.light)
-    : null
+    : snapshot.connection.theme === 'custom'
+      ? resolveCustomBaseTheme(customTheme)
+      : snapshot.connection.theme
+  const image = snapshot.connection.theme === 'custom'
+    ? (customTheme.imageSource === 'dark' ? appearance?.dark : customTheme.imageSource === 'light' ? appearance?.light : null)
+    : mode === 'github-light' || mode === 'github-dark' || mode === 'liquid-light' || mode === 'liquid-dark'
+      ? (mode === 'github-dark' || mode === 'liquid-dark' ? appearance?.dark : appearance?.light)
+      : null
+  useEffect(() => {
+    applyCustomThemeOverrides(snapshot.connection.theme === 'custom', customTheme)
+  }, [snapshot.connection.theme, customTheme])
   useEffect(() => {
     void window.icyteru.getAppearance().then(setAppearance).catch(() => undefined)
   }, [])
@@ -1330,33 +1344,38 @@ function HandsButton() {
   )
 }
 
-function useDark(theme: ThemePreference): boolean {
-  const [dark, setDark] = useState(() => resolveDark(theme))
+function useDark(theme: ThemePreference, customTheme?: CustomThemeConfig): boolean {
+  const [dark, setDark] = useState(() => resolveDark(theme, customTheme))
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const update = () => {
-      applyTheme(theme)
-      setDark(resolveDark(theme))
+      applyTheme(theme, customTheme)
+      setDark(resolveDark(theme, customTheme))
     }
     update()
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
-  }, [theme])
+  }, [theme, customTheme])
   return dark
 }
 
 const DARK_THEMES = new Set<ThemePreference>(['dark', 'abyss', 'github-dark', 'liquid-dark', 'transparent', 'galaxy', 'sea', 'nous'])
 
-function resolveDark(theme: ThemePreference): boolean {
+function resolveDark(theme: ThemePreference, customTheme?: CustomThemeConfig): boolean {
+  if (theme === 'custom') return (customTheme ?? getCustomTheme()).textScheme === 'light'
   if (theme === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches
   return DARK_THEMES.has(theme)
 }
 
-function applyTheme(theme: ThemePreference): void {
+function applyTheme(theme: ThemePreference, customTheme?: CustomThemeConfig): void {
+  const cfg = customTheme ?? getCustomTheme()
   const mode = theme === 'system'
     ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'github-dark' : 'github-light')
-    : theme
+    : theme === 'custom'
+      ? resolveCustomBaseTheme(cfg)
+      : theme
   document.documentElement.dataset.theme = mode
+  applyCustomThemeOverrides(theme === 'custom', cfg)
   localStorage.setItem('icyteru-theme', theme)
 }
 

@@ -7,6 +7,8 @@ import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, withVncSocketPath } from './workspace-config'
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
+import { CustomThemeModal } from './CustomThemeModal'
+import { getCustomTheme, setCustomTheme, type CustomThemeConfig } from './customTheme'
 import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
 import {
   getSpokenProgressSettings,
@@ -79,11 +81,14 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
       return 0.15
     }
   })
+  const [customTheme, setCustomThemeState] = useState<CustomThemeConfig>(getCustomTheme)
+  const [customModalOpen, setCustomModalOpen] = useState(false)
   const isLiquid = snapshot.connection.theme === 'liquid-light'
     || snapshot.connection.theme === 'liquid-dark'
     || snapshot.connection.theme === 'transparent'
     || snapshot.connection.theme === 'galaxy'
     || snapshot.connection.theme === 'sea'
+    || (snapshot.connection.theme === 'custom' && customTheme.surface === 'liquid')
   function changeLiquidTint(next: number) {
     const clamped = Math.min(1, Math.max(0, next))
     setLiquidTint(clamped)
@@ -339,7 +344,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
         <section>
           <h2>Appearance</h2>
           <div className="theme-choices theme-grid">
-            {THEME_PREFERENCES.map(theme => (
+            {THEME_PREFERENCES.filter(theme => theme !== 'custom').map(theme => (
               <button
                 key={theme}
                 className={snapshot.connection.theme === theme ? 'solid' : 'ghost'}
@@ -350,7 +355,36 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               </button>
             ))}
           </div>
-          <p className="hint">Paper is the warm writing paper. Sakura is pink with petals. Antartika is icy blue, Kraft is warm cardboard, Stars is the purple night sky, Abyss is deep teal, GitHub themes are plain light/dark, Liquid Light/Dark are translucent glass themes, Transparent makes the desktop window see-through, Galaxy/Sea are animated cosmic and ocean liquid glass themes, and Nous is deep ink blue with soft-white accents. System follows GitHub Light/Dark. Custom images below apply to GitHub and Liquid Light/Dark.</p>
+          <div className="row sakuga-toggle-row centered custom-theme-trigger-row">
+            <button
+              className={snapshot.connection.theme === 'custom' ? 'solid custom-theme-trigger' : 'ghost custom-theme-trigger'}
+              type="button"
+              onClick={() => {
+                if (snapshot.connection.theme !== 'custom') {
+                  void window.icyteru.setTheme('custom')
+                }
+                setCustomModalOpen(true)
+              }}
+            >
+              <span className="custom-theme-dot" style={{ background: customTheme.accent }} aria-hidden="true" />
+              Custom
+            </button>
+          </div>
+          {customModalOpen && (
+            <CustomThemeModal
+              config={customTheme}
+              hasLightImage={Boolean(appearance?.light)}
+              hasDarkImage={Boolean(appearance?.dark)}
+              onChange={next => {
+                const saved = setCustomTheme(next)
+                setCustomThemeState(saved)
+                if (snapshot.connection.theme !== 'custom') {
+                  void window.icyteru.setTheme('custom')
+                }
+              }}
+              onClose={() => setCustomModalOpen(false)}
+            />
+          )}
           <div className="presentation-section">
             <h3 className="presentation-heading">Chat layout</h3>
             <p className="hint">Where your messages and replies sit.</p>
@@ -1742,6 +1776,7 @@ function themeLabel(theme: ThemePreference): string {
     galaxy: 'Galaxy',
     sea: 'Sea',
     nous: 'Nous',
+    custom: 'Custom',
     system: 'System'
   }
   return labels[theme]
