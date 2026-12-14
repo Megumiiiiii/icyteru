@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type EmbedKind = 'youtube' | 'twitter' | 'spotify' | 'vimeo' | 'generic'
 
@@ -114,6 +114,56 @@ function VideoPreview({ link }: { link: ParsedLinkEmbed }) {
   )
 }
 
+function isLightDocumentTheme(): boolean {
+  if (typeof document === 'undefined') return false
+  const theme = (document.documentElement.dataset.theme || '').toLowerCase()
+  return ['light', 'kraft', 'github-light', 'sakura', 'antartika', 'liquid-light'].includes(theme)
+}
+
+function TweetEmbed({ link }: { link: ParsedLinkEmbed }) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const [height, setHeight] = useState(420)
+  const [light, setLight] = useState(isLightDocumentTheme)
+
+  useEffect(() => {
+    const syncTheme = () => setLight(isLightDocumentTheme())
+    const observer = new MutationObserver(syncTheme)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frameRef.current?.contentWindow) return
+      const data = event.data as Record<string, unknown> | null
+      if (!data || typeof data !== 'object') return
+      const tw = data['twttr.embed'] as { method?: string; params?: Array<{ height?: number }> } | undefined
+      if (tw?.method === 'twttr.private.resize') {
+        const nextH = tw.params?.[0]?.height
+        if (typeof nextH === 'number' && Number.isFinite(nextH) && nextH > 80) {
+          setHeight(Math.min(1400, Math.ceil(nextH) + 8))
+        }
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  const themedSrc = (link.embedUrl || '').replace(/([?&])theme=(?:dark|light)/, `$1theme=${light ? 'light' : 'dark'}`)
+  return (
+    <iframe
+      ref={frameRef}
+      className="rich-embed-frame rich-embed-tweet-auto"
+      title={link.title}
+      src={themedSrc}
+      scrolling="no"
+      style={{ ...frameStyle, height, overflow: 'hidden', background: 'transparent' }}
+      loading="lazy"
+      sandbox="allow-scripts allow-same-origin allow-popups"
+    />
+  )
+}
+
 export function RichLinkPreviewCard({ url, onOpen }: { url: string; onOpen?: (url: string) => void }) {
   const link = parseLinkEmbed(url)
   if (!link.host) return null
@@ -148,10 +198,7 @@ export function RichLinkPreviewCard({ url, onOpen }: { url: string; onOpen?: (ur
         {arrow}
       </a>
       {link.aspect === 'video' && <VideoPreview key={url} link={link} />}
-      {link.kind === 'twitter' && (
-        <iframe className="rich-embed-frame" title={link.title} src={link.embedUrl} style={frameStyle}
-          height={260} loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups" />
-      )}
+      {link.kind === 'twitter' && <TweetEmbed key={url} link={link} />}
       {link.kind === 'spotify' && (
         <iframe className="rich-embed-frame" title={link.title} src={link.embedUrl} style={frameStyle}
           height={152} loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" />

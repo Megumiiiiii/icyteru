@@ -2630,7 +2630,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   gap: 8px;
   padding: 7px 11px;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--ink);
+  background: transparent;
   border-bottom: 1px solid var(--line);
 }
 .rich-embed-head a {
@@ -2641,55 +2642,14 @@ button:disabled { opacity: 0.45; cursor: default; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rich-embed-yt {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  background: #000;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  display: block;
-}
-.rich-embed-yt img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.rich-embed-play {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 54px;
-  height: 38px;
-  border-radius: 12px;
-  background: rgba(220, 38, 38, 0.92);
-  color: #ffffff;
-  font-size: 18px;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-}
 .rich-embed-frame {
   width: 100%;
-  aspect-ratio: 16 / 9;
   border: none;
   display: block;
-  background: #000;
 }
-.rich-embed-tweet {
-  width: 100%;
-  height: 280px;
-  border: none;
-  display: block;
+.rich-embed-tweet-auto {
+  overflow: hidden;
   background: transparent;
-}
-.rich-embed-spotify {
-  width: 100%;
-  height: 152px;
-  border: none;
-  display: block;
 }
 
 /* Left sidebar Inbox button (placed directly above the bottom eye/shirt footer) */
