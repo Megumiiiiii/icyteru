@@ -2372,12 +2372,28 @@ button:disabled { opacity: 0.45; cursor: default; }
 :root[data-theme="liquid-dark"] .slash-menu,
 :root[data-theme="liquid-dark"] .queue-pop,
 :root[data-theme="liquid-dark"] .model-confirm,
+:root[data-theme="liquid-dark"] .hands-panel,
 :root[data-theme="transparent"] .model-pop,
 :root[data-theme="transparent"] .reasoning-menu .model-pop,
 :root[data-theme="transparent"] .session-reasoning-menu,
 :root[data-theme="transparent"] .slash-menu,
 :root[data-theme="transparent"] .queue-pop,
-:root[data-theme="transparent"] .model-confirm {
+:root[data-theme="transparent"] .model-confirm,
+:root[data-theme="transparent"] .hands-panel,
+:root[data-theme="galaxy"] .model-pop,
+:root[data-theme="galaxy"] .reasoning-menu .model-pop,
+:root[data-theme="galaxy"] .session-reasoning-menu,
+:root[data-theme="galaxy"] .slash-menu,
+:root[data-theme="galaxy"] .queue-pop,
+:root[data-theme="galaxy"] .model-confirm,
+:root[data-theme="galaxy"] .hands-panel,
+:root[data-theme="sea"] .model-pop,
+:root[data-theme="sea"] .reasoning-menu .model-pop,
+:root[data-theme="sea"] .session-reasoning-menu,
+:root[data-theme="sea"] .slash-menu,
+:root[data-theme="sea"] .queue-pop,
+:root[data-theme="sea"] .model-confirm,
+:root[data-theme="sea"] .hands-panel {
   background: #161d2f !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   backdrop-filter: none !important;
@@ -2388,7 +2404,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 :root[data-theme="liquid-light"] .session-reasoning-menu,
 :root[data-theme="liquid-light"] .slash-menu,
 :root[data-theme="liquid-light"] .queue-pop,
-:root[data-theme="liquid-light"] .model-confirm {
+:root[data-theme="liquid-light"] .model-confirm,
+:root[data-theme="liquid-light"] .hands-panel {
   background: #ffffff !important;
   border-color: rgba(15, 23, 42, 0.14) !important;
   backdrop-filter: none !important;
