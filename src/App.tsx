@@ -456,7 +456,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         ? <ConnectScreen snapshot={snapshot} />
         : (
           <PhoneNav.Provider value={{ view: phoneView, setView: setPhoneView }}>
-          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
+          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
             <div
               className="resize-handle resize-left"
               role="separator"

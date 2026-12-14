@@ -2778,13 +2778,24 @@ button:disabled { opacity: 0.45; cursor: default; }
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-.model-list button {
-  width: 100%; text-align: left; border: 0; background: transparent; border-radius: 10px;
+.model-list button.model-pick-btn,
+.model-list > button {
+  flex: 1 1 auto; min-width: 0; width: auto; text-align: left; border: 0; background: transparent; border-radius: 10px;
   padding: 8px; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--ink);
 }
-.model-label { display: flex; flex-direction: column; min-width: 0; }
+.model-list button.model-fav-btn {
+  flex: 0 0 28px; width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center; border: 0; background: transparent;
+  color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.model-list button.model-fav-btn.is-fav { color: #fbbf24; opacity: 1; }
+.model-label { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .model-check { color: var(--ok); font-size: 14px; font-weight: 700; flex: 0 0 auto; }
-.model-list button.active, .model-list button:hover { background: var(--bg); }
+.model-list button.model-pick-btn.active,
+.model-list button.model-pick-btn:hover,
+.model-list > button.active,
+.model-list > button:hover { background: var(--bg); }
 .model-list em { color: var(--muted); font-style: normal; font-size: 12px; }
 .settings-model-field { display: grid; gap: 6px; margin: 12px 0; }
 .settings-field-label { font-size: 13px; font-weight: 560; }
