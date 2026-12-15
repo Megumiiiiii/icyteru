@@ -796,3 +796,18 @@ test('does not duplicate text when message.interim echoes message.delta across t
   assert.equal(transcript.messages.length, 1)
   assert.equal(transcript.messages[0].text, 'Aku kerjakan sekarang.\n\nIni penting: Ticko di Solana.')
 })
+
+test('ignores already_streamed message.interim with same segment and no offset so text never duplicates around tool calls', () => {
+  let transcript = emptyTranscript()
+  const line = 'Chunk route faucet-* sudah kudownload. Aku baca langsung.'
+  transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { turn_id: 't1', segment: 0, text: line, offset: 0 } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 'c1', name: 'terminal' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 'c1', name: 'terminal', summary: 'ok' } })
+  // Exact wire shape from gateway/run_turn_runner.py:462: same segment, no offset, already_streamed=true.
+  transcript = applyGatewayEvent(transcript, { type: 'message.interim', payload: { turn_id: 't1', segment: 0, text: line, already_streamed: true } })
+  assert.equal(transcript.messages.length, 1)
+  assert.equal(transcript.messages[0].text, line)
+  // Even without already_streamed flag, same-segment message.interim without offset must not concatenate A + A.
+  transcript = applyGatewayEvent(transcript, { type: 'message.interim', payload: { turn_id: 't1', segment: 0, text: line } })
+  assert.equal(transcript.messages[0].text, line)
+})

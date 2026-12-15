@@ -410,12 +410,21 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
   const next = cloneTranscriptTail(transcript)
   if (type === 'message.delta' || type === 'message.interim') {
     const incomingText = typeof payload.text === 'string' ? payload.text : null
+    const alreadyStreamed = type === 'message.interim' && payload.already_streamed === true
+    // Gateway emits `message.interim` with `already_streamed: true` (and the SAME
+    // `turn_id` + `segment`, with NO `offset`) right after `message.delta` to seal
+    // the segment (`gateway/run_turn_runner.py:462`). Never append it onto the
+    // already-streamed segment, or `applyDelta` concatenates `A + A` around the tool!
+    const lastMsg = next.messages[next.messages.length - 1]
+    const currentPending = lastMsg && lastMsg.role === 'assistant' && lastMsg.pending ? lastMsg : undefined
+    if (alreadyStreamed && currentPending && currentPending.text.trim()) {
+      next.streaming = true
+      return next
+    }
     // After a preamble completes (`message.complete` sets pending=false) and the next tool
     // starts a fresh assistant bubble, the gateway can echo that same preamble (verbatim or
     // as a cumulative prefix) via `message.interim` / `message.delta`. Strip it so live
     // bubbles and Spoken Progress never duplicate the previous assistant message.
-    const lastMsg = next.messages[next.messages.length - 1]
-    const currentPending = lastMsg && lastMsg.role === 'assistant' && lastMsg.pending ? lastMsg : undefined
     const currentIsEmpty = !(currentPending && currentPending.text.trim())
     let effectiveText = incomingText
     if (incomingText && incomingText.trim() && currentIsEmpty) {
@@ -431,7 +440,22 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
       typeof payload.turn_id === 'string' ? payload.turn_id : null,
       typeof payload.segment === 'number' ? payload.segment : type === 'message.interim' ? 1000 : 0
     )
-    writeSegment(message, key, effectiveText, numberOrNull(payload.offset))
+    const explicitOffset = numberOrNull(payload.offset)
+    if (type === 'message.interim' && explicitOffset == null && effectiveText) {
+      // `message.interim` carries the full commentary for its segment, not an append-only
+      // delta chunk. If the segment already holds that text (or ends with it), skip;
+      // otherwise write at offset 0 so it replaces/extends instead of doing `current + text`.
+      const existingSeg = metaFor(message).segments.get(key) ?? ''
+      const existingTrim = existingSeg.trim()
+      const incomingTrim = effectiveText.trim()
+      if (existingTrim && (existingTrim === incomingTrim || existingTrim.endsWith(incomingTrim))) {
+        next.streaming = true
+        return next
+      }
+      writeSegment(message, key, effectiveText, 0)
+    } else {
+      writeSegment(message, key, effectiveText, explicitOffset)
+    }
     // Also strip if token-by-token deltas accumulated an echoed prefix from the previous bubble.
     if (message.text.trim()) {
       const deduped = stripEchoedAssistantPrefix(next.messages, message, message.text)
