@@ -1797,6 +1797,7 @@ useEffect(() => {
               </div>
             )}
             <TranscriptMessages
+              key={`${snapshot.activeGatewayId}:${snapshot.activeProfile}:${snapshot.activeSessionId || 'new'}`}
               messages={snapshot.transcript.messages}
               profileName={snapshot.profileName}
               showReasoning={showReasoning}

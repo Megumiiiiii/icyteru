@@ -1351,7 +1351,7 @@ export class HermesClient {
         // subscription. Open them read-only from the profile's REST store.
         if (epoch !== this.openEpoch) return
         if (!this.transcript.messages.length) {
-          const raw = await this.getJson(this.profileApiPath(`/api/sessions/${encodeURIComponent(id)}/messages?limit=120&order=latest&tool_preview_chars=2048`)).catch(() => null)
+          const raw = await this.getJson(`/api/sessions/${encodeURIComponent(id)}/messages?limit=120&order=latest&tool_preview_chars=2048`).catch(() => null)
           if (epoch !== this.openEpoch) return
           const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
           if (!Array.isArray(rows)) {
@@ -3390,11 +3390,11 @@ export class HermesClient {
     let painted = false
     try {
       // Fetch ONLY the newest 120 rows with bounded tool previews (matching Hermes Desktop).
-      // Older pages are fetched on demand via loadEarlierHistory() instead of eagerly
-      // downloading 5,000 rows and mounting them all into React DOM at once.
-      const latestRaw = await this.getJson(this.profileApiPath(
+      // Use /api/sessions/{id}/messages?profile=<name> (via getJson/withProfile) because
+      // /p/<profile>/api/... returns the HTML shell on single-listener gateways.
+      const latestRaw = await this.getJson(
         `/api/sessions/${encodeURIComponent(id)}/messages?limit=${pageSize}&offset=0&order=latest&include_compacted=true&tool_preview_chars=2048`
-      )).catch(() => null)
+      ).catch(() => null)
       if (this.openEpoch !== epoch) return
       const latestRows = Array.isArray(latestRaw) ? latestRaw : asRecord(latestRaw).messages
       const latestPagination = asRecord(asRecord(latestRaw).pagination)
@@ -3409,6 +3409,23 @@ export class HermesClient {
         painted = true
         if (this.openingEpoch === epoch) this.openingEpoch = 0
         this.emit()
+      } else if (expected > 0 && !this.transcript.messages.length) {
+        // Safety fallback: if REST returned empty/HTML on a non-empty session, pull messages via WS session.resume.
+        const full = await this.rpc('session.resume', this.scope({ session_id: id })).catch(() => null)
+        if (this.openEpoch !== epoch || !full) return
+        const body = asRecord(full)
+        const rawRows = Array.isArray(body.messages) ? body.messages : null
+        const displayRows = Array.isArray(body.display_messages) ? body.display_messages : null
+        const rows = rawRows ?? displayRows
+        if (rows && rows.length > 0) {
+          this.transcript = {
+            messages: historyFromRows(rows, rawRows && displayRows ? displayRows : undefined).messages,
+            streaming: this.transcript.streaming,
+          }
+          painted = true
+          if (this.openingEpoch === epoch) this.openingEpoch = 0
+          this.emit()
+        }
       }
     } finally {
       if (this.historyHydration?.epoch === epoch) this.historyHydration = null
@@ -3433,9 +3450,9 @@ export class HermesClient {
       const qs = this.historyBeforeCursor
         ? `limit=${pageSize}&order=latest&before_cursor=${encodeURIComponent(this.historyBeforeCursor)}&include_compacted=true&tool_preview_chars=2048`
         : `limit=${pageSize}&offset=${this.historyLoadedRows}&order=latest&include_compacted=true&tool_preview_chars=2048`
-      const raw = await this.getJson(this.profileApiPath(
+      const raw = await this.getJson(
         `/api/sessions/${encodeURIComponent(id)}/messages?${qs}`
-      )).catch(() => null)
+      ).catch(() => null)
       if (this.openEpoch !== epoch) return false
       const rows = Array.isArray(raw) ? raw : asRecord(raw).messages
       const pagination = asRecord(asRecord(raw).pagination)
