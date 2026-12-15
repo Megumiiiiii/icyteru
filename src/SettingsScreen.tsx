@@ -938,9 +938,17 @@ function SpokenProgressCard() {
               )}
             </select>
           </label>
-          <p className="hint" style={{ margin: 0, alignSelf: 'end' }}>
-            CPU Japanese TTS on VPS (<code>irodori-tts-v5-mf</code> · <code>~/voices/*.voice.gguf</code>). Pilih <strong>Japanese</strong> di atas agar balasan otomatis diterjemahkan ke Jepang.
-          </p>
+          <label className="field">
+            <span>Local Irodori URL (opsional)</span>
+            <input
+              type="url"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="http://127.0.0.1:8765 (kosong = pakai VPS)"
+              value={settings.irodoriUrl}
+              onChange={e => update({ irodoriUrl: e.target.value })}
+            />
+          </label>
         </div>
       )}
       {settings.engine === 'gateway' && (
@@ -1019,8 +1027,11 @@ function SpokenProgressCard() {
             setTesting(true)
             setNote('')
             try {
+              const sampleText = settings.engine === 'irodori'
+                ? 'Halo, suara Irodori sudah siap.'
+                : 'Halo, aku lagi cek file dan jalanin test dulu ya, sebentar lagi beres.'
               const res = await spokenProgress.speakNow(
-                'Halo, aku lagi cek file dan jalanin test dulu ya, sebentar lagi beres.',
+                sampleText,
                 settings
               )
               if (res.fallback) {

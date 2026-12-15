@@ -11,8 +11,10 @@ export interface SpokenProgressSettings {
   gatewayProvider: string
   /** Optional gateway TTS voice / reference ID override (e.g. Fish Audio reference ID, ElevenLabs voice_id, OpenAI/Edge voice). */
   gatewayVoiceId: string
-  /** Optional path to a .voice.gguf file on the VPS for irodori-cpu. Empty = auto voice. */
+  /** Optional path to a .voice.gguf file on the VPS (or voice name on local Irodori server). Empty = auto voice. */
   irodoriVoice: string
+  /** Optional local Irodori HTTP server URL on the user's PC (e.g. http://127.0.0.1:8765). Empty = use Hermes VPS gateway. */
+  irodoriUrl: string
 }
 
 const STORAGE_KEY = 'icyteru.spoken-progress.v1'
@@ -27,6 +29,7 @@ const DEFAULT_SETTINGS: SpokenProgressSettings = {
   gatewayProvider: '',
   gatewayVoiceId: '',
   irodoriVoice: '',
+  irodoriUrl: '',
 }
 
 export function getSpokenProgressSettings(): SpokenProgressSettings {
@@ -51,6 +54,7 @@ export function getSpokenProgressSettings(): SpokenProgressSettings {
       gatewayProvider: typeof parsed.gatewayProvider === 'string' ? parsed.gatewayProvider.trim() : '',
       gatewayVoiceId: typeof parsed.gatewayVoiceId === 'string' ? parsed.gatewayVoiceId.trim() : '',
       irodoriVoice: typeof parsed.irodoriVoice === 'string' ? parsed.irodoriVoice.trim() : '',
+      irodoriUrl: typeof parsed.irodoriUrl === 'string' ? parsed.irodoriUrl.trim() : '',
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -166,6 +170,7 @@ class SpokenProgressPlayer {
   private queue: string[] = []
   private busy = false
   private currentAudio: HTMLAudioElement | null = null
+  private cancelPlayback: (() => void) | null = null
   private generation = 0
 
   enqueue(rawText: string, maxChars = 240): void {
@@ -192,6 +197,11 @@ class SpokenProgressPlayer {
     this.generation += 1
     this.queue = []
     this.busy = false
+    const cancel = this.cancelPlayback
+    this.cancelPlayback = null
+    if (cancel) {
+      try { cancel() } catch { /* ignore */ }
+    }
     if (this.currentAudio) {
       try {
         this.currentAudio.pause()
@@ -226,11 +236,59 @@ class SpokenProgressPlayer {
     }
   }
 
+  private async synthesizeLocalIrodori(text: string, settings: SpokenProgressSettings): Promise<string | null> {
+    const base = settings.irodoriUrl.trim().replace(/\/+$/, '')
+    if (!base) return null
+    let spoken = text
+    if (settings.language === 'japanese' && typeof window !== 'undefined' && window.icyteru?.translateSpeech) {
+      try {
+        spoken = await window.icyteru.translateSpeech(text, 'ja')
+      } catch {
+        // fall back to original text
+      }
+    }
+    const endpoint = base.endsWith('/tts') ? base : `${base}/tts`
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: spoken,
+        voice_id: settings.irodoriVoice || undefined,
+        speed: settings.rate,
+        language: settings.language,
+      }),
+    })
+    if (!response.ok) return null
+    const ctype = (response.headers.get('content-type') || '').toLowerCase()
+    if (ctype.includes('application/json')) {
+      const data = (await response.json()) as { audio_base64?: string; mime?: string }
+      if (data.audio_base64) {
+        return `data:${data.mime || 'audio/wav'};base64,${data.audio_base64}`
+      }
+      return null
+    }
+    const blob = await response.blob()
+    if (!blob.size) return null
+    return URL.createObjectURL(blob)
+  }
+
   private async playSingle(
     text: string,
     settings: SpokenProgressSettings,
     gen: number
   ): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
+    if (settings.engine === 'irodori' && settings.irodoriUrl.trim()) {
+      try {
+        const audioUrl = await this.synthesizeLocalIrodori(text, settings)
+        if (gen !== this.generation) return { engineUsed: 'irodori' }
+        if (audioUrl) {
+          await this.playAudioUrl(audioUrl, settings.rate, gen)
+          return { engineUsed: 'irodori' }
+        }
+      } catch {
+        // Fall through to gateway or local voice
+      }
+    }
     const isRemote = settings.engine === 'gateway' || settings.engine === 'irodori'
     if (isRemote && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {
       try {
@@ -271,13 +329,50 @@ class SpokenProgressPlayer {
         resolve()
         return
       }
-      const audio = new Audio(url)
+      let objectUrl: string | null = null
+      let src = url
+      // Convert data: URLs to compact Blob URLs so WebView2 / Chromium never stalls on large audio payloads
+      if (url.startsWith('data:')) {
+        try {
+          const comma = url.indexOf(',')
+          if (comma > 0) {
+            const meta = url.slice(5, comma)
+            const mime = meta.split(';')[0] || 'audio/mpeg'
+            const bin = atob(url.slice(comma + 1))
+            const bytes = new Uint8Array(bin.length)
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+            objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }))
+            src = objectUrl
+          }
+        } catch {
+          // keep original data URL
+        }
+      } else if (url.startsWith('blob:')) {
+        objectUrl = url
+      }
+      const audio = new Audio(src)
       audio.playbackRate = Math.min(1.5, Math.max(0.7, rate))
       this.currentAudio = audio
+      let settled = false
       const done = () => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(safetyTimer)
         if (this.currentAudio === audio) this.currentAudio = null
+        if (this.cancelPlayback === done) this.cancelPlayback = null
+        try {
+          audio.pause()
+          audio.src = ''
+        } catch {
+          // ignore
+        }
+        if (objectUrl) {
+          try { URL.revokeObjectURL(objectUrl) } catch { /* ignore */ }
+        }
         resolve()
       }
+      const safetyTimer = window.setTimeout(done, 45_000)
+      this.cancelPlayback = done
       audio.onended = done
       audio.onerror = done
       void audio.play().catch(done)
