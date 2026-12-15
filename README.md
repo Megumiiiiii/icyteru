@@ -276,6 +276,4 @@ Icyteru is provided as-is under the MIT license, without warranty. You use it at
 
 ## Thanks
 
-The gateway protocol and the WebSocket URL shape follow [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research, which is MIT licensed. See `THIRD_PARTY_NOTICES.md`.
-
-The quiet layout follows the feel of [Akeru Bot](https://www.akeru-bot.com/) ([source](https://github.com/opencoredev/akeru-bot), MIT). No Akeru code or artwork is included. The bot list itself follows Hermes Desktop's roster: avatar, name, last activity, and the latest line.
+For full third-party credits, inspirations, and license notices (Hermes Agent, Inter, Akeru Bot, Sakuga VFX, osu!lazer `osu-resources`, and `irodori-cpu` / Irodori-TTS v5), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
