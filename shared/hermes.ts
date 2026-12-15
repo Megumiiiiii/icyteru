@@ -3091,15 +3091,17 @@ export class HermesClient {
     // `/api/model/options` ignores `session_id` and always returns the profile default,
     // whereas WS `model.options` reads the live session's real provider & model (e.g. `vertex`).
     let models: unknown = null
+    let fromWsRpc = false
     if (this.live?.live && this.socket?.isOpen) {
       models = await this.rpc('model.options', this.scope({ session_id: this.live.live, picker_usage: true })).catch(() => null)
+      if (models) fromWsRpc = true
     }
     if (!models) {
       models = await this.getJson(modelOptionsPath(this.live?.live)).catch(() => null)
     }
     if (!models) return
     const next = normalizeModels(models)
-    if (next.currentModel && next.currentProvider) {
+    if (fromWsRpc && next.currentModel && next.currentProvider) {
       this.side.models = next
       return
     }
