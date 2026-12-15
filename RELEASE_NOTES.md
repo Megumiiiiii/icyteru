@@ -1,3 +1,44 @@
+## v0.0.116
+
+### Added
+
+- **Irodori Japanese TTS engine (`Settings → Spoken Progress → Irodori (JP)`)**:
+  - Dedicated 3rd TTS engine alongside Local / Gateway TTS with **Reply text** vs
+    **Japanese** auto-translation toggle (`/api/plugins/icyteru-push/translate`).
+  - Supports **Local Irodori URL** (e.g. `http://127.0.0.1:8795` running `speech.cpp` on
+    your PC GPU via `/v1/models` voice discovery + `/v1/audio/speech` WAV synthesis, with
+    automatic retry on busy) as well as **VPS Irodori CPU fallback** (`irodori-cpu`,
+    dynamic `~/voices/*.voice.gguf` dropdown).
+- **osu!lazer UI & keyboard sound effects (`src/uiSounds.ts`, `public/sfx/osu/*`)**:
+  tactile Web Audio sound effects for clicks, typing (including inside Sakuga Shadow DOM
+  inputs via `composedPath()`), hover, and notifications, with master volume and per-event
+  toggles in Settings.
+- **Frameless theme-aware Windows TitleBar (`src/TitleBar.tsx`)**: replaces the native
+  Windows titlebar with a custom draggable titlebar matching the active Icyteru theme.
+
+### Fixed
+
+- **Non-default profile session history loading (`hotaru`, `rin`, etc.)**: history
+  hydration and *Load earlier messages* now fetch `/api/sessions/{id}/messages?profile=<name>`
+  instead of `/p/<profile>/api/...` (which returned the HTML shell), with a WebSocket
+  `session.resume` safety fallback and per-session `key` on `<TranscriptMessages>` so
+  switching profiles never leaks stale bubbles.
+- **Model Picker live provider accuracy**: `refreshModelOptions()` now queries the
+  session-scoped WebSocket RPC `model.options` (`session_id`) first, so shared model IDs
+  like `google/gemini-4-neon` check the session's real provider (e.g. **Google Vertex AI**)
+  instead of falling back to the first matching provider (`Nous Portal`).
+- **Send / Regenerate socket reset resilience (`os error 10054`)**: `prompt.submit` now
+  auto-reconnects and retries once on dropped idle WebSocket frames with the same
+  `input_id`.
+- **Remote TTS playback reliability**: `playAudioUrl()` converts `data:` audio into `Blob`
+  URLs with cancelable `stop()` and safety timeouts so Test Voice never hangs on
+  `Speaking…`.
+
+### Docs
+
+- Added `osu!lazer (osu-resources)` and `irodori-cpu` / Irodori-TTS v5 attributions to
+  `THIRD_PARTY_NOTICES.md` and pointed `README.md#thanks` directly to it.
+
 ## v0.0.115
 
 ### Added
