@@ -18,6 +18,7 @@ import { SakuraPetals } from './SakuraPetals'
 import { Starfield } from './Starfield'
 import { Snowflakes } from './Snowflakes'
 import { initSakuga, syncSakugaPalette } from './sakuga'
+import { initUiSounds, playUiNotification } from './uiSounds'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
 import { isRecent } from './time'
 
@@ -138,6 +139,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   }, [])
   useEffect(() => {
     initSakuga(mode)
+    initUiSounds()
   }, [])
   useEffect(() => {
     syncSakugaPalette(mode)
@@ -238,12 +240,14 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
           pendingReply.current = null
           notifyTimer.current = null
           for (const id of pending.ids) seen.add(id)
+          playUiNotification('done')
           void window.icyteru.notify({ title: pending.title, body: pending.body })
         }, 2000)
       }
     }
     const question = snapshot.question
     if (question && question.id !== lastQuestion.current && !muted && canNotify) {
+      playUiNotification('done')
       void window.icyteru.notify({
         title: `${snapshot.profileName} needs you`,
         body: plainText(question.body || question.title).slice(0, 180)

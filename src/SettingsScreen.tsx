@@ -19,6 +19,13 @@ import {
   spokenProgress,
   type SpokenProgressSettings,
 } from './spokenProgress'
+import {
+  getUiSoundsSettings,
+  playUiSound,
+  setUiSoundsSettings,
+  UI_SOUNDS_EVENT,
+  type UiSoundsSettings,
+} from './uiSounds'
 import { autoFocusSearch, findModelChoiceIndex } from '../shared/model-choice'
 import type { AuthMode, FallbackModelEntry, ModelChoice } from '../shared/protocol'
 import type { Snapshot, ThemePreference } from '../shared/snapshot'
@@ -699,6 +706,7 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
         </section>
         <VrmPetCard />
         <SpokenProgressCard />
+        <UiSoundsCard />
         <WorkspaceCard />
         <BackgroundConnectionCard />
         <div className="settings-row-3">
@@ -1041,6 +1049,121 @@ function SpokenProgressCard() {
         </button>
       </div>
       {note && <p className="hint">{note}</p>}
+    </section>
+  )
+}
+
+function UiSoundsCard() {
+  const [sfx, setSfx] = useState<UiSoundsSettings>(getUiSoundsSettings)
+
+  useEffect(() => {
+    const sync = () => setSfx(getUiSoundsSettings())
+    window.addEventListener(UI_SOUNDS_EVENT, sync)
+    return () => window.removeEventListener(UI_SOUNDS_EVENT, sync)
+  }, [])
+
+  function update(patch: Partial<UiSoundsSettings>) {
+    setSfx(setUiSoundsSettings(patch))
+  }
+
+  return (
+    <section>
+      <h2>UI Sounds (osu!lazer)</h2>
+      <p className="hint">
+        Tactile menu clicks, hover ticks, keyboard typing sounds, and reply chimes from osu!lazer.
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          className={sfx.enabled ? 'solid' : 'ghost'}
+          role="switch"
+          aria-checked={sfx.enabled}
+          onClick={() => update({ enabled: !sfx.enabled })}
+        >
+          UI Sounds: {sfx.enabled ? 'On' : 'Off'}
+        </button>
+        <button
+          type="button"
+          className={sfx.clicks ? 'solid' : 'ghost'}
+          aria-pressed={sfx.clicks}
+          disabled={!sfx.enabled}
+          onClick={() => update({ clicks: !sfx.clicks })}
+        >
+          Clicks &amp; Menu
+        </button>
+        <button
+          type="button"
+          className={sfx.typing ? 'solid' : 'ghost'}
+          aria-pressed={sfx.typing}
+          disabled={!sfx.enabled}
+          onClick={() => update({ typing: !sfx.typing })}
+        >
+          Typing
+        </button>
+        <button
+          type="button"
+          className={sfx.hover ? 'solid' : 'ghost'}
+          aria-pressed={sfx.hover}
+          disabled={!sfx.enabled}
+          onClick={() => update({ hover: !sfx.hover })}
+        >
+          Hover
+        </button>
+        <button
+          type="button"
+          className={sfx.notifications ? 'solid' : 'ghost'}
+          aria-pressed={sfx.notifications}
+          disabled={!sfx.enabled}
+          onClick={() => update({ notifications: !sfx.notifications })}
+        >
+          Reply Chime
+        </button>
+      </div>
+      <div className="spoken-settings-grid">
+        <label className="field">
+          <span>Volume ({sfx.volume}%)</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            disabled={!sfx.enabled}
+            value={sfx.volume}
+            onChange={e => update({ volume: Number(e.target.value) })}
+          />
+        </label>
+      </div>
+      <div className="row">
+        <button
+          type="button"
+          className="ghost"
+          data-no-ui-sound="1"
+          onClick={() => playUiSound('default-select', { bypassEnabled: true })}
+        >
+          Test click
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          data-no-ui-sound="1"
+          onClick={() => {
+            playUiSound('key-press-1', { bypassEnabled: true })
+            window.setTimeout(() => playUiSound('key-press-2', { bypassEnabled: true }), 90)
+            window.setTimeout(() => playUiSound('key-press-3', { bypassEnabled: true }), 180)
+            window.setTimeout(() => playUiSound('key-confirm', { bypassEnabled: true }), 290)
+          }}
+        >
+          Test typing
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          data-no-ui-sound="1"
+          onClick={() => playUiSound('notification-done', { bypassEnabled: true })}
+        >
+          Test chime
+        </button>
+      </div>
     </section>
   )
 }
