@@ -66,3 +66,31 @@ removed so they reuse `src/sakuga-core.js`; `sakuga-textarea.js` is a local fork
 of `input.js` with a multiline `<textarea>` instead of a single-line `<input>`.
 
 Source: https://github.com/finktheartist/sakuga-vfx
+
+## osu!lazer (`osu-resources`)
+
+Copyright (c) ppy Pty Ltd
+
+The optional tactile UI and keyboard sound effect samples under `public/sfx/osu/`
+(played by `src/uiSounds.ts`) are sourced from `ppy/osu-resources` for osu!lazer.
+`ppy/osu-resources` assets are licensed under Creative Commons Attribution-NonCommercial
+4.0 International (CC BY-NC 4.0); osu!lazer code is MIT licensed.
+
+Sources:
+- https://github.com/ppy/osu-resources
+- https://github.com/ppy/osu
+
+## irodori-cpu & Irodori-TTS v5
+
+Icyteru's optional `Irodori (JP)` Spoken Progress engine integrates with
+`irodori-cpu` (Apache License 2.0) running on the user's Hermes gateway host
+(neither the binary nor model weights are bundled in Icyteru builds).
+
+`irodori-cpu` runs Aratako's Irodori-TTS v5-Small / v5-Small-MF and
+Semantic-DACVAE-Japanese-32dim models (MIT License), converted to GGUF via
+`speech.cpp`.
+
+Sources:
+- https://github.com/nyosegawa/irodori-cpu
+- https://github.com/Aratako/Irodori-TTS
+- https://github.com/nyosegawa/speech.cpp
