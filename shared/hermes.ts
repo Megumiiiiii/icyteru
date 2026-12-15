@@ -3093,7 +3093,7 @@ export class HermesClient {
     let models: unknown = null
     let fromWsRpc = false
     if (this.live?.live && this.socket?.isOpen) {
-      models = await this.rpc('model.options', this.scope({ session_id: this.live.live, picker_usage: true })).catch(() => null)
+      models = await this.rpc('model.options', this.scope({ session_id: this.live.live })).catch(() => null)
       if (models) fromWsRpc = true
     }
     if (!models) {
@@ -3101,6 +3101,9 @@ export class HermesClient {
     }
     if (!models) return
     const next = normalizeModels(models)
+    if (next.models.length === 0 && this.side.models.models.length > 0) {
+      next.models = this.side.models.models
+    }
     if (fromWsRpc && next.currentModel && next.currentProvider) {
       this.side.models = next
       return
