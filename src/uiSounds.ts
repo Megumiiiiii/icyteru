@@ -290,13 +290,17 @@ export function playUiOverlay(open: boolean): void {
   playUiSound(open ? 'overlay-pop-in' : 'overlay-pop-out', { gain: 0.85 })
 }
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  if (target.tagName === 'TEXTAREA') return true
-  if (target.tagName === 'INPUT') {
-    const type = (target as HTMLInputElement).type?.toLowerCase() || ''
-    return TEXT_INPUT_TYPES.has(type)
+function isEditableElement(target: EventTarget | null, path?: EventTarget[]): boolean {
+  const candidates = path && path.length > 0 ? path : (target ? [target] : [])
+  for (const node of candidates) {
+    if (!(node instanceof HTMLElement)) continue
+    if (node.isContentEditable) return true
+    const tag = node.tagName
+    if (tag === 'TEXTAREA' || tag === 'SAKUGA-TEXTAREA' || tag === 'SAKUGA-INPUT') return true
+    if (tag === 'INPUT') {
+      const type = (node as HTMLInputElement).type?.toLowerCase() || ''
+      if (TEXT_INPUT_TYPES.has(type)) return true
+    }
   }
   return false
 }
@@ -369,7 +373,7 @@ function handleKeyDown(event: KeyboardEvent): void {
   const settings = getUiSoundsSettings()
   if (!settings.enabled || !settings.typing) return
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
-  if (!isEditableElement(event.target)) return
+  if (!isEditableElement(event.target, event.composedPath?.())) return
 
   const now = performance.now()
   const minGap = event.repeat ? 45 : 14
