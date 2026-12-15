@@ -140,6 +140,31 @@ export function cleanTextForSpeech(raw: string, maxChars = 600): string {
   return (lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim()
 }
 
+export async function listLocalIrodoriVoices(baseUrl: string): Promise<Array<{ name: string; path: string }>> {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  if (!base) return []
+  try {
+    const res = await fetch(`${base}/v1/models`)
+    if (!res.ok) return []
+    const json = (await res.json()) as { data?: Array<{ id?: string; speech?: { voices?: unknown } }> }
+    const first = Array.isArray(json?.data) ? json.data[0] : undefined
+    const rawVoices = first?.speech?.voices
+    if (!Array.isArray(rawVoices)) return []
+    const out: Array<{ name: string; path: string }> = []
+    for (const item of rawVoices) {
+      const name = typeof item === 'string'
+        ? item.trim()
+        : (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
+          ? String((item as { name: string }).name).trim()
+          : '')
+      if (name && name !== 'none') out.push({ name, path: name })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 export function listAvailableVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return []
   const raw = window.speechSynthesis.getVoices() || []
@@ -240,33 +265,84 @@ class SpokenProgressPlayer {
     const base = settings.irodoriUrl.trim().replace(/\/+$/, '')
     if (!base) return null
     let spoken = text
-    if (settings.language === 'japanese' && typeof window !== 'undefined' && window.icyteru?.translateSpeech) {
-      try {
-        spoken = await window.icyteru.translateSpeech(text, 'ja')
-      } catch {
-        // fall back to original text
+    if (settings.language === 'japanese') {
+      if (typeof window !== 'undefined' && window.icyteru?.translateSpeech) {
+        try {
+          spoken = await window.icyteru.translateSpeech(text, 'ja')
+        } catch {
+          // fall back below
+        }
+      }
+      if (spoken === text) {
+        try {
+          const gtx = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ja&dt=t&q=${encodeURIComponent(text.slice(0, 600))}`
+          const tr = await fetch(gtx)
+          if (tr.ok) {
+            const payload = (await tr.json()) as unknown[]
+            if (Array.isArray(payload?.[0])) {
+              const joined = (payload[0] as unknown[])
+                .map(seg => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+                .join('')
+                .trim()
+              if (joined) spoken = joined
+            }
+          }
+        } catch {
+          // keep original text
+        }
       }
     }
-    const endpoint = base.endsWith('/tts') ? base : `${base}/tts`
-    const response = await fetch(endpoint, {
+    // Extract bare voice name if the stored value was a VPS .voice.gguf path
+    const rawVoice = settings.irodoriVoice.trim()
+    const voiceName = rawVoice
+      ? rawVoice.replace(/^.*[/\\]/, '').replace(/\.voice\.gguf$/i, '').replace(/\.wav$/i, '') || 'none'
+      : 'none'
+
+    // Support both speech.cpp OpenAI-compatible (/v1/audio/speech) and custom /tts servers
+    if (base.endsWith('/tts')) {
+      const response = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: spoken,
+          voice_id: voiceName === 'none' ? undefined : voiceName,
+          speed: settings.rate,
+          language: settings.language,
+        }),
+      })
+      if (!response.ok) return null
+      const ctype = (response.headers.get('content-type') || '').toLowerCase()
+      if (ctype.includes('application/json')) {
+        const data = (await response.json()) as { audio_base64?: string; mime?: string }
+        return data.audio_base64 ? `data:${data.mime || 'audio/wav'};base64,${data.audio_base64}` : null
+      }
+      const blob = await response.blob()
+      return blob.size ? URL.createObjectURL(blob) : null
+    }
+
+    let modelId = 'Irodori-TTS-v4.1-Small-MF'
+    try {
+      const mRes = await fetch(`${base}/v1/models`)
+      if (mRes.ok) {
+        const mJson = (await mRes.json()) as { data?: Array<{ id?: string }> }
+        const firstId = Array.isArray(mJson?.data) ? mJson.data[0]?.id : undefined
+        if (firstId) modelId = firstId
+      }
+    } catch {
+      // use fallback model id
+    }
+    const response = await fetch(`${base}/v1/audio/speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        text: spoken,
-        voice_id: settings.irodoriVoice || undefined,
+        model: modelId,
+        input: spoken,
+        voice: voiceName,
+        response_format: 'wav',
         speed: settings.rate,
-        language: settings.language,
       }),
     })
     if (!response.ok) return null
-    const ctype = (response.headers.get('content-type') || '').toLowerCase()
-    if (ctype.includes('application/json')) {
-      const data = (await response.json()) as { audio_base64?: string; mime?: string }
-      if (data.audio_base64) {
-        return `data:${data.mime || 'audio/wav'};base64,${data.audio_base64}`
-      }
-      return null
-    }
     const blob = await response.blob()
     if (!blob.size) return null
     return URL.createObjectURL(blob)

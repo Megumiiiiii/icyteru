@@ -14,6 +14,7 @@ import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnim
 import {
   getSpokenProgressSettings,
   listAvailableVoices,
+  listLocalIrodoriVoices,
   setSpokenProgressSettings,
   SPOKEN_PROGRESS_EVENT,
   spokenProgress,
@@ -836,10 +837,16 @@ function SpokenProgressCard() {
   const [testing, setTesting] = useState(false)
 
   useEffect(() => {
-    void window.icyteru.listIrodoriVoices?.().then(list => {
-      if (Array.isArray(list)) setIrodoriVoices(list)
+    let cancelled = false
+    const localUrl = settings.irodoriUrl.trim()
+    const loader = localUrl
+      ? listLocalIrodoriVoices(localUrl)
+      : (window.icyteru.listIrodoriVoices?.() ?? Promise.resolve([]))
+    void loader.then(list => {
+      if (!cancelled && Array.isArray(list)) setIrodoriVoices(list)
     }).catch(() => undefined)
-  }, [])
+    return () => { cancelled = true }
+  }, [settings.irodoriUrl])
 
   useEffect(() => {
     const sync = () => setSettings(getSpokenProgressSettings())
@@ -944,7 +951,7 @@ function SpokenProgressCard() {
               type="url"
               autoComplete="off"
               spellCheck={false}
-              placeholder="http://127.0.0.1:8765 (kosong = pakai VPS)"
+              placeholder="http://127.0.0.1:8795 (kosong = pakai VPS)"
               value={settings.irodoriUrl}
               onChange={e => update({ irodoriUrl: e.target.value })}
             />
