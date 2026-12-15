@@ -2285,25 +2285,60 @@ export class HermesClient {
     await this.ensureLive()
     const sessionId = this.live?.live
     if (!sessionId) throw new Error('This chat is not attached to a session yet — send a message first, then compress.')
-    // `session.mutate operation:'compress'` is fenced by expected_generation: the
-    // authority refuses the write with `invalid_params` when the field is missing
-    // (persistence/sqlite/authority/_mutation.py requires it for compress). Read the
-    // live generation the same way steer does instead of defaulting to 0.
-    const resumed = await this.rpc('session.resume', { session_id: sessionId }).catch(() => null)
-    const resumedBody = asRecord(resumed)
-    const generation = typeof resumedBody.execution_generation === 'number'
-      ? resumedBody.execution_generation
-      : (Number.isFinite(this.executionGeneration) ? this.executionGeneration : 0)
-    let revision = this.revision
-    if (!Number.isFinite(revision)) revision = 0
-    const result = await this.rpc('session.mutate', {
+    // `session.mutate operation:'compress'` is fenced by expected_revision and
+    // expected_generation. Use `omit_messages: true` so long sessions don't ship the
+    // full transcript just to read fresh revision/generation numbers.
+    const readFences = async (): Promise<{ revision: number; generation: number }> => {
+      const resumed = await this.rpc('session.resume', this.scope({
+        session_id: sessionId,
+        omit_messages: true
+      })).catch(() => null)
+      const resumedBody = asRecord(resumed)
+      const generation = typeof resumedBody.execution_generation === 'number'
+        ? resumedBody.execution_generation
+        : (Number.isFinite(this.executionGeneration) ? this.executionGeneration : 0)
+      const revision = typeof resumedBody.revision === 'number'
+        ? resumedBody.revision
+        : (Number.isFinite(this.revision) ? this.revision : 0)
+      this.executionGeneration = generation
+      this.revision = revision
+      return { revision, generation }
+    }
+    let { revision, generation } = await readFences()
+    const requestId = `compress:${crypto.randomUUID()}`
+    const runMutate = (rid: string, rev: number, gen: number) => this.rpc('session.mutate', this.scope({
       session_id: sessionId,
-      request_id: `compress:${crypto.randomUUID()}`,
-      expected_revision: revision,
-      expected_generation: generation,
+      request_id: rid,
+      expected_revision: rev,
+      expected_generation: gen,
       operation: 'compress',
       payload: {}
-    }, 300_000)
+    }), 300_000)
+    let result: unknown
+    try {
+      result = await runMutate(requestId, revision, generation)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const isTransportDrop = /10054|forcibly closed|connection reset|broken pipe|not connected|socket.*closed|websocket.*closed|disconnect|eof/i.test(message)
+      const isStaleFence = /stale_revision|stale_generation/i.test(message)
+      if (isTransportDrop && this.baseUrl) {
+        // The gateway wraps compress in asyncio.shield, so compression keeps running
+        // even if the client WebSocket drops mid-way (e.g. at 92%). Re-dial and replay
+        // with the exact same request_id so the gateway returns its stored receipt
+        // instead of surfacing a false error or compressing twice.
+        try { this.socket?.close() } catch { /* ignore */ }
+        const dial = await this.openSocket(this.baseUrl, this.token, false)
+        this.wsUrl = dial.wsUrl
+        this.protocols = dial.protocols
+        this.socket = dial.socket
+        result = await runMutate(requestId, revision, generation)
+      } else if (isStaleFence) {
+        ({ revision, generation } = await readFences())
+        result = await runMutate(`compress:${crypto.randomUUID()}`, revision, generation)
+      } else {
+        throw error
+      }
+    }
     const record = asRecord(result)
     const rows = Array.isArray(record.messages) ? record.messages : null
     if (rows) {
