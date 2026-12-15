@@ -3066,9 +3066,20 @@ export class HermesClient {
     if (described.ok) this.contract = readCreateContract(described.value)
   }
 
-  private providerForModel(model: string, choices = this.side.models.models): string {
+  private providerForModel(model: string, choices = this.side.models.models, preferredProvider = this.side.models.currentProvider): string {
     if (!model) return ''
-    const hit = choices.find(item => modelIdsMatch(item.id, model))
+    const matches = choices.filter(item => modelIdsMatch(item.id, model))
+    if (!matches.length) return ''
+    const pref = (preferredProvider || '').trim().toLowerCase()
+    if (pref) {
+      const exact = matches.find(item => {
+        const pid = (item.providerId || '').toLowerCase()
+        const pname = (item.provider || '').toLowerCase()
+        return pid === pref || pname === pref || (pid && pref.includes(pid)) || (pid && pid.includes(pref))
+      })
+      if (exact) return exact.providerId || exact.provider || ''
+    }
+    const hit = matches[0]
     return hit?.providerId || hit?.provider || ''
   }
 
@@ -3081,7 +3092,12 @@ export class HermesClient {
     const next = normalizeModels(models)
     if (currentModel) {
       const sameModel = modelIdsMatch(currentModel, next.currentModel)
-      const provider = (sameModel ? currentProvider : '') || this.providerForModel(currentModel, next.models) || currentProvider
+      // Prefer the gateway's authoritative currentProvider when the live session uses the same model
+      // (disambiguates shared model IDs like google/gemini-4-neon across Nous Portal vs Vertex AI).
+      const provider = (sameModel ? next.currentProvider : '')
+        || this.providerForModel(currentModel, next.models, next.currentProvider || currentProvider)
+        || next.currentProvider
+        || currentProvider
       next.currentModel = currentModel
       next.currentProvider = provider
     }
