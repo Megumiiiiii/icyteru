@@ -22,6 +22,7 @@
         "minHeight": 620,
         "center": true,
         "resizable": true,
+        "decorations": false,
         "visible": true,
         "transparent": true,
         "useHttpsScheme": true,

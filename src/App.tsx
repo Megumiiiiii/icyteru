@@ -19,6 +19,7 @@ import { Starfield } from './Starfield'
 import { Snowflakes } from './Snowflakes'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { initUiSounds, playUiNotification } from './uiSounds'
+import { TitleBar } from './TitleBar'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
 import { isRecent } from './time'
 
@@ -471,6 +472,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         {image && <div className="sky-photo" style={{ backgroundImage: `url("${image}")` }} />}
         <div className="sky-dim" />
       </div>
+      <TitleBar subtitle={snapshot.profileName || undefined} />
       {snapshot.screen === 'connect' || !snapshot.connection.url
         ? <ConnectScreen snapshot={snapshot} />
         : (

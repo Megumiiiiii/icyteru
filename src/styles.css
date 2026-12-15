@@ -380,6 +380,103 @@ body {
   background: var(--bg);
 }
 #root { position: relative; z-index: 1; height: 100%; min-height: 0; background: transparent; }
+#root:has(.titlebar) { display: flex; flex-direction: column; }
+#root:has(.titlebar) > .shell,
+#root:has(.titlebar) > .connect { flex: 1 1 auto; height: auto; min-height: 0; }
+
+.titlebar {
+  position: relative;
+  z-index: 60;
+  flex: 0 0 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding-left: 10px;
+  background: color-mix(in srgb, var(--sidebar) 92%, var(--bg) 8%);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  color: var(--muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-backdrop="stars"] .titlebar,
+html[data-backdrop="image"] .titlebar,
+:root[data-theme="liquid-dark"] .titlebar,
+:root[data-theme="liquid-light"] .titlebar,
+:root[data-theme="transparent"] .titlebar,
+:root[data-theme="galaxy"] .titlebar,
+:root[data-theme="sea"] .titlebar {
+  background: color-mix(in srgb, var(--glass) 78%, transparent);
+  backdrop-filter: blur(var(--panel-blur, 14px));
+  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
+}
+.titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+.titlebar-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  flex: none;
+  pointer-events: none;
+}
+.titlebar-name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  opacity: 0.9;
+}
+.titlebar-sep {
+  opacity: 0.45;
+}
+.titlebar-sub {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.titlebar-spacer {
+  flex: 1 1 auto;
+  height: 100%;
+}
+.titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: none;
+}
+.titlebar-btn {
+  width: 44px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.titlebar-btn:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.titlebar-btn:active {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.titlebar-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+.titlebar-close:active {
+  background: #c50f1f;
+  color: #ffffff;
+}
 html[data-backdrop="stars"] .sidebar,
 html[data-backdrop="stars"] .details,
 html[data-backdrop="stars"] .settings,
