@@ -253,7 +253,22 @@ function metaFor(message: TranscriptMessage): StreamMeta {
 
 function renderSegments(message: TranscriptMessage): void {
   const meta = metaFor(message)
-  message.text = meta.order.map(key => meta.segments.get(key) ?? '').filter(Boolean).join('\n\n')
+  const out: string[] = []
+  for (const key of meta.order) {
+    const raw = meta.segments.get(key) ?? ''
+    let seg = raw.trim()
+    if (!seg) continue
+    const prev = out[out.length - 1]
+    if (prev) {
+      if (seg === prev || prev.endsWith(seg)) continue
+      if (seg.startsWith(prev) && /\s/.test(seg.charAt(prev.length))) {
+        seg = seg.slice(prev.length).trimStart()
+        if (!seg) continue
+      }
+    }
+    out.push(seg)
+  }
+  message.text = out.join('\n\n')
 }
 
 function segmentKey(turnId?: string | null, segment?: number | null): string {

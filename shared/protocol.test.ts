@@ -780,3 +780,19 @@ test('strips echoed cumulative preamble on message.complete and multi-step tool 
   assert.equal(transcript.messages[2].text, '')
   assert.equal(transcript.messages[2].tools.length, 1)
 })
+
+test('does not duplicate text when message.interim echoes message.delta across tool steps in one turn', () => {
+  let transcript = emptyTranscript()
+  // Step 1: delta streams preamble, then 2 tools run, then gateway emits message.interim with the same preamble.
+  transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { turn_id: 't1', segment: 0, text: 'Aku kerjakan sekarang.' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 'c1', name: 'browser_exec' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 'c1', name: 'browser_exec', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.interim', payload: { turn_id: 't1', text: 'Aku kerjakan sekarang.' } })
+  // Step 2: new delta streams next update, then another tool, then interim echoes Step 2.
+  transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { turn_id: 't1', segment: 1, text: 'Ini penting: Ticko di Solana.' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 'c2', name: 'terminal' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 'c2', name: 'terminal', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.interim', payload: { turn_id: 't2', text: 'Ini penting: Ticko di Solana.' } })
+  assert.equal(transcript.messages.length, 1)
+  assert.equal(transcript.messages[0].text, 'Aku kerjakan sekarang.\n\nIni penting: Ticko di Solana.')
+})
