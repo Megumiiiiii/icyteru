@@ -354,16 +354,24 @@ class SpokenProgressPlayer {
     gen: number
   ): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
     if (settings.engine === 'irodori' && settings.irodoriUrl.trim()) {
-      try {
-        const audioUrl = await this.synthesizeLocalIrodori(text, settings)
-        if (gen !== this.generation) return { engineUsed: 'irodori' }
-        if (audioUrl) {
-          await this.playAudioUrl(audioUrl, settings.rate, gen)
-          return { engineUsed: 'irodori' }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const audioUrl = await this.synthesizeLocalIrodori(text, settings)
+          if (gen !== this.generation) return { engineUsed: 'irodori' }
+          if (audioUrl) {
+            await this.playAudioUrl(audioUrl, settings.rate, gen)
+            return { engineUsed: 'irodori' }
+          }
+        } catch {
+          // Retry once after a short backoff (e.g. if speech.cpp was finishing a keep-warm ping)
         }
-      } catch {
-        // Fall through to gateway or local voice
+        if (attempt === 0 && gen === this.generation) {
+          await new Promise(r => window.setTimeout(r, 450))
+        }
       }
+      if (gen !== this.generation) return { engineUsed: 'local', fallback: true }
+      await this.playLocalSpeech(text, settings, gen)
+      return { engineUsed: 'local', fallback: true }
     }
     const isRemote = settings.engine === 'gateway' || settings.engine === 'irodori'
     if (isRemote && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {

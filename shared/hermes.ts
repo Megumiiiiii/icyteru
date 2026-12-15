@@ -1987,18 +1987,36 @@ export class HermesClient {
     this.setSessionRunning([this.live!.live, this.live!.stored], true)
     this.emit()
     try {
-      const liveId = this.live!.live
-      const params = {
-        session_id: liveId,
-        ...await this.promptContent(liveId, body, attachments),
-        input_id: submissionId
+      const submitPrompt = async () => {
+        const liveId = this.live!.live
+        const params = {
+          session_id: liveId,
+          ...await this.promptContent(liveId, body, attachments),
+          input_id: submissionId
+        }
+        try {
+          await this.rpc('prompt.submit', this.scope(params))
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (!/invalid|unexpected|unknown param/i.test(message)) throw error
+          await this.rpc('prompt.submit', this.scope({ ...params, input_id: undefined }))
+        }
       }
       try {
-        await this.rpc('prompt.submit', this.scope(params))
+        await submitPrompt()
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
-        if (!/invalid|unexpected|unknown param/i.test(message)) throw error
-        await this.rpc('prompt.submit', this.scope({ ...params, input_id: undefined }))
+        const isTransportDrop = /10054|forcibly closed|connection reset|broken pipe|not connected|socket.*closed|eof/i.test(message)
+        if (!isTransportDrop || !this.baseUrl) throw error
+        // Stale idle WebSocket dropped mid-write (e.g. Windows WSAECONNRESET on Regenerate).
+        // Re-dial once and resubmit with the same input_id before surfacing an error.
+        try { this.socket?.close() } catch { /* ignore */ }
+        const dial = await this.openSocket(this.baseUrl, this.token, false)
+        this.wsUrl = dial.wsUrl
+        this.protocols = dial.protocols
+        this.socket = dial.socket
+        await this.recoverLiveSession()
+        await submitPrompt()
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Hermes did not accept the message.'
