@@ -3087,13 +3087,24 @@ export class HermesClient {
   private async refreshModelOptions(): Promise<void> {
     const currentModel = this.side.models.currentModel
     const currentProvider = this.side.models.currentProvider
-    const models = await this.getJson(modelOptionsPath(this.live?.live)).catch(() => null)
+    // Prefer WS RPC `model.options` with `session_id` (same as Hermes Desktop): REST
+    // `/api/model/options` ignores `session_id` and always returns the profile default,
+    // whereas WS `model.options` reads the live session's real provider & model (e.g. `vertex`).
+    let models: unknown = null
+    if (this.live?.live && this.socket?.isOpen) {
+      models = await this.rpc('model.options', this.scope({ session_id: this.live.live, picker_usage: true })).catch(() => null)
+    }
+    if (!models) {
+      models = await this.getJson(modelOptionsPath(this.live?.live)).catch(() => null)
+    }
     if (!models) return
     const next = normalizeModels(models)
+    if (next.currentModel && next.currentProvider) {
+      this.side.models = next
+      return
+    }
     if (currentModel) {
       const sameModel = modelIdsMatch(currentModel, next.currentModel)
-      // Prefer the gateway's authoritative currentProvider when the live session uses the same model
-      // (disambiguates shared model IDs like google/gemini-4-neon across Nous Portal vs Vertex AI).
       const provider = (sameModel ? next.currentProvider : '')
         || this.providerForModel(currentModel, next.models, next.currentProvider || currentProvider)
         || next.currentProvider
