@@ -974,17 +974,53 @@ export class HermesClient {
     return `data:${blob.type || 'application/octet-stream'};base64,${base64}`
   }
 
+  async listIrodoriVoices(): Promise<Array<{ name: string; path: string }>> {
+    if (!this.baseUrl) return []
+    try {
+      const response = await this.authFetch(buildGatewayHttpUrl(this.baseUrl, '/api/plugins/icyteru-push/irodori-voices'), {
+        headers: this.headers(),
+      })
+      if (!response.ok) return []
+      const data = asRecord(await response.json())
+      if (!Array.isArray(data.voices)) return []
+      return data.voices
+        .map(item => asRecord(item))
+        .filter(item => typeof item.name === 'string' && typeof item.path === 'string')
+        .map(item => ({ name: String(item.name), path: String(item.path) }))
+    } catch {
+      return []
+    }
+  }
+
+  async translateSpeech(text: string, target: 'ja' = 'ja'): Promise<string> {
+    const clean = text.trim()
+    if (!clean || !this.baseUrl) return clean
+    try {
+      const response = await this.authFetch(buildGatewayHttpUrl(this.baseUrl, '/api/plugins/icyteru-push/translate'), {
+        method: 'POST',
+        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean, target })
+      })
+      if (!response.ok) return clean
+      const data = asRecord(await response.json())
+      return typeof data.text === 'string' && data.text.trim() ? data.text.trim() : clean
+    } catch {
+      return clean
+    }
+  }
+
   /** Synthesize speech through the Hermes gateway's TTS endpoint when available.
    *  Returns a playable data:audio/... URL, or null so the renderer can fall back
    *  to local Web Speech / Edge Natural voices. */
   async synthesizeSpeech(
     text: string,
-    options?: { provider?: string; voiceId?: string; speed?: number }
+    options?: { provider?: string; voiceId?: string; speed?: number; language?: 'original' | 'japanese' }
   ): Promise<string | null> {
     const clean = text.trim()
     if (!clean || !this.baseUrl) return null
     const provider = options?.provider?.trim() || undefined
     const voiceId = options?.voiceId?.trim() || undefined
+    const language = options?.language === 'japanese' ? 'japanese' : 'original'
     const speed = typeof options?.speed === 'number' && Number.isFinite(options.speed) ? options.speed : undefined
     const routes: Array<{ path: string; body: Record<string, unknown> }> = [
       {
@@ -992,6 +1028,7 @@ export class HermesClient {
         body: {
           text: clean,
           profile: this.activeProfile,
+          language,
           ...(provider ? { provider } : {}),
           ...(voiceId ? { voice_id: voiceId } : {}),
           ...(speed ? { speed } : {}),
@@ -1002,6 +1039,7 @@ export class HermesClient {
         body: {
           text: clean,
           profile: this.activeProfile,
+          language,
           ...(provider ? { provider } : {}),
           ...(voiceId ? { voice_id: voiceId } : {}),
           ...(speed ? { speed } : {}),

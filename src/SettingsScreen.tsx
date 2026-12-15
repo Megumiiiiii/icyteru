@@ -823,8 +823,15 @@ function WorkspaceCard() {
 function SpokenProgressCard() {
   const [settings, setSettings] = useState<SpokenProgressSettings>(() => getSpokenProgressSettings())
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => listAvailableVoices())
+  const [irodoriVoices, setIrodoriVoices] = useState<Array<{ name: string; path: string }>>([])
   const [note, setNote] = useState('')
   const [testing, setTesting] = useState(false)
+
+  useEffect(() => {
+    void window.icyteru.listIrodoriVoices?.().then(list => {
+      if (Array.isArray(list)) setIrodoriVoices(list)
+    }).catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     const sync = () => setSettings(getSpokenProgressSettings())
@@ -878,7 +885,56 @@ function SpokenProgressCard() {
         >
           Gateway TTS
         </button>
+        <button
+          type="button"
+          className={settings.engine === 'irodori' ? 'solid' : 'ghost'}
+          aria-pressed={settings.engine === 'irodori'}
+          onClick={() => update({ engine: 'irodori' })}
+        >
+          Irodori (JP)
+        </button>
       </div>
+      <div className="row" role="group" aria-label="TTS text language">
+        <span className="hint" style={{ margin: 0, alignSelf: 'center' }}>TTS text:</span>
+        <button
+          type="button"
+          className={settings.language === 'original' ? 'solid' : 'ghost'}
+          aria-pressed={settings.language === 'original'}
+          onClick={() => update({ language: 'original' })}
+        >
+          Reply text
+        </button>
+        <button
+          type="button"
+          className={settings.language === 'japanese' ? 'solid' : 'ghost'}
+          aria-pressed={settings.language === 'japanese'}
+          onClick={() => update({ language: 'japanese' })}
+        >
+          Japanese
+        </button>
+      </div>
+      {settings.engine === 'irodori' && (
+        <div className="spoken-settings-grid">
+          <label className="field">
+            <span>Irodori voice</span>
+            <select
+              value={settings.irodoriVoice}
+              onChange={e => update({ irodoriVoice: e.target.value })}
+            >
+              <option value="">Auto (random voice)</option>
+              {irodoriVoices.map(v => (
+                <option key={v.path} value={v.path}>{v.name}</option>
+              ))}
+              {settings.irodoriVoice && !irodoriVoices.some(v => v.path === settings.irodoriVoice) && (
+                <option value={settings.irodoriVoice}>{settings.irodoriVoice}</option>
+              )}
+            </select>
+          </label>
+          <p className="hint" style={{ margin: 0, alignSelf: 'end' }}>
+            CPU Japanese TTS on VPS (<code>irodori-tts-v5-mf</code> · <code>~/voices/*.voice.gguf</code>). Pilih <strong>Japanese</strong> di atas agar balasan otomatis diterjemahkan ke Jepang.
+          </p>
+        </div>
+      )}
       {settings.engine === 'gateway' && (
         <div className="spoken-settings-grid">
           <label className="field">
@@ -921,7 +977,7 @@ function SpokenProgressCard() {
       )}
       <div className="spoken-settings-grid">
         <label className="field">
-          <span>{settings.engine === 'gateway' ? 'Fallback local voice' : 'Voice'}</span>
+          <span>{settings.engine !== 'local' ? 'Fallback local voice' : 'Voice'}</span>
           <select
             value={settings.voiceUri}
             onChange={e => update({ voiceUri: e.target.value })}
@@ -960,7 +1016,9 @@ function SpokenProgressCard() {
                 settings
               )
               if (res.fallback) {
-                setNote('Gateway TTS route not available on this server — played using Local voice.')
+                setNote('Remote TTS route not available on this server — played using Local voice.')
+              } else if (res.engineUsed === 'irodori') {
+                setNote('Played via Irodori CPU TTS.')
               } else {
                 setNote(res.engineUsed === 'gateway' ? 'Played via Gateway TTS.' : 'Played via Local voice.')
               }

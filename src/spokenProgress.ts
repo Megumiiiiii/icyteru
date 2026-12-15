@@ -1,14 +1,18 @@
-export type SpokenEngine = 'local' | 'gateway'
+export type SpokenEngine = 'local' | 'gateway' | 'irodori'
+export type SpokenLanguage = 'original' | 'japanese'
 
 export interface SpokenProgressSettings {
   enabled: boolean
   engine: SpokenEngine
+  language: SpokenLanguage
   voiceUri: string
   rate: number
   /** Optional gateway TTS provider override (e.g. 'fish-audio', 'elevenlabs', 'openai', 'edge'). Empty = gateway config.yaml default. */
   gatewayProvider: string
   /** Optional gateway TTS voice / reference ID override (e.g. Fish Audio reference ID, ElevenLabs voice_id, OpenAI/Edge voice). */
   gatewayVoiceId: string
+  /** Optional path to a .voice.gguf file on the VPS for irodori-cpu. Empty = auto voice. */
+  irodoriVoice: string
 }
 
 const STORAGE_KEY = 'icyteru.spoken-progress.v1'
@@ -17,10 +21,12 @@ export const SPOKEN_PROGRESS_EVENT = 'icyteru:spoken-progress-changed'
 const DEFAULT_SETTINGS: SpokenProgressSettings = {
   enabled: false,
   engine: 'local',
+  language: 'original',
   voiceUri: '',
   rate: 1.05,
   gatewayProvider: '',
   gatewayVoiceId: '',
+  irodoriVoice: '',
 }
 
 export function getSpokenProgressSettings(): SpokenProgressSettings {
@@ -29,15 +35,22 @@ export function getSpokenProgressSettings(): SpokenProgressSettings {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...DEFAULT_SETTINGS }
     const parsed = JSON.parse(raw) as Partial<SpokenProgressSettings>
+    const engine: SpokenEngine = parsed.engine === 'gateway'
+      ? 'gateway'
+      : parsed.engine === 'irodori'
+        ? 'irodori'
+        : 'local'
     return {
       enabled: Boolean(parsed.enabled),
-      engine: parsed.engine === 'gateway' ? 'gateway' : 'local',
+      engine,
+      language: parsed.language === 'japanese' ? 'japanese' : 'original',
       voiceUri: typeof parsed.voiceUri === 'string' ? parsed.voiceUri : '',
       rate: typeof parsed.rate === 'number' && Number.isFinite(parsed.rate)
         ? Math.min(1.5, Math.max(0.7, parsed.rate))
         : DEFAULT_SETTINGS.rate,
       gatewayProvider: typeof parsed.gatewayProvider === 'string' ? parsed.gatewayProvider.trim() : '',
       gatewayVoiceId: typeof parsed.gatewayVoiceId === 'string' ? parsed.gatewayVoiceId.trim() : '',
+      irodoriVoice: typeof parsed.irodoriVoice === 'string' ? parsed.irodoriVoice.trim() : '',
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -218,26 +231,37 @@ class SpokenProgressPlayer {
     settings: SpokenProgressSettings,
     gen: number
   ): Promise<{ engineUsed: SpokenEngine; fallback?: boolean }> {
-    if (settings.engine === 'gateway' && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {
+    const isRemote = settings.engine === 'gateway' || settings.engine === 'irodori'
+    if (isRemote && typeof window !== 'undefined' && window.icyteru?.synthesizeSpeech) {
       try {
         const audioUrl = await window.icyteru.synthesizeSpeech(text, {
-          provider: settings.gatewayProvider || undefined,
-          voiceId: settings.gatewayVoiceId || undefined,
+          provider: settings.engine === 'irodori' ? 'irodori' : (settings.gatewayProvider || undefined),
+          voiceId: settings.engine === 'irodori' ? (settings.irodoriVoice || undefined) : (settings.gatewayVoiceId || undefined),
           speed: settings.rate,
+          language: settings.language,
         })
-        if (gen !== this.generation) return { engineUsed: 'gateway' }
+        if (gen !== this.generation) return { engineUsed: settings.engine }
         if (audioUrl) {
           await this.playAudioUrl(audioUrl, settings.rate, gen)
-          return { engineUsed: 'gateway' }
+          return { engineUsed: settings.engine }
         }
       } catch {
-        // Fall back to local speechSynthesis if gateway TTS is unavailable
+        // Fall back to local speechSynthesis if remote TTS is unavailable
       }
       if (gen !== this.generation) return { engineUsed: 'local', fallback: true }
       await this.playLocalSpeech(text, settings, gen)
       return { engineUsed: 'local', fallback: true }
     }
-    await this.playLocalSpeech(text, settings, gen)
+    let spoken = text
+    if (settings.language === 'japanese' && typeof window !== 'undefined' && window.icyteru?.translateSpeech) {
+      try {
+        spoken = await window.icyteru.translateSpeech(text, 'ja')
+      } catch {
+        // fall back to original text
+      }
+      if (gen !== this.generation) return { engineUsed: 'local' }
+    }
+    await this.playLocalSpeech(spoken, settings, gen)
     return { engineUsed: 'local' }
   }
 
