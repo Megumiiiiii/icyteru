@@ -762,3 +762,21 @@ test('a replayed preamble on message.interim does not duplicate the previous ass
   transcript = applyGatewayEvent(transcript, { type: 'message.delta', payload: { text: 'Cron selesai dijalankan.', offset: 0 } })
   assert.equal(transcript.messages[1].text, 'Cron selesai dijalankan.')
 })
+
+test('strips echoed cumulative preamble on message.complete and multi-step tool bubbles', () => {
+  let transcript = emptyTranscript()
+  transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Step one check.' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 't1', name: 'terminal' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 't1', name: 'terminal', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Step one check.\n\nStep two update.' } })
+  assert.equal(transcript.messages.length, 2)
+  assert.equal(transcript.messages[0].text, 'Step one check.')
+  assert.equal(transcript.messages[1].text, 'Step two update.')
+  // Exact echo on a 3rd tool-only bubble clears the duplicate text while keeping the tool call.
+  transcript = applyGatewayEvent(transcript, { type: 'tool.start', payload: { tool_id: 't2', name: 'read_file' } })
+  transcript = applyGatewayEvent(transcript, { type: 'tool.complete', payload: { tool_id: 't2', name: 'read_file', summary: 'ok' } })
+  transcript = applyGatewayEvent(transcript, { type: 'message.complete', payload: { text: 'Step two update.' } })
+  assert.equal(transcript.messages.length, 3)
+  assert.equal(transcript.messages[2].text, '')
+  assert.equal(transcript.messages[2].tools.length, 1)
+})

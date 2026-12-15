@@ -1320,8 +1320,18 @@ export class HermesClient {
     // Start the lightweight latest-page REST fetch immediately at click time in parallel
     // with `session.resume({ omit_messages: true })` — matching Hermes Desktop so long
     // historical sessions paint in <150ms without shipping megabytes over WebSocket.
+    // Also hydrate immediately when a cached transcript was still mid-run (streaming or
+    // running tool call) or behind rowHint.messageCount, so returning to a session that
+    // finished in the background never stalls on an old tool-call spinner.
     const restHydrationId = id
-    if (!cached) {
+    const cachedWasLive = Boolean(
+      cached && (
+        cached.transcript.streaming
+        || cached.transcript.messages.some(m => m.pending || m.tools.some(t => t.status === 'running'))
+        || (rowHint?.messageCount && rowHint.messageCount > cached.transcript.messages.length)
+      )
+    )
+    if (!cached || cachedWasLive) {
       this.startHistoryHydration(restHydrationId, epoch, rowHint?.messageCount || 0)
     }
     try {
@@ -1402,9 +1412,34 @@ export class HermesClient {
       this.transcript = historyFromRows(messages, rawRows && displayRows ? displayRows : undefined)
     }
     if (typeof body.running === 'boolean') {
-      this.transcript = { ...this.transcript, streaming: body.running }
-      if (body.running) this.setSessionRunning([id, stored, ids.live], true)
-      else this.markSessionIdle()
+      if (body.running) {
+        this.transcript = { ...this.transcript, streaming: true }
+        this.setSessionRunning([id, stored, ids.live], true)
+      } else {
+        // If the session already finished while the user was in another chat,
+        // clear stale pending/running tool spinners from the cached frame right away.
+        const hasStaleRunning = this.transcript.streaming
+          || this.transcript.messages.some(m => m.pending || m.tools.some(t => t.status === 'running'))
+        if (hasStaleRunning) {
+          this.transcript = {
+            ...this.transcript,
+            streaming: false,
+            thinkingStatus: undefined,
+            messages: this.transcript.messages.map(m =>
+              m.pending || m.tools.some(t => t.status === 'running')
+                ? {
+                    ...m,
+                    pending: false,
+                    tools: m.tools.map(t => t.status === 'running' ? { ...t, status: 'done', finishedAt: t.finishedAt ?? Date.now() } : t)
+                  }
+                : m
+            )
+          }
+        } else {
+          this.transcript = { ...this.transcript, streaming: false }
+        }
+        this.markSessionIdle()
+      }
     }
     const info = asRecord(body.info)
     const infoModel = typeof info.model === 'string' && info.model ? info.model : ''
@@ -1416,7 +1451,8 @@ export class HermesClient {
       || this.providerForModel(chosenModel) || this.side.models.currentProvider
     if (chosenModel) this.side.models.currentModel = chosenModel
     if (chosenProvider) this.side.models.currentProvider = chosenProvider
-    if (hydrating) {
+    const cacheRevisionChanged = Boolean(cached && typeof body.revision === 'number' && body.revision !== cached.revision)
+    if (hydrating || cachedWasLive || cacheRevisionChanged) {
       this.startHistoryHydration(stored, epoch, Number(body.message_count || 0))
     } else if (!this.transcript.messages.length) {
       this.startHistoryHydration(stored, epoch, Number(body.message_count || 0))

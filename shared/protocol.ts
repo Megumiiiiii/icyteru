@@ -356,6 +356,23 @@ function writeSegment(message: TranscriptMessage, key: string, text: string | nu
   renderSegments(message)
 }
 
+/** Strip an echoed preamble copied from the immediately preceding completed assistant bubble. */
+function stripEchoedAssistantPrefix(messages: TranscriptMessage[], current: TranscriptMessage | undefined, text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return text
+  const idx = current ? messages.indexOf(current) : messages.length
+  const prevIdx = idx > 0 ? idx - 1 : -1
+  const prev = prevIdx >= 0 ? messages[prevIdx] : undefined
+  if (!prev || prev.role !== 'assistant' || prev.pending) return text
+  const prevTrim = prev.text.trim()
+  if (!prevTrim) return text
+  if (trimmed === prevTrim) return ''
+  if (trimmed.startsWith(prevTrim) && /\s/.test(trimmed.charAt(prevTrim.length))) {
+    return trimmed.slice(prevTrim.length).trimStart()
+  }
+  return text
+}
+
 export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFrame): Transcript {
   const type = event.type
   const payload = (event.payload ?? {}) as Record<string, unknown>
@@ -379,31 +396,32 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
   if (type === 'message.delta' || type === 'message.interim') {
     const incomingText = typeof payload.text === 'string' ? payload.text : null
     // After a preamble completes (`message.complete` sets pending=false) and the next tool
-    // starts a fresh assistant bubble, the gateway can echo that same preamble via
-    // `message.interim` (or a full-text delta). Skip it so the bubble and Spoken Progress
-    // do not duplicate the previous message verbatim while streaming.
-    if (incomingText && incomingText.trim()) {
-      const lastMsg = next.messages[next.messages.length - 1]
-      const prevAssistant = lastMsg && lastMsg.role === 'assistant' && lastMsg.pending
-        ? next.messages[next.messages.length - 2]
-        : lastMsg
-      const currentIsEmpty = !(lastMsg && lastMsg.role === 'assistant' && lastMsg.pending && lastMsg.text.trim())
-      if (
-        currentIsEmpty
-        && prevAssistant?.role === 'assistant'
-        && !prevAssistant.pending
-        && prevAssistant.text.trim() === incomingText.trim()
-      ) {
+    // starts a fresh assistant bubble, the gateway can echo that same preamble (verbatim or
+    // as a cumulative prefix) via `message.interim` / `message.delta`. Strip it so live
+    // bubbles and Spoken Progress never duplicate the previous assistant message.
+    const lastMsg = next.messages[next.messages.length - 1]
+    const currentPending = lastMsg && lastMsg.role === 'assistant' && lastMsg.pending ? lastMsg : undefined
+    const currentIsEmpty = !(currentPending && currentPending.text.trim())
+    let effectiveText = incomingText
+    if (incomingText && incomingText.trim() && currentIsEmpty) {
+      const stripped = stripEchoedAssistantPrefix(next.messages, currentPending, incomingText)
+      if (!stripped.trim()) {
         next.streaming = true
         return next
       }
+      effectiveText = stripped
     }
     const message = ensureAssistant(next)
     const key = segmentKey(
       typeof payload.turn_id === 'string' ? payload.turn_id : null,
       typeof payload.segment === 'number' ? payload.segment : type === 'message.interim' ? 1000 : 0
     )
-    writeSegment(message, key, incomingText, numberOrNull(payload.offset))
+    writeSegment(message, key, effectiveText, numberOrNull(payload.offset))
+    // Also strip if token-by-token deltas accumulated an echoed prefix from the previous bubble.
+    if (message.text.trim()) {
+      const deduped = stripEchoedAssistantPrefix(next.messages, message, message.text)
+      if (deduped !== message.text) message.text = deduped
+    }
     next.streaming = true
     return next
   }
@@ -551,13 +569,14 @@ export function applyGatewayEvent(transcript: Transcript, event: GatewayEventFra
         meta.segments.clear()
         meta.order.length = 0
       }
-      assistant.text = full
+      const deduped = stripEchoedAssistantPrefix(next.messages, assistant, full)
+      assistant.text = deduped
       // A tool-call preamble can be replaced by a different final answer (or no
       // preamble was streamed at all). Its textOffset would otherwise split the
       // final bubble or push pre-answer tools BELOW the final reply; anchor them
       // at 0 (before the final answer) unless the completed text continues what
       // was already streamed.
-      const continues = Boolean(previous) && (full.startsWith(previous) || previous.startsWith(full))
+      const continues = Boolean(previous) && Boolean(deduped) && (deduped.startsWith(previous) || previous.startsWith(deduped))
       if (!continues) {
         for (const tool of assistant.tools) tool.textOffset = 0
       }
