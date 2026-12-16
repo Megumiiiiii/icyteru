@@ -10,8 +10,24 @@ export interface PhaetonRoomMessage {
 }
 
 interface PhaetonRoomSnapshot {
+  id?: string
+  name?: string
+  hermesProfiles?: string[]
   messages: PhaetonRoomMessage[]
   online: string[]
+}
+
+interface PhaetonRoomSummary {
+  id: string
+  name: string
+  hermesProfiles: string[]
+  online: string[]
+  messageCount: number
+}
+
+interface PhaetonHermesProfile {
+  name: string
+  agentName: string
 }
 
 const STORAGE_KEY = 'icyteru.phaeton-room.v1'
@@ -86,6 +102,13 @@ export function PhaetonRoomScreen({
   const [nameDraft, setNameDraft] = useState(config.displayName)
   const [messages, setMessages] = useState<PhaetonRoomMessage[]>([])
   const [online, setOnline] = useState<string[]>([])
+  const [rooms, setRooms] = useState<PhaetonRoomSummary[]>([])
+  const [activeRoomId, setActiveRoomId] = useState('general')
+  const [hermesProfiles, setHermesProfiles] = useState<PhaetonHermesProfile[]>([])
+  const [creatingRoom, setCreatingRoom] = useState(false)
+  const [newRoomName, setNewRoomName] = useState('')
+  const [selectedProfiles, setSelectedProfiles] = useState<string[]>([])
+  const [copiedInvite, setCopiedInvite] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [needsLogin, setNeedsLogin] = useState(false)
@@ -97,6 +120,26 @@ export function PhaetonRoomScreen({
   const [replyTo, setReplyTo] = useState<PhaetonRoomMessage | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const lastCountRef = useRef(0)
+
+  const fetchRoomsMeta = useCallback(async () => {
+    if (!config.url) return
+    try {
+      const [rRes, hRes] = await Promise.all([
+        fetch(`${config.url}/api/rooms`, { credentials: 'include', headers: { Accept: 'application/json' } }),
+        fetch(`${config.url}/api/hermes/status`, { credentials: 'include', headers: { Accept: 'application/json' } }),
+      ])
+      if (rRes.ok) {
+        const rData = (await rRes.json()) as { rooms?: PhaetonRoomSummary[] }
+        if (Array.isArray(rData.rooms)) setRooms(rData.rooms)
+      }
+      if (hRes.ok) {
+        const hData = (await hRes.json()) as { profiles?: PhaetonHermesProfile[] }
+        if (Array.isArray(hData.profiles)) setHermesProfiles(hData.profiles)
+      }
+    } catch {
+      // ignore metadata errors
+    }
+  }, [config.url])
 
   const fetchRoom = useCallback(async (silent = false) => {
     if (!config.url) {
@@ -110,7 +153,7 @@ export function PhaetonRoomScreen({
     }
     if (!silent) setLoading(true)
     try {
-      const res = await fetch(`${config.url}/api/room`, {
+      const res = await fetch(`${config.url}/api/room?room=${encodeURIComponent(activeRoomId)}`, {
         method: 'GET',
         credentials: 'include',
         headers: { Accept: 'application/json' },
@@ -131,12 +174,13 @@ export function PhaetonRoomScreen({
       setNeedsLogin(false)
       setError('')
       onOnlineCount?.(nextOnline.length)
+      if (!silent) void fetchRoomsMeta()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reach Phaeton Room.')
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [config.url, onOnlineCount])
+  }, [config.url, activeRoomId, onOnlineCount, fetchRoomsMeta])
 
   useEffect(() => {
     if (!config.url) {
@@ -198,6 +242,7 @@ export function PhaetonRoomScreen({
         body: JSON.stringify({
           from: config.displayName,
           text,
+          room: activeRoomId,
           ...(replyTo ? { replyTo: replyTo.id } : {}),
         }),
       })
@@ -225,6 +270,36 @@ export function PhaetonRoomScreen({
       event.preventDefault()
       void send()
     }
+  }
+
+  async function handleCreateRoom(event: FormEvent) {
+    event.preventDefault()
+    if (!newRoomName.trim() || !config.url) return
+    try {
+      const res = await fetch(`${config.url}/api/rooms`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newRoomName.trim(), hermesProfiles: selectedProfiles }),
+      })
+      if (res.ok) {
+        const created = (await res.json()) as { id: string }
+        setNewRoomName('')
+        setSelectedProfiles([])
+        setCreatingRoom(false)
+        setActiveRoomId(created.id)
+        await fetchRoomsMeta()
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function copyInvitePrompt() {
+    const prompt = `Masuk ke Phaeton Room "${activeRoomId}" pakai room_check_in(room: "${activeRoomId}"), sapa di room, lalu standby tunggu balasan pakai room_wait_for_messages(room: "${activeRoomId}").`
+    void navigator.clipboard?.writeText(prompt)
+    setCopiedInvite(true)
+    window.setTimeout(() => setCopiedInvite(false), 1800)
   }
 
   function saveConfig(event: FormEvent) {
@@ -320,6 +395,75 @@ export function PhaetonRoomScreen({
           >
             Disconnect
           </button>
+        </form>
+      )}
+
+      {config.url && !needsLogin && (
+        <div className="phaeton-online-bar" style={{ flexWrap: 'wrap', gap: 6 }} aria-label="Phaeton rooms">
+          {(rooms.length > 0 ? rooms : [{ id: 'general', name: 'General', hermesProfiles: [], online: [], messageCount: 0 }]).map(r => (
+            <button
+              key={r.id}
+              type="button"
+              className={r.id === activeRoomId ? 'solid tiny' : 'ghost tiny'}
+              onClick={() => setActiveRoomId(r.id)}
+              title={r.hermesProfiles.length ? `Hermes: ${r.hermesProfiles.join(', ')}` : 'Group Room'}
+            >
+              #{r.name}{r.hermesProfiles.length > 0 ? ` (${r.hermesProfiles.join('+')})` : ''}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={creatingRoom ? 'solid tiny' : 'ghost tiny'}
+            onClick={() => setCreatingRoom(v => !v)}
+          >
+            + Room
+          </button>
+          <button
+            type="button"
+            className="ghost tiny"
+            onClick={copyInvitePrompt}
+            title="Copy prompt to invite Gemini App / Muse.ai / Antigravity into this room"
+          >
+            {copiedInvite ? 'Copied!' : 'Copy Invite'}
+          </button>
+        </div>
+      )}
+
+      {config.url && creatingRoom && !needsLogin && (
+        <form className="phaeton-config-bar" style={{ flexWrap: 'wrap' }} onSubmit={handleCreateRoom}>
+          <label className="phaeton-field">
+            <span>Nama Room Baru</span>
+            <input
+              type="text"
+              value={newRoomName}
+              onChange={e => setNewRoomName(e.target.value)}
+              placeholder="misal: Audit Icyteru"
+              required
+            />
+          </label>
+          {hermesProfiles.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 12 }}>
+              <span style={{ opacity: 0.7 }}>Hermes auto-reply:</span>
+              {hermesProfiles.map(p => {
+                const checked = selectedProfiles.includes(p.name)
+                return (
+                  <label key={p.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedProfiles(prev =>
+                          checked ? prev.filter(x => x !== p.name) : [...prev, p.name]
+                        )
+                      }
+                    />
+                    {p.agentName}
+                  </label>
+                )
+              })}
+            </div>
+          )}
+          <button type="submit" className="solid tiny">Buat Room</button>
         </form>
       )}
 
