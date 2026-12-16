@@ -5,7 +5,7 @@ import { PhoneNav } from './phone'
 import type { Snapshot } from '../shared/snapshot'
 import { errorText, extractTodoItems, orderedParts, approvalLabel, isTerminalSubagentStatus, modelIdsMatch, modelShortName, pickReasoning, sourceLabel, isNoisyScheduleRun, latestTodoItems, retainedTodoOf, splitInlineMedia, toolDiffStats, toolDisplayText, type OutgoingAttachment, type ReasoningStep, type RemoteApproval, type RemoteClarify, type SessionInfo, type SessionRow, type SubagentProgress, type ToolCall } from '../shared/protocol'
 import { GROUP_ORDER_KEY, normalizeGroupOrder, reorderGroups } from '../shared/group-order'
-import { chatActivityState } from '../shared/chat-activity'
+import { chatActivityState, formatToolActivity } from '../shared/chat-activity'
 import { autoFocusSearch } from '../shared/model-choice'
 
 import { Avatar } from './Avatar'
@@ -1671,6 +1671,24 @@ useEffect(() => {
     setSubagentInspectorId(id)
   }, [])
 
+  const activeRunningTool = snapshot.transcript.messages.flatMap(m => m.tools).find(t => t.status === 'running')
+  const needsApproval = Boolean(
+    snapshot.question || snapshot.remoteApprovals.length > 0 || snapshot.remoteClarifies.length > 0
+  )
+  const chatIdentityStatus = snapshot.phase === 'connecting'
+    ? { text: 'Connecting…', kind: 'conn' as const }
+    : snapshot.phase === 'error'
+      ? { text: 'Connection problem', kind: 'conn' as const }
+      : needsApproval
+        ? { text: 'Waiting for approval…', kind: 'approval' as const }
+        : activeRunningTool
+          ? { text: formatToolActivity(activeRunningTool.name), kind: 'live' as const }
+          : streaming
+            ? { text: thinking ? 'Thinking…' : 'Responding…', kind: 'live' as const }
+            : hasLiveSubagent
+              ? { text: 'Running subagents…', kind: 'live' as const }
+              : null
+
   return (
     <>
       <main className="chat" aria-hidden={hidden || undefined}>
@@ -1695,8 +1713,11 @@ useEffect(() => {
               <Avatar label={snapshot.profileName} initial={profile?.initial || snapshot.profileName.slice(0, 1)} src={snapshot.avatar} size={28} />
               <div>
                 <strong>{profile?.label || snapshot.profileName}</strong>
-                {snapshot.phase === 'connecting' && <span>Connecting…</span>}
-                {snapshot.phase === 'error' && <span>Connection problem</span>}
+                {chatIdentityStatus && (
+                  <span className={chatIdentityStatus.kind === 'conn' ? undefined : `chat-status ${chatIdentityStatus.kind}`}>
+                    {chatIdentityStatus.text}
+                  </span>
+                )}
               </div>
             </div>
           </div>

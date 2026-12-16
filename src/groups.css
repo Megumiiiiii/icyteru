@@ -1,39 +1,79 @@
-/* Left-panel group list + hosted group chat room */
-
+/* Left sidebar Groups section (twin style with Inbox) */
 .side-groups {
   flex: none;
-  max-height: 34%;
-  overflow-y: auto;
-  padding: 4px 10px 2px;
-  border-top: 1px solid var(--line);
+  padding: 6px 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.side-groups-head {
+.side-groups-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.side-groups-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 4px 2px 2px;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.side-groups-title {
+.side-groups-toggle:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.side-groups-toggle.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+}
+
+.side-groups-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.side-groups-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--ink);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  display: grid;
+  place-items: center;
 }
 
 .side-groups-add {
-  width: 26px;
-  height: 26px;
+  flex: none;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 72%, transparent);
   color: var(--ink);
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .side-groups-add:hover {
@@ -42,8 +82,15 @@
 }
 
 .side-group-list {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
 }
 
 .side-group-row {
@@ -51,14 +98,15 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 
 .side-group-row:hover {
@@ -66,30 +114,36 @@
 }
 
 .side-group-row.active {
-  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
 }
 
 .side-group-icon {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   color: var(--accent);
 }
 
+.side-group-icon.phaeton {
+  background: color-mix(in srgb, var(--ok, #4ec9a0) 18%, var(--surface));
+  color: var(--ok, #4ec9a0);
+}
+
 .side-group-copy {
   min-width: 0;
+  flex: 1 1 auto;
   display: grid;
   gap: 1px;
 }
 
 .side-group-name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -104,11 +158,214 @@
   text-overflow: ellipsis;
 }
 
+.side-group-online-pill {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok, #4ec9a0) 20%, transparent);
+  color: var(--ok, #4ec9a0);
+}
+
 .side-groups-empty {
   margin: 0;
   padding: 4px 8px 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
+}
+
+/* Phaeton Group Room inside .group-screen */
+.phaeton-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phaeton-config-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px clamp(12px, 3vw, 28px);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.phaeton-field {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.phaeton-field-sm {
+  flex: 0 1 150px;
+}
+
+.phaeton-field input {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.phaeton-online-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px clamp(12px, 3vw, 28px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+}
+
+.phaeton-online-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--ok, #4ec9a0) 35%, var(--line));
+  background: color-mix(in srgb, var(--ok, #4ec9a0) 12%, var(--surface));
+  color: var(--ink);
+}
+
+.phaeton-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ok, #4ec9a0);
+}
+
+.phaeton-login-wrap {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.phaeton-login-card {
+  width: min(360px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.phaeton-login-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.phaeton-login-card input {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.phaeton-msg {
+  max-width: min(760px, 92%);
+  padding: 10px 13px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.phaeton-msg.mine {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.phaeton-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.phaeton-msg-from {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.phaeton-msg.tone-hermes .phaeton-msg-from { color: #38bdf8; }
+.phaeton-msg.tone-gemini .phaeton-msg-from { color: #a78bfa; }
+.phaeton-msg.tone-muse .phaeton-msg-from { color: #f472b6; }
+.phaeton-msg.tone-antigravity .phaeton-msg-from { color: #34d399; }
+
+.phaeton-msg-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.phaeton-reply-btn {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.phaeton-reply-btn:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.phaeton-reply-quote {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 4px 8px;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  border-radius: 0 6px 6px 0;
+}
+
+.phaeton-msg-body {
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.phaeton-reply-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.phaeton-reply-banner button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 /* Group screen (full-column view inside .shell.in-settings) */

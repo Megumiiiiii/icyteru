@@ -20,6 +20,7 @@ import { Snowflakes } from './Snowflakes'
 import { initSakuga, syncSakugaPalette } from './sakuga'
 import { initUiSounds, playUiNotification } from './uiSounds'
 import { TitleBar } from './TitleBar'
+import './groups.css'
 import { applyPresentation, CHAT_LAYOUT_EVENT, FONT_PROFILE_EVENT, RESPONSE_STYLE_EVENT, TEXT_ZOOM_EVENT } from './presentation'
 import { isRecent } from './time'
 
@@ -32,6 +33,7 @@ const GroupCreateModal = lazy(() => import('./GroupCreateModal').then(m => ({ de
 const InsightsReport = lazy(() => import('./InsightsReport').then(m => ({ default: m.InsightsReport })))
 const GalaxyBackdrop = lazy(() => import('./GalaxyBackdrop').then(m => ({ default: m.GalaxyBackdrop })))
 const SeaBackdrop = lazy(() => import('./SeaBackdrop').then(m => ({ default: m.SeaBackdrop })))
+const PhaetonRoomScreen = lazy(() => import('./PhaetonRoomScreen').then(m => ({ default: m.PhaetonRoomScreen })))
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 
@@ -51,6 +53,8 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const [homeOpen, setHomeOpen] = useState(false)
   const [wikiOpen, setWikiOpen] = useState(false)
   const [inboxOpen, setInboxOpen] = useState(false)
+  const [phaetonOpen, setPhaetonOpen] = useState(false)
+  const [phaetonOnline, setPhaetonOnline] = useState(0)
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [inboxUnread, setInboxUnread] = useState(0)
   const [inboxLoading, setInboxLoading] = useState(false)
@@ -481,7 +485,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         ? <ConnectScreen snapshot={snapshot} />
         : (
           <PhoneNav.Provider value={{ view: phoneView, setView: setPhoneView }}>
-          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
+          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen || phaetonOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
             <div
               className="resize-handle resize-left"
               role="separator"
@@ -499,13 +503,16 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               wikiOpen={wikiOpen}
               inboxOpen={inboxOpen}
               inboxUnread={inboxUnread}
-              onToggleHome={() => { if (snapshot.activeGroupId) void window.icyteru.closeGroup?.(); setWikiOpen(false); setInboxOpen(false); setHomeOpen(open => !open) }}
-              onCloseHome={() => { setHomeOpen(false); setWikiOpen(false); setInboxOpen(false) }}
+              phaetonOpen={phaetonOpen}
+              phaetonOnline={phaetonOnline}
+              onToggleHome={() => { if (snapshot.activeGroupId) void window.icyteru.closeGroup?.(); setWikiOpen(false); setInboxOpen(false); setPhaetonOpen(false); setHomeOpen(open => !open) }}
+              onCloseHome={() => { setHomeOpen(false); setWikiOpen(false); setInboxOpen(false); setPhaetonOpen(false) }}
               onToggleWiki={() => {
                 if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
                 if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
                 setHomeOpen(false)
                 setInboxOpen(false)
+                setPhaetonOpen(false)
                 setWikiOpen(open => !open)
                 setPhoneView('chat')
               }}
@@ -514,6 +521,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                 if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
                 setHomeOpen(false)
                 setWikiOpen(false)
+                setPhaetonOpen(false)
                 setInboxOpen(open => {
                   const next = !open
                   if (next) void refreshInbox()
@@ -526,8 +534,18 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                 setHomeOpen(false)
                 setWikiOpen(false)
                 setInboxOpen(false)
+                setPhaetonOpen(false)
                 setPhoneView('chat')
                 void window.icyteru.openGroup?.(roomId)
+              }}
+              onTogglePhaeton={() => {
+                if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
+                setHomeOpen(false)
+                setWikiOpen(false)
+                setInboxOpen(false)
+                setPhaetonOpen(open => !open)
+                setPhoneView('chat')
               }}
             />
             <Suspense fallback={null}>
@@ -576,7 +594,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   onClose={() => setWikiOpen(false)}
                 />
               )}
-              {groupOpen && !homeOpen && !wikiOpen && !inboxOpen && snapshot.screen !== 'settings' && (
+              {groupOpen && !homeOpen && !wikiOpen && !inboxOpen && !phaetonOpen && snapshot.screen !== 'settings' && (
                 <GroupScreen
                   snapshot={snapshot}
                   onBack={() => {
@@ -585,8 +603,17 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   }}
                 />
               )}
+              {phaetonOpen && !homeOpen && !wikiOpen && !inboxOpen && snapshot.screen !== 'settings' && (
+                <PhaetonRoomScreen
+                  onBack={() => {
+                    setPhaetonOpen(false)
+                    setPhoneView('chat')
+                  }}
+                  onOnlineCount={setPhaetonOnline}
+                />
+              )}
             </Suspense>
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen || phaetonOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
               role="separator"
@@ -601,7 +628,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, inboxOpen, inboxUnread, onToggleHome, onCloseHome, onToggleWiki, onToggleInbox, onOpenGroup }: {
+function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, inboxOpen, inboxUnread, phaetonOpen, phaetonOnline, onToggleHome, onCloseHome, onToggleWiki, onToggleInbox, onOpenGroup, onTogglePhaeton }: {
   snapshot: Snapshot
   title: string
   muted: boolean
@@ -611,17 +638,21 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
   wikiOpen: boolean
   inboxOpen: boolean
   inboxUnread: number
+  phaetonOpen: boolean
+  phaetonOnline: number
   onToggleHome: () => void
   onCloseHome: () => void
   onToggleWiki: () => void
   onToggleInbox: () => void
   onOpenGroup: (roomId: string) => void
+  onTogglePhaeton: () => void
 }) {
   const phone = useContext(PhoneNav)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [groupAdding, setGroupAdding] = useState(false)
+  const [groupsExpanded, setGroupsExpanded] = useState(false)
   const insightsShotRef = useRef<HTMLDivElement | null>(null)
   const [insightsShot, setInsightsShot] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [insightsModal, setInsightsModal] = useState<{
@@ -871,19 +902,17 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
       <div className="bot-list">
         {visibleProfiles.map(profile => {
           const selected = profile.gatewayId === snapshot.activeGatewayId && profile.name === snapshot.activeProfile
-          const online = selected || isRecent(profile.lastActive)
-          const needsApproval = selected && Boolean(
-            snapshot.question || snapshot.remoteApprovals.length > 0 || snapshot.remoteClarifies.length > 0
-          )
           const activeTool = selected
             ? snapshot.transcript.messages.flatMap(m => m.tools).find(t => t.status === 'running')
             : undefined
-          const isWorking = selected && (snapshot.transcript.streaming || Boolean(activeTool))
-          const liveNote = needsApproval
-            ? 'Waiting for your approval'
-            : isWorking
-              ? (activeTool ? `Using ${activeTool.name}…` : 'Thinking…')
-              : ''
+          const isWorking = selected
+            ? (
+              snapshot.transcript.streaming
+              || Boolean(activeTool)
+              || snapshot.sessions.some(s => s.running)
+              || snapshot.subagents.some(s => !isTerminalSubagentStatus(s.status))
+            )
+            : Boolean(profile.running)
           return (
             <div className={selected ? 'bot-row active' : 'bot-row'} key={`${profile.gatewayId}:${profile.name}`}>
               <button
@@ -900,12 +929,9 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
                 <Avatar label={profile.label} initial={profile.initial} src={profile.avatar} />
                 <span className="bot-copy">
                   <span className="bot-name">
-                    <i className={online ? 'presence live' : 'presence'} />
+                    <i className={isWorking ? 'presence live' : 'presence'} aria-hidden="true" />
                     {profile.label}
                   </span>
-                  {liveNote && (
-                    <span className={needsApproval ? 'bot-sub approval' : 'bot-sub live'}>{liveNote}</span>
-                  )}
                 </span>
               </button>
               <button
@@ -934,22 +960,59 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
         {visibleProfiles.length === 0 && <p className="empty-list">All agents are hidden. Use the eye button beside Settings to unhide one.</p>}
       </div>
       <div className="side-groups" aria-label="Groups">
-        <div className="side-groups-head">
-          <span className="side-groups-title">Groups</span>
+        <div className="side-groups-bar">
+          <button
+            className={`side-groups-toggle${groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId) ? ' active' : ''}`}
+            type="button"
+            aria-expanded={groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId)}
+            onClick={() => setGroupsExpanded(open => !open)}
+          >
+            <span className="side-groups-left">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span>Groups</span>
+            </span>
+            <span className="side-groups-badge">{(snapshot.groups || []).length + 1}</span>
+          </button>
           <button
             className="side-groups-add"
             type="button"
-            title="New group"
+            title="New Hermes group"
             aria-label="New group"
-            onClick={() => setGroupAdding(true)}
+            onClick={() => {
+              setGroupsExpanded(true)
+              setGroupAdding(true)
+            }}
           >
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
         </div>
-        {(snapshot.groups || []).length > 0 ? (
+        {(groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId)) && (
           <div className="side-group-list">
+            <button
+              type="button"
+              className={phaetonOpen ? 'side-group-row active' : 'side-group-row'}
+              onClick={onTogglePhaeton}
+            >
+              <span className="side-group-icon phaeton" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+                </svg>
+              </span>
+              <span className="side-group-copy">
+                <span className="side-group-name">Phaeton Room</span>
+                <span className="side-group-members">Hermes · Gemini · Muse · AGY</span>
+              </span>
+              {phaetonOnline > 0 && (
+                <span className="side-group-online-pill">{phaetonOnline}</span>
+              )}
+            </button>
             {(snapshot.groups || []).map(group => {
               const active = snapshot.activeGroupId === group.id
               const names = group.members.map(member => {
@@ -961,12 +1024,10 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
                   key={group.id}
                   type="button"
                   className={active ? 'side-group-row active' : 'side-group-row'}
-                  onClick={() => {
-                    onOpenGroup(group.id)
-                  }}
+                  onClick={() => onOpenGroup(group.id)}
                 >
                   <span className="side-group-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                       <circle cx="9" cy="7" r="4" />
                       <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
@@ -979,9 +1040,10 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
                 </button>
               )
             })}
+            {snapshot.groupsError && (
+              <p className="side-groups-empty">{snapshot.groupsError}</p>
+            )}
           </div>
-        ) : (
-          <p className="side-groups-empty">{snapshot.groupsError || 'No groups yet. Tap + to start one.'}</p>
         )}
       </div>
       {groupAdding && (

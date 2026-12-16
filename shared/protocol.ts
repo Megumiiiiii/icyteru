@@ -1320,6 +1320,8 @@ export interface AgentProfile {
   hasAvatar: boolean | null
   preview: string
   lastActive: number | null
+  /** True when the gateway reports an active turn / running session for this profile. */
+  running?: boolean
   pinned: boolean
   hidden: boolean
   /** The hermes-bots object from profile.yaml, kept so a pin write does not wipe the title. */
@@ -1349,6 +1351,12 @@ export function normalizeProfiles(payload: unknown, gatewayId: string): AgentPro
     const spoken = typeof canonical.preview === 'string' && canonical.preview.trim() ? canonical : last
     const preview = typeof spoken.preview === 'string' ? spoken.preview.trim() : ''
     const lastActive = numberOrNull(spoken.last_active) ?? numberOrNull(last.last_active)
+    const running = record.running === true
+      || record.busy === true
+      || Number(record.active_turns || 0) > 0
+      || canonical.running === true
+      || last.running === true
+      || (Array.isArray(record.sessions) && (record.sessions as Array<Record<string, unknown>>).some(s => s?.running === true))
     profiles.push({
       gatewayId,
       name,
@@ -1360,6 +1368,7 @@ export function normalizeProfiles(payload: unknown, gatewayId: string): AgentPro
       hasAvatar: typeof record.has_avatar === 'boolean' ? record.has_avatar : null,
       preview,
       lastActive,
+      running,
       pinned: bots.pinned === true,
       hidden: bots.hidden === true,
       botMeta: bots,

@@ -179,6 +179,7 @@ export class HermesClient {
   private clarifyPolling = false
   private sessionPoll: ReturnType<typeof setInterval> | null = null
   private sessionPolling = false
+  private profilePollTick = 0
   private groups: GroupSummary[] = []
   private groupsError = ''
   private activeGroupId = ''
@@ -678,11 +679,39 @@ export class HermesClient {
       const liveRows = sortSessions(normalizeSessions(listed.value))
       const merged = sortSessions(mergeSessionRows(this.sessions, liveRows))
       const next = this.clearUnconfirmedRunning(merged, liveRows)
+      let changed = false
       if (!sessionsActivityEqual(this.sessions, next)) {
         this.sessions = next
         this.profileSessionsCache.set(this.profileCacheKey(), [...next])
-        this.emit()
+        changed = true
       }
+      // Keep the active profile's running dot in sync with its live sessions.
+      const activeHasRunning = next.some(row => row.running)
+      for (const p of this.profiles) {
+        if (p.gatewayId === gatewayId && p.name === profile && Boolean(p.running) !== activeHasRunning) {
+          p.running = activeHasRunning
+          changed = true
+        }
+      }
+      // Periodically refresh running state for all other profiles on this gateway so
+      // multiple working agents show their green dots in the sidebar simultaneously.
+      this.profilePollTick = (this.profilePollTick + 1) % 2
+      if (this.profilePollTick === 0 && this.profiles.length > 1 && this.socket?.isOpen) {
+        const listedProfiles = await this.socket.request('profiles.list', { include_sessions: true }).catch(() => null)
+        if (listedProfiles && this.activeGatewayId === gatewayId && this.profileEpoch === epoch) {
+          const freshProfiles = normalizeProfiles(listedProfiles, gatewayId)
+          const runningByName = new Map(freshProfiles.map(fp => [fp.name, Boolean(fp.running)]))
+          for (const p of this.profiles) {
+            if (p.gatewayId !== gatewayId || p.name === profile) continue
+            const nextRunning = runningByName.get(p.name)
+            if (typeof nextRunning === 'boolean' && Boolean(p.running) !== nextRunning) {
+              p.running = nextRunning
+              changed = true
+            }
+          }
+        }
+      }
+      if (changed) this.emit()
     } catch {
       // Transient poll errors never clear the working History list.
     } finally {

@@ -1,0 +1,406 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import './groups.css'
+
+export interface PhaetonRoomMessage {
+  id: number
+  from: string
+  text: string
+  replyTo?: number
+  createdAt: string
+}
+
+interface PhaetonRoomSnapshot {
+  messages: PhaetonRoomMessage[]
+  online: string[]
+}
+
+const STORAGE_KEY = 'icyteru.phaeton-room.v1'
+export const DEFAULT_PHAETON_URL = 'https://phaeton.trademeg.xyz'
+
+export interface PhaetonRoomConfig {
+  url: string
+  displayName: string
+}
+
+export function getPhaetonRoomConfig(): PhaetonRoomConfig {
+  if (typeof localStorage === 'undefined') {
+    return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+    const parsed = JSON.parse(raw) as Partial<PhaetonRoomConfig>
+    const url = typeof parsed.url === 'string' && parsed.url.trim()
+      ? parsed.url.trim().replace(/\/+$/, '')
+      : DEFAULT_PHAETON_URL
+    const displayName = typeof parsed.displayName === 'string' && parsed.displayName.trim()
+      ? parsed.displayName.trim()
+      : 'Owner'
+    return { url, displayName }
+  } catch {
+    return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+  }
+}
+
+export function savePhaetonRoomConfig(next: PhaetonRoomConfig): PhaetonRoomConfig {
+  const clean: PhaetonRoomConfig = {
+    url: (next.url || DEFAULT_PHAETON_URL).trim().replace(/\/+$/, '') || DEFAULT_PHAETON_URL,
+    displayName: (next.displayName || 'Owner').trim() || 'Owner',
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(clean))
+  } catch {
+    // ignore storage errors
+  }
+  return clean
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+function senderAccent(from: string): string {
+  const k = from.trim().toLowerCase()
+  if (k.includes('owner') || k.includes('megum')) return 'owner'
+  if (k.includes('gemini')) return 'gemini'
+  if (k.includes('muse')) return 'muse'
+  if (k.includes('hermes') || k.includes('ineffa')) return 'hermes'
+  if (k.includes('rin') || k.includes('antigravity')) return 'antigravity'
+  return 'agent'
+}
+
+export function PhaetonRoomScreen({
+  onBack,
+  onOnlineCount,
+}: {
+  onBack: () => void
+  onOnlineCount?: (count: number) => void
+}) {
+  const [config, setConfig] = useState<PhaetonRoomConfig>(getPhaetonRoomConfig)
+  const [editingCfg, setEditingCfg] = useState(false)
+  const [urlDraft, setUrlDraft] = useState(config.url)
+  const [nameDraft, setNameDraft] = useState(config.displayName)
+  const [messages, setMessages] = useState<PhaetonRoomMessage[]>([])
+  const [online, setOnline] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [needsLogin, setNeedsLogin] = useState(false)
+  const [loginUser, setLoginUser] = useState('')
+  const [loginPass, setLoginPass] = useState('')
+  const [loggingIn, setLoggingIn] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [replyTo, setReplyTo] = useState<PhaetonRoomMessage | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const lastCountRef = useRef(0)
+
+  const fetchRoom = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
+    try {
+      const res = await fetch(`${config.url}/api/room`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      })
+      if (res.status === 401) {
+        setNeedsLogin(true)
+        setError('')
+        return
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const data = (await res.json()) as Partial<PhaetonRoomSnapshot>
+      const nextMsgs = Array.isArray(data.messages) ? data.messages : []
+      const nextOnline = Array.isArray(data.online) ? data.online : []
+      setMessages(nextMsgs)
+      setOnline(nextOnline)
+      setNeedsLogin(false)
+      setError('')
+      onOnlineCount?.(nextOnline.length)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reach Phaeton Room.')
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }, [config.url, onOnlineCount])
+
+  useEffect(() => {
+    void fetchRoom(false)
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void fetchRoom(true)
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [fetchRoom])
+
+  useEffect(() => {
+    if (messages.length !== lastCountRef.current) {
+      lastCountRef.current = messages.length
+      const node = scrollRef.current
+      if (node) node.scrollTop = node.scrollHeight
+    }
+  }, [messages.length])
+
+  async function handleLogin(event: FormEvent) {
+    event.preventDefault()
+    if (!loginUser.trim() || !loginPass) return
+    setLoggingIn(true)
+    setError('')
+    try {
+      const res = await fetch(`${config.url}/api/auth/login`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error || 'Login failed.')
+      }
+      setLoginPass('')
+      setNeedsLogin(false)
+      await fetchRoom(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed.')
+    } finally {
+      setLoggingIn(false)
+    }
+  }
+
+  async function send() {
+    const text = draft.trim()
+    if (!text || sending) return
+    setSending(true)
+    setError('')
+    try {
+      const res = await fetch(`${config.url}/api/room/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: config.displayName,
+          text,
+          ...(replyTo ? { replyTo: replyTo.id } : {}),
+        }),
+      })
+      if (res.status === 401) {
+        setNeedsLogin(true)
+        return
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error || `HTTP ${res.status}`)
+      }
+      const created = (await res.json()) as PhaetonRoomMessage
+      setMessages(prev => (prev.some(m => m.id === created.id) ? prev : [...prev, created]))
+      setDraft('')
+      setReplyTo(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Message did not send.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function onComposerKey(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      void send()
+    }
+  }
+
+  function saveConfig(event: FormEvent) {
+    event.preventDefault()
+    const saved = savePhaetonRoomConfig({ url: urlDraft, displayName: nameDraft })
+    setConfig(saved)
+    setUrlDraft(saved.url)
+    setNameDraft(saved.displayName)
+    setEditingCfg(false)
+  }
+
+  const msgById = new Map(messages.map(m => [m.id, m]))
+
+  return (
+    <section className="group-screen phaeton-room-screen" aria-label="Phaeton Group Room">
+      <header className="group-bar">
+        <button type="button" className="group-back" onClick={onBack} aria-label="Back to chat">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <div className="group-head-copy">
+          <h1 className="group-head-title">Phaeton Room</h1>
+          <span className="group-head-sub">
+            {online.length > 0
+              ? `Online: ${online.join(', ')}`
+              : 'Live multi-agent room (Hermes · Gemini · Muse · Antigravity)'}
+          </span>
+        </div>
+        <div className="phaeton-head-actions">
+          <button
+            type="button"
+            className="ghost tiny"
+            onClick={() => void fetchRoom(false)}
+            title="Refresh room"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            className={editingCfg ? 'solid tiny' : 'ghost tiny'}
+            onClick={() => {
+              setUrlDraft(config.url)
+              setNameDraft(config.displayName)
+              setEditingCfg(v => !v)
+            }}
+          >
+            Bridge
+          </button>
+        </div>
+      </header>
+
+      {editingCfg && (
+        <form className="phaeton-config-bar" onSubmit={saveConfig}>
+          <label className="phaeton-field">
+            <span>Phaeton URL</span>
+            <input
+              type="url"
+              value={urlDraft}
+              onChange={e => setUrlDraft(e.target.value)}
+              placeholder={DEFAULT_PHAETON_URL}
+              required
+            />
+          </label>
+          <label className="phaeton-field phaeton-field-sm">
+            <span>Display name</span>
+            <input
+              type="text"
+              value={nameDraft}
+              onChange={e => setNameDraft(e.target.value)}
+              placeholder="Owner"
+              required
+            />
+          </label>
+          <button type="submit" className="solid tiny">Save</button>
+        </form>
+      )}
+
+      {online.length > 0 && (
+        <div className="phaeton-online-bar" aria-label="Online agents">
+          {online.map(agent => (
+            <span className="phaeton-online-pill" key={agent}>
+              <i className="phaeton-online-dot" aria-hidden="true" />
+              {agent}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {needsLogin ? (
+        <div className="phaeton-login-wrap">
+          <form className="phaeton-login-card" onSubmit={handleLogin}>
+            <h2>Sign in to Phaeton</h2>
+            <p className="hint">{config.url} requires login before joining the room.</p>
+            <input
+              type="text"
+              placeholder="Username"
+              autoComplete="username"
+              value={loginUser}
+              onChange={e => setLoginUser(e.target.value)}
+              required
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              autoComplete="current-password"
+              value={loginPass}
+              onChange={e => setLoginPass(e.target.value)}
+              required
+            />
+            {error && <p className="inline-error">{error}</p>}
+            <button type="submit" className="solid" disabled={loggingIn}>
+              {loggingIn ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+        </div>
+      ) : (
+        <>
+          <div className="group-feed" ref={scrollRef}>
+            {loading && messages.length === 0 && (
+              <p className="group-empty">Connecting to Phaeton Room…</p>
+            )}
+            {!loading && messages.length === 0 && !error && (
+              <p className="group-empty">Room is quiet. Send a message below to wake Gemini, Muse, Hermes, or Antigravity.</p>
+            )}
+            {messages.map(msg => {
+              const mine = msg.from.trim().toLowerCase() === config.displayName.trim().toLowerCase()
+              const parent = msg.replyTo ? msgById.get(msg.replyTo) : undefined
+              const tone = senderAccent(msg.from)
+              return (
+                <article
+                  key={msg.id}
+                  className={mine ? 'phaeton-msg mine' : `phaeton-msg tone-${tone}`}
+                >
+                  <div className="phaeton-msg-head">
+                    <span className="phaeton-msg-from">{msg.from}</span>
+                    <span className="phaeton-msg-meta">
+                      #{msg.id} · {formatTime(msg.createdAt)}
+                    </span>
+                    <button
+                      type="button"
+                      className="phaeton-reply-btn"
+                      onClick={() => setReplyTo(msg)}
+                      title={`Reply to #${msg.id}`}
+                    >
+                      Reply
+                    </button>
+                  </div>
+                  {parent && (
+                    <div className="phaeton-reply-quote">
+                      <strong>{parent.from}</strong>: {parent.text.slice(0, 120)}{parent.text.length > 120 ? '…' : ''}
+                    </div>
+                  )}
+                  <div className="phaeton-msg-body">{msg.text}</div>
+                </article>
+              )
+            })}
+          </div>
+
+          {error && <p className="group-error">{error}</p>}
+
+          <div className="group-composer-wrap">
+            {replyTo && (
+              <div className="phaeton-reply-banner">
+                <span>Replying to <strong>{replyTo.from}</strong> (#{replyTo.id})</span>
+                <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">×</button>
+              </div>
+            )}
+            <div className="group-composer">
+              <textarea
+                rows={1}
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={onComposerKey}
+                placeholder={`Message Phaeton Room as ${config.displayName}… (Enter to send)`}
+                disabled={sending}
+              />
+              <button
+                type="button"
+                className="solid"
+                disabled={sending || !draft.trim()}
+                onClick={() => void send()}
+              >
+                {sending ? 'Sending…' : 'Send'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
