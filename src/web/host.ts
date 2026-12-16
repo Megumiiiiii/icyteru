@@ -245,6 +245,11 @@ function snapshot(): Snapshot {
   base.connectionCard = state.connectionCard
   base.hydratingHistory = state.hydratingHistory
   base.queued = state.queued
+  base.groups = state.groups
+  base.groupsError = state.groupsError
+  base.activeGroupId = state.activeGroupId
+  base.activeGroup = state.activeGroup
+  base.groupSending = state.groupSending
   return base
 }
 
@@ -562,6 +567,12 @@ export function installWebHost(): void {
     loadEarlierHistory: () => client.loadEarlierHistory(),
     listInbox: (limit?: number) => client.listInbox(limit),
     markInboxRead: (sessionId: string, read?: boolean) => client.markInboxRead(sessionId, read),
+    refreshGroups: () => client.refreshGroups(),
+    createGroup: (name: string, members: string[]) => client.createGroup(name, members),
+    openGroup: (roomId: string) => client.openGroup(roomId),
+    closeGroup: () => client.closeGroup(),
+    sendGroupMessage: (text: string) => client.sendGroupMessage(text),
+    disbandGroup: (roomId: string) => client.disbandGroup(roomId),
     displayStatus: () => client.displayStatus(),
     displayStart: () => client.displayStart(),
     displayStop: (force?: boolean) => client.displayStop(force),

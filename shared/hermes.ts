@@ -51,7 +51,7 @@ import {
   type Transcript
 } from '../shared/protocol'
 import { HermesSocket } from '../shared/gateway-socket'
-import type { QueuedMessage } from '../shared/snapshot'
+import type { GroupDetail, GroupEventView, GroupMemberView, GroupSummary, QueuedMessage } from '../shared/snapshot'
 import { connectionCardFromEvent, type ConnectionCard } from './connectionCard'
 
 export interface ProbeResult {
@@ -179,6 +179,13 @@ export class HermesClient {
   private clarifyPolling = false
   private sessionPoll: ReturnType<typeof setInterval> | null = null
   private sessionPolling = false
+  private groups: GroupSummary[] = []
+  private groupsError = ''
+  private activeGroupId = ''
+  private activeGroup: GroupDetail | null = null
+  private groupSending = false
+  private groupPoll: ReturnType<typeof setInterval> | null = null
+  private groupSyncing = false
   private subagentPoll: ReturnType<typeof setInterval> | null = null
   private subagentPolling = false
   private subagentEmptyPolls = 0
@@ -239,6 +246,11 @@ export class HermesClient {
       subagents: this.subagents,
       storedSubagents: this.storedSubagents,
       queued: this.queued.filter(entry => entry.sessionId === this.live?.stored),
+      groups: this.groups,
+      groupsError: this.groupsError,
+      activeGroupId: this.activeGroupId,
+      activeGroup: this.activeGroup,
+      groupSending: this.groupSending,
       connected: Boolean(this.socket?.isOpen),
       activeSessionId: this.live?.stored || '',
       side: this.side
@@ -606,6 +618,7 @@ export class HermesClient {
     if (this.sessionPoll) clearInterval(this.sessionPoll)
     this.sessionPoll = null
     this.sessionPolling = false
+    this.stopGroupPolling()
     this.stopSubagentPolling()
     this.socket?.close()
     this.socket = null
@@ -623,6 +636,8 @@ export class HermesClient {
     this.live = null
     this.question = null
     this.transcript = emptyTranscript()
+    this.activeGroupId = ''
+    this.activeGroup = null
     this.transcriptCache.clear()
     this.profileSessionsCache.clear()
     this.profileSideCache.clear()
@@ -3135,6 +3150,8 @@ export class HermesClient {
     await this.tryRpc('client.capabilities', { server_requests: true })
     const described = await this.tryRpc('runtime.describe', {})
     if (described.ok) this.contract = readCreateContract(described.value)
+    void this.refreshGroups()
+    if (this.activeGroupId) void this.syncGroup(false)
   }
 
   private providerForModel(model: string, choices = this.side.models.models, preferredProvider = this.side.models.currentProvider): string {
@@ -3434,6 +3451,185 @@ export class HermesClient {
     this.socket = dial.socket
     this.lastError = ''
     await this.afterReady()
+  }
+
+  /** Reload the hosted rooms this gateway serves (Bot Mode group chats). */
+  async refreshGroups(): Promise<void> {
+    if (!this.socket?.isOpen) return
+    const listed = await this.tryRpc('groups.list', this.scope({ limit: 100, offset: 0 }))
+    if (!listed.ok) {
+      this.groupsError = listed.error
+      this.emit()
+      return
+    }
+    const body = asRecord(listed.value)
+    const rooms = Array.isArray(body.rooms) ? body.rooms : []
+    this.groups = rooms
+      .map(normalizeGroupRoom)
+      .filter((room): room is GroupSummary => Boolean(room))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    this.groupsError = ''
+    this.emit()
+  }
+
+  /** Create a local group chat with two or more Hermes profiles and open it. */
+  async createGroup(name: string, memberProfiles: string[]): Promise<string> {
+    const title = name.trim()
+    if (!title) throw new Error('Give the group a name.')
+    const unique = [...new Set(memberProfiles.map(profile => profile.trim()).filter(Boolean))]
+    if (unique.length < 2) throw new Error('Pick at least two agents for the group.')
+    if (unique.length > 6) throw new Error('A group can hold at most six agents.')
+    const roomId = crypto.randomUUID()
+    const members = unique.map(profile => ({
+      member_id: profile,
+      profile,
+      handle: profile,
+      target: { kind: 'local', profile }
+    }))
+    await this.rpc('groups.create', this.scope({ room_id: roomId, name: title, members }))
+    await this.refreshGroups()
+    await this.openGroup(roomId)
+    return roomId
+  }
+
+  /** Open a group: paint its summary, load the log, and poll while it is visible. */
+  async openGroup(roomId: string): Promise<void> {
+    if (!roomId) return
+    const summary = this.groups.find(room => room.id === roomId)
+    this.activeGroupId = roomId
+    this.activeGroup = {
+      id: roomId,
+      name: summary?.name || 'Group',
+      members: summary?.members || [],
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      running: false,
+      working: false,
+      blocked: false,
+      loading: true
+    }
+    this.emit()
+    await this.syncGroup(true)
+    this.startGroupPolling()
+  }
+
+  closeGroup(): void {
+    this.stopGroupPolling()
+    if (!this.activeGroupId && !this.activeGroup) return
+    this.activeGroupId = ''
+    this.activeGroup = null
+    this.emit()
+  }
+
+  /** Send a user message into the active group (gateway drives the member replies). */
+  async sendGroupMessage(text: string): Promise<void> {
+    const roomId = this.activeGroupId
+    const trimmed = text.trim()
+    if (!roomId) throw new Error('Open a group first.')
+    if (!trimmed || this.groupSending) return
+    this.groupSending = true
+    this.emit()
+    try {
+      const eventId = crypto.randomUUID()
+      await this.rpc('groups.send', this.scope({
+        room_id: roomId,
+        event_id: eventId,
+        payload: { text: trimmed, thread_id: eventId }
+      }))
+      await this.syncGroup(false)
+    } finally {
+      this.groupSending = false
+      this.emit()
+    }
+  }
+
+  async disbandGroup(roomId: string): Promise<void> {
+    if (!roomId) return
+    await this.rpc('groups.disband', this.scope({ room_id: roomId }))
+    if (this.activeGroupId === roomId) this.closeGroup()
+    await this.refreshGroups()
+  }
+
+  private startGroupPolling(): void {
+    if (this.groupPoll) return
+    this.groupPoll = setInterval(() => {
+      void this.syncGroup(false)
+    }, 2000)
+    ;(this.groupPoll as unknown as { unref?: () => void }).unref?.()
+  }
+
+  private stopGroupPolling(): void {
+    if (this.groupPoll) clearInterval(this.groupPoll)
+    this.groupPoll = null
+    this.groupSyncing = false
+  }
+
+  private applyGroupState(value: unknown): void {
+    if (!this.activeGroup) return
+    const body = asRecord(value)
+    const room = asRecord(body.room)
+    const driver = asRecord(body.driver_status || body.driver)
+    const name = typeof room.name === 'string' && room.name.trim() ? room.name.trim() : this.activeGroup.name
+    const members = Array.isArray(room.members)
+      ? room.members.map(normalizeGroupMember).filter((member): member is GroupMemberView => Boolean(member))
+      : this.activeGroup.members
+    const lastError = typeof driver.last_error === 'string' && driver.last_error ? driver.last_error : undefined
+    this.activeGroup = {
+      ...this.activeGroup,
+      name,
+      members: members.length ? members : this.activeGroup.members,
+      running: driver.running === true,
+      working: driver.working === true,
+      blocked: driver.blocked === true,
+      error: lastError
+    }
+  }
+
+  /** Pull state + the log delta since the stored cursor for the open group. */
+  private async syncGroup(reset = false): Promise<void> {
+    const roomId = this.activeGroupId
+    if (!roomId || !this.socket?.isOpen || this.groupSyncing) return
+    this.groupSyncing = true
+    try {
+      if (reset) {
+        const stated = await this.tryRpc('groups.state', this.scope({ room_id: roomId }))
+        if (this.activeGroupId !== roomId) return
+        if (stated.ok) this.applyGroupState(stated.value)
+      }
+      const cursor = reset ? 0 : (this.activeGroup?.cursor || 0)
+      const logged = await this.tryRpc('groups.log', this.scope({ room_id: roomId, since_seq: cursor, limit: 200 }))
+      if (this.activeGroupId !== roomId) return
+      if (logged.ok) {
+        const body = asRecord(logged.value)
+        const rawEvents = Array.isArray(body.events) ? body.events : []
+        const events = rawEvents.map(normalizeGroupEvent).filter((event): event is GroupEventView => Boolean(event))
+        const previous = this.activeGroup
+        if (previous) {
+          this.activeGroup = {
+            ...previous,
+            events: reset ? events : mergeGroupEvents(previous.events, events),
+            cursor: typeof body.cursor === 'number' ? body.cursor : previous.cursor,
+            hasMore: body.has_more === true,
+            loading: false,
+            error: previous.error
+          }
+        }
+      } else if (this.activeGroup) {
+        this.activeGroup = {
+          ...this.activeGroup,
+          loading: false,
+          error: reset ? logged.error : (this.activeGroup.error || logged.error)
+        }
+      }
+      if (!reset) {
+        const stated = await this.tryRpc('groups.state', this.scope({ room_id: roomId }))
+        if (this.activeGroupId === roomId && stated.ok) this.applyGroupState(stated.value)
+      }
+      this.emit()
+    } finally {
+      this.groupSyncing = false
+    }
   }
 
   private scope(params: Record<string, unknown>): Record<string, unknown> {
@@ -3850,6 +4046,17 @@ export class HermesClient {
 
   private onEvent(event: GatewayEventFrame): void {
     if (event.type === 'gateway.ready') return
+    if (event.type === 'groups.changed') {
+      const payload = asRecord(event.payload)
+      const roomIds = Array.isArray(payload.room_ids)
+        ? payload.room_ids.filter((id): id is string => typeof id === 'string' && Boolean(id))
+        : null
+      void this.refreshGroups()
+      if (this.activeGroupId && (!roomIds || roomIds.includes(this.activeGroupId))) {
+        void this.syncGroup(false)
+      }
+      return
+    }
     const sessionId = event.session_id
     const activeIds = this.live ? [this.live.live, this.live.stored] : []
     const matchesActive = typeof sessionId === 'string' && sessionId.length > 0 && activeIds.includes(sessionId)
@@ -4199,6 +4406,70 @@ function sessionsActivityEqual(a: SessionRow[], b: SessionRow[]): boolean {
     ) return false
   }
   return true
+}
+
+function normalizeGroupMember(raw: unknown): GroupMemberView | null {
+  const body = asRecord(raw)
+  const profile = typeof body.profile === 'string' ? body.profile.trim() : ''
+  const handle = typeof body.handle === 'string' && body.handle.trim() ? body.handle.trim() : profile
+  const memberId = typeof body.member_id === 'string' && body.member_id.trim() ? body.member_id.trim() : handle
+  if (!memberId && !profile && !handle) return null
+  const label = (typeof body.display_name === 'string' && body.display_name.trim())
+    || (profile === 'default' ? 'Hermes' : (profile || handle || memberId))
+  return { memberId: memberId || handle, profile: profile || handle, handle: handle || profile, label }
+}
+
+function normalizeGroupRoom(raw: unknown): GroupSummary | null {
+  const body = asRecord(raw)
+  const id = typeof body.room_id === 'string' ? body.room_id.trim() : ''
+  if (!id || body.disbanded_at != null) return null
+  const members = Array.isArray(body.members)
+    ? body.members.map(normalizeGroupMember).filter((member): member is GroupMemberView => Boolean(member))
+    : []
+  return {
+    id,
+    name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'Group',
+    members,
+    revision: typeof body.revision === 'number' ? body.revision : 0,
+    updatedAt: typeof body.updated_at === 'number' ? body.updated_at : 0,
+    latestSeq: typeof body.latest_seq === 'number' ? body.latest_seq : 0
+  }
+}
+
+function normalizeGroupEvent(raw: unknown): GroupEventView | null {
+  const body = asRecord(raw)
+  const id = typeof body.event_id === 'string' && body.event_id ? body.event_id : ''
+  if (!id) return null
+  const payload = asRecord(body.payload)
+  const actor = asRecord(body.actor)
+  const actorKind = typeof actor.kind === 'string' ? actor.kind : ''
+  const actorId = typeof actor.id === 'string' ? actor.id : ''
+  const actorName = (typeof actor.display_name === 'string' && actor.display_name.trim())
+    || (typeof actor.name === 'string' && actor.name.trim())
+    || (actorKind === 'user' ? 'You' : actorId || 'Hermes')
+  const createdAt = typeof body.created_at === 'number'
+    ? (body.created_at > 1e12 ? body.created_at : body.created_at * 1000)
+    : Date.now()
+  return {
+    id,
+    seq: typeof body.seq === 'number' ? body.seq : 0,
+    kind: typeof body.kind === 'string' ? body.kind : '',
+    actorId,
+    actorKind,
+    actorName,
+    text: typeof payload.text === 'string' ? payload.text : '',
+    createdAt
+  }
+}
+
+function mergeGroupEvents(previous: GroupEventView[], next: GroupEventView[]): GroupEventView[] {
+  if (!next.length) return previous
+  const seen = new Map(previous.map(event => [event.id, event]))
+  for (const event of next) if (!seen.has(event.id)) seen.set(event.id, event)
+  return [...seen.values()].sort((a, b) => {
+    if (a.seq && b.seq && a.seq !== b.seq) return a.seq - b.seq
+    return a.createdAt - b.createdAt
+  })
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

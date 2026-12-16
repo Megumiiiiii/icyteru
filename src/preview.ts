@@ -80,6 +80,33 @@ export function previewSnapshot(shot: string): Snapshot {
     session('s3', 'Say hello in one short sentence.', 'discord', 30)
   ]
   base.activeSessionId = 's1'
+  if (shot === 'groups' || shot === 'groups-room') {
+    const members = [
+      { memberId: 'default', profile: 'default', handle: 'default', label: 'Hermes' },
+      { memberId: 'scout', profile: 'scout', handle: 'scout', label: 'Scout' },
+      { memberId: 'guide', profile: 'guide', handle: 'guide', label: 'Guide' }
+    ]
+    base.groups = [{ id: 'room-house', name: 'House meeting', members, revision: 3, updatedAt: now, latestSeq: 3 }]
+    if (shot === 'groups-room') {
+      base.activeGroupId = 'room-house'
+      base.activeGroup = {
+        id: 'room-house',
+        name: 'House meeting',
+        members,
+        events: [
+          { id: 'e1', seq: 1, kind: 'message.user', actorId: 'desktop', actorKind: 'user', actorName: 'You', text: 'Malam ini kita rapat singkat ya.', createdAt: now },
+          { id: 'e2', seq: 2, kind: 'message.member', actorId: 'scout', actorKind: 'member', actorName: 'Scout', text: 'Siap. Aku sudah cek jadwal rilis — semua hijau.', createdAt: now + 60000 },
+          { id: 'e3', seq: 3, kind: 'message.member', actorId: 'guide', actorKind: 'member', actorName: 'Guide', text: 'Aku bawa catatan audit UI-nya.', createdAt: now + 120000 }
+        ],
+        cursor: 3,
+        hasMore: false,
+        running: false,
+        working: false,
+        blocked: false,
+        loading: false
+      }
+    }
+  }
   if (shot === 'idle-running') {
     base.sessions[0].running = true
     base.transcript.streaming = false
@@ -647,6 +674,12 @@ export function installPreview(shot: string): void {
     loadEarlierHistory: () => Promise.resolve(false),
     listInbox: () => Promise.resolve({ items: [], unreadCount: 0 }),
     markInboxRead: () => Promise.resolve(false),
+    refreshGroups: () => Promise.resolve(),
+    createGroup: () => Promise.resolve('preview-group'),
+    openGroup: () => Promise.resolve(),
+    closeGroup: () => undefined,
+    sendGroupMessage: () => Promise.resolve(),
+    disbandGroup: () => Promise.resolve(),
     displayStatus: () => Promise.resolve(null),
     displayStart: () => Promise.resolve(null),
     displayStop: () => Promise.resolve(null),

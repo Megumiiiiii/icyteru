@@ -71,6 +71,12 @@ declare global {
       loadEarlierHistory?: () => Promise<boolean>
       listInbox?: (limit?: number) => Promise<{ items: Array<{ session_id: string; job_id: string; job_name: string; delivered_at: number; preview: string; unread: boolean; running: boolean }>; unreadCount: number }>
       markInboxRead?: (sessionId: string, read?: boolean) => Promise<boolean>
+      refreshGroups?: () => Promise<void>
+      createGroup?: (name: string, members: string[]) => Promise<string>
+      openGroup?: (roomId: string) => Promise<void>
+      closeGroup?: () => void
+      sendGroupMessage?: (text: string) => Promise<void>
+      disbandGroup?: (roomId: string) => Promise<void>
       displayStatus?: () => Promise<Record<string, unknown> | null>
       displayStart?: () => Promise<Record<string, unknown> | null>
       displayStop?: (force?: boolean) => Promise<Record<string, unknown> | null>

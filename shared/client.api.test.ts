@@ -1485,3 +1485,86 @@ test('/goal dispatches in-process instead of the CLI slash worker', async () => 
   assert.equal(calls[0], 'command.dispatch:goal')
   assert.deepEqual(sent, ['kick off'])
 })
+
+test('refreshGroups lists hosted rooms without disbanded ones', async () => {
+  const c = client()
+  c.socket = { isOpen: true } as any
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params })
+    return {
+      rooms: [
+        { room_id: 'r1', name: 'House', updated_at: 100, members: [{ member_id: 'default', profile: 'default', handle: 'default' }] },
+        { room_id: 'r2', name: 'Old', updated_at: 200, disbanded_at: 210, members: [] },
+        { room_id: 'r3', name: 'Bounty', updated_at: 300, members: [{ member_id: 'rin', profile: 'rin', handle: 'rin' }, { member_id: 'hotaru', profile: 'hotaru', handle: 'hotaru' }] }
+      ]
+    }
+  }
+  await c.refreshGroups()
+  assert.equal(calls[0].method, 'groups.list')
+  assert.equal(calls[0].params.limit, 100)
+  assert.deepEqual(c.groups.map((group: any) => group.id), ['r3', 'r1'])
+  assert.equal(c.groups[0].members[0].label, 'rin')
+  assert.equal(c.groups[1].members[0].label, 'Hermes')
+})
+
+test('createGroup sends local members and opens the new room', async () => {
+  const c = client()
+  c.activeProfile = 'default'
+  c.socket = { isOpen: true } as any
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params })
+    if (method === 'groups.create') return { room: { room_id: params.room_id, name: params.name, revision: 1, updated_at: 10 } }
+    if (method === 'groups.list') return { rooms: [] }
+    if (method === 'groups.state') return { room: { room_id: params.room_id, name: 'House', members: [] }, driver_status: { running: true, working: true, blocked: false } }
+    if (method === 'groups.log') return { events: [], cursor: 0, has_more: false }
+    throw new Error(method)
+  }
+  const id = await c.createGroup('House', ['default', 'rin'])
+  const create = calls.find(call => call.method === 'groups.create')
+  assert.ok(create)
+  assert.equal(create.params.name, 'House')
+  assert.equal((create.params.members as any[]).length, 2)
+  assert.deepEqual((create.params.members as any[])[0].target, { kind: 'local', profile: 'default' })
+  assert.equal(c.activeGroupId, id)
+  assert.equal(c.activeGroup.running, true)
+  c.closeGroup()
+  assert.equal(c.activeGroupId, '')
+  await assert.rejects(() => c.createGroup('x', ['default']), /at least two agents/)
+})
+
+test('sendGroupMessage posts a room event and groups.changed refreshes the open room', async () => {
+  const c = client()
+  c.socket = { isOpen: true } as any
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  let events: any[] = []
+  c.rpc = async (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params })
+    if (method === 'groups.state') return { room: { room_id: 'r1', name: 'House', members: [] }, driver_status: { running: false, working: false, blocked: false } }
+    if (method === 'groups.log') return { events, cursor: events.length ? events[events.length - 1].seq : 0, has_more: false }
+    if (method === 'groups.send') {
+      events = [{ event_id: 'e1', seq: 1, kind: 'message.user', actor: { kind: 'user', id: 'desktop' }, payload: { text: (params.payload as any).text }, created_at: 1700000000 }]
+      return { event: events[0] }
+    }
+    if (method === 'groups.list') return { rooms: [] }
+    throw new Error(method)
+  }
+  c.activeGroupId = 'r1'
+  c.activeGroup = { id: 'r1', name: 'House', members: [], events: [], cursor: 0, hasMore: false, running: false, working: false, blocked: false, loading: false }
+  await c.sendGroupMessage('hello group')
+  const send = calls.find(call => call.method === 'groups.send')
+  assert.ok(send)
+  assert.equal(send.params.room_id, 'r1')
+  assert.ok(send.params.event_id)
+  assert.equal((send.params.payload as any).text, 'hello group')
+  assert.equal(c.activeGroup.events.length, 1)
+  assert.equal(c.activeGroup.events[0].text, 'hello group')
+  calls.length = 0
+  events = []
+  c.onEvent({ type: 'groups.changed', payload: { room_ids: ['r1'] } } as any)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(calls.some(call => call.method === 'groups.list'))
+  assert.ok(calls.some(call => call.method === 'groups.log'))
+  c.closeGroup()
+})

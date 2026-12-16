@@ -27,6 +27,8 @@ const SettingsScreen = lazy(() => import('./SettingsScreen').then(m => ({ defaul
 const HomeScreen = lazy(() => import('./home/HomeScreen').then(m => ({ default: m.HomeScreen })))
 const InboxScreen = lazy(() => import('./InboxScreen').then(m => ({ default: m.InboxScreen })))
 const MemoryWikiScreen = lazy(() => import('./wiki/MemoryWikiScreen').then(m => ({ default: m.MemoryWikiScreen })))
+const GroupScreen = lazy(() => import('./GroupScreen').then(m => ({ default: m.GroupScreen })))
+const GroupCreateModal = lazy(() => import('./GroupCreateModal').then(m => ({ default: m.GroupCreateModal })))
 const InsightsReport = lazy(() => import('./InsightsReport').then(m => ({ default: m.InsightsReport })))
 const GalaxyBackdrop = lazy(() => import('./GalaxyBackdrop').then(m => ({ default: m.GalaxyBackdrop })))
 const SeaBackdrop = lazy(() => import('./SeaBackdrop').then(m => ({ default: m.SeaBackdrop })))
@@ -88,6 +90,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     setInboxOpen(false)
     setHomeOpen(false)
     setWikiOpen(false)
+    void window.icyteru.closeGroup?.()
     setPhoneView('chat')
     void window.icyteru.openSession(item.session_id)
   }, [handleMarkInboxRead])
@@ -426,6 +429,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     '--sidebar-width': `${leftWidth}px`,
     '--details-width': `${rightWidth}px`
   } as CSSProperties
+  const groupOpen = Boolean(snapshot.activeGroupId)
 
   function startResize(side: 'left' | 'right', event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault()
@@ -477,7 +481,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         ? <ConnectScreen snapshot={snapshot} />
         : (
           <PhoneNav.Provider value={{ view: phoneView, setView: setPhoneView }}>
-          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
+          <div className={`shell ${leftOpen ? '' : 'left-hidden'}${snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen ? ' in-settings' : ''}`} data-phone={phoneView} style={shellStyle}>
             <div
               className="resize-handle resize-left"
               role="separator"
@@ -495,10 +499,11 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               wikiOpen={wikiOpen}
               inboxOpen={inboxOpen}
               inboxUnread={inboxUnread}
-              onToggleHome={() => { setWikiOpen(false); setInboxOpen(false); setHomeOpen(open => !open) }}
+              onToggleHome={() => { if (snapshot.activeGroupId) void window.icyteru.closeGroup?.(); setWikiOpen(false); setInboxOpen(false); setHomeOpen(open => !open) }}
               onCloseHome={() => { setHomeOpen(false); setWikiOpen(false); setInboxOpen(false) }}
               onToggleWiki={() => {
                 if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
                 setHomeOpen(false)
                 setInboxOpen(false)
                 setWikiOpen(open => !open)
@@ -506,6 +511,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
               }}
               onToggleInbox={() => {
                 if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
                 setHomeOpen(false)
                 setWikiOpen(false)
                 setInboxOpen(open => {
@@ -514,6 +520,14 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   return next
                 })
                 setPhoneView('chat')
+              }}
+              onOpenGroup={roomId => {
+                if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
+                setHomeOpen(false)
+                setWikiOpen(false)
+                setInboxOpen(false)
+                setPhoneView('chat')
+                void window.icyteru.openGroup?.(roomId)
               }}
             />
             <Suspense fallback={null}>
@@ -527,6 +541,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   onOpenSession={(sid) => {
                     setHomeOpen(false)
                     setPhoneView('chat')
+                    void window.icyteru.closeGroup?.()
                     void window.icyteru.openSession(sid)
                   }}
                 />
@@ -551,6 +566,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                       if (wikiProfile && wikiProfile !== snapshot.activeProfile) {
                         await window.icyteru.selectProfile(snapshot.activeGatewayId, wikiProfile)
                       }
+                      void window.icyteru.closeGroup?.()
                       await window.icyteru.openSession(sid)
                     } finally {
                       setWikiOpen(false)
@@ -560,8 +576,17 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   onClose={() => setWikiOpen(false)}
                 />
               )}
+              {groupOpen && !homeOpen && !wikiOpen && !inboxOpen && snapshot.screen !== 'settings' && (
+                <GroupScreen
+                  snapshot={snapshot}
+                  onBack={() => {
+                    void window.icyteru.closeGroup?.()
+                    setPhoneView('chat')
+                  }}
+                />
+              )}
             </Suspense>
-            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
+            <ChatScreen snapshot={snapshot} hidden={snapshot.screen === 'settings' || homeOpen || wikiOpen || inboxOpen || groupOpen} leftHidden={!leftOpen} onToggleLeft={() => setLeftOpen(open => !open)} />
             <div
               className="resize-handle resize-right"
               role="separator"
@@ -576,7 +601,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, inboxOpen, inboxUnread, onToggleHome, onCloseHome, onToggleWiki, onToggleInbox }: {
+function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, wikiOpen, inboxOpen, inboxUnread, onToggleHome, onCloseHome, onToggleWiki, onToggleInbox, onOpenGroup }: {
   snapshot: Snapshot
   title: string
   muted: boolean
@@ -590,11 +615,13 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
   onCloseHome: () => void
   onToggleWiki: () => void
   onToggleInbox: () => void
+  onOpenGroup: (roomId: string) => void
 }) {
   const phone = useContext(PhoneNav)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [groupAdding, setGroupAdding] = useState(false)
   const insightsShotRef = useRef<HTMLDivElement | null>(null)
   const [insightsShot, setInsightsShot] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [insightsModal, setInsightsModal] = useState<{
@@ -865,6 +892,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
                 onClick={() => {
                   phone.setView('chat')
                   onCloseHome()
+                  void window.icyteru.closeGroup?.()
                   if (snapshot.screen === 'settings') void window.icyteru.showScreen('chat')
                   if (!selected) void window.icyteru.selectProfile(profile.gatewayId, profile.name)
                 }}
@@ -905,6 +933,65 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
         })}
         {visibleProfiles.length === 0 && <p className="empty-list">All agents are hidden. Use the eye button beside Settings to unhide one.</p>}
       </div>
+      <div className="side-groups" aria-label="Groups">
+        <div className="side-groups-head">
+          <span className="side-groups-title">Groups</span>
+          <button
+            className="side-groups-add"
+            type="button"
+            title="New group"
+            aria-label="New group"
+            onClick={() => setGroupAdding(true)}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </div>
+        {(snapshot.groups || []).length > 0 ? (
+          <div className="side-group-list">
+            {(snapshot.groups || []).map(group => {
+              const active = snapshot.activeGroupId === group.id
+              const names = group.members.map(member => {
+                const profile = snapshot.profiles.find(item => item.name === member.profile)
+                return profile?.label || member.label || member.profile
+              }).join(', ')
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  className={active ? 'side-group-row active' : 'side-group-row'}
+                  onClick={() => {
+                    onOpenGroup(group.id)
+                  }}
+                >
+                  <span className="side-group-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  </span>
+                  <span className="side-group-copy">
+                    <span className="side-group-name">{group.name}</span>
+                    <span className="side-group-members">{names || `${group.members.length} agents`}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="side-groups-empty">{snapshot.groupsError || 'No groups yet. Tap + to start one.'}</p>
+        )}
+      </div>
+      {groupAdding && (
+        <Suspense fallback={null}>
+          <GroupCreateModal
+            profiles={snapshot.profiles.filter(profile => profile.gatewayId === snapshot.activeGatewayId && !profile.hidden)}
+            onClose={() => setGroupAdding(false)}
+          />
+        </Suspense>
+      )}
       <div className="side-inbox-wrap">
         <button
           className={`side-inbox-btn${inboxOpen ? ' active' : ''}`}

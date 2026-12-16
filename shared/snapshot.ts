@@ -63,6 +63,47 @@ export interface QueuedMessage {
   error?: string
 }
 
+export interface GroupMemberView {
+  memberId: string
+  profile: string
+  handle: string
+  label: string
+}
+
+export interface GroupSummary {
+  id: string
+  name: string
+  members: GroupMemberView[]
+  revision: number
+  updatedAt: number
+  latestSeq: number
+}
+
+export interface GroupEventView {
+  id: string
+  seq: number
+  kind: string
+  actorId: string
+  actorKind: string
+  actorName: string
+  text: string
+  createdAt: number
+}
+
+export interface GroupDetail {
+  id: string
+  name: string
+  members: GroupMemberView[]
+  events: GroupEventView[]
+  cursor: number
+  hasMore: boolean
+  running: boolean
+  working: boolean
+  blocked: boolean
+  loading: boolean
+  error?: string
+}
+
 export interface Snapshot {
   screen: AppScreen
   connection: ConnectionInfo
@@ -104,6 +145,11 @@ export interface Snapshot {
   subagents: SubagentProgress[]
   storedSubagents?: StoredSubagentRow[]
   queued: QueuedMessage[]
+  groups: GroupSummary[]
+  groupsError?: string
+  activeGroupId: string
+  activeGroup: GroupDetail | null
+  groupSending?: boolean
 }
 
 export function emptySnapshot(connection: ConnectionInfo): Snapshot {
@@ -140,6 +186,11 @@ export function emptySnapshot(connection: ConnectionInfo): Snapshot {
     remoteClarifies: [],
     remoteApprovals: [],
     subagents: [],
-    queued: []
+    queued: [],
+    groups: [],
+    groupsError: '',
+    activeGroupId: '',
+    activeGroup: null,
+    groupSending: false
   }
 }
