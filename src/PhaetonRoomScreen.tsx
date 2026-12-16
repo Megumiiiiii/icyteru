@@ -35,6 +35,7 @@ const STORAGE_KEY = 'icyteru.phaeton-room.v1'
 export interface PhaetonRoomConfig {
   url: string
   displayName: string
+  sessionToken?: string
 }
 
 export function getPhaetonRoomConfig(): PhaetonRoomConfig {
@@ -51,7 +52,8 @@ export function getPhaetonRoomConfig(): PhaetonRoomConfig {
     const displayName = typeof parsed.displayName === 'string' && parsed.displayName.trim()
       ? parsed.displayName.trim()
       : 'Owner'
-    return { url, displayName }
+    const sessionToken = typeof parsed.sessionToken === 'string' ? parsed.sessionToken : undefined
+    return { url, displayName, ...(sessionToken ? { sessionToken } : {}) }
   } catch {
     return { url: '', displayName: 'Owner' }
   }
@@ -61,6 +63,7 @@ export function savePhaetonRoomConfig(next: PhaetonRoomConfig): PhaetonRoomConfi
   const clean: PhaetonRoomConfig = {
     url: (next.url || '').trim().replace(/\/+$/, ''),
     displayName: (next.displayName || 'Owner').trim() || 'Owner',
+    ...(next.sessionToken ? { sessionToken: next.sessionToken } : {}),
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(clean))
@@ -121,12 +124,18 @@ export function PhaetonRoomScreen({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const lastCountRef = useRef(0)
 
+  const authHeaders = useCallback((extra: Record<string, string> = {}): Record<string, string> => ({
+    Accept: 'application/json',
+    ...(config.sessionToken ? { Authorization: `Bearer ${config.sessionToken}` } : {}),
+    ...extra,
+  }), [config.sessionToken])
+
   const fetchRoomsMeta = useCallback(async () => {
     if (!config.url) return
     try {
       const [rRes, hRes] = await Promise.all([
-        fetch(`${config.url}/api/rooms`, { credentials: 'include', headers: { Accept: 'application/json' } }),
-        fetch(`${config.url}/api/hermes/status`, { credentials: 'include', headers: { Accept: 'application/json' } }),
+        fetch(`${config.url}/api/rooms`, { credentials: 'include', headers: authHeaders() }),
+        fetch(`${config.url}/api/hermes/status`, { credentials: 'include', headers: authHeaders() }),
       ])
       if (rRes.ok) {
         const rData = (await rRes.json()) as { rooms?: PhaetonRoomSummary[] }
@@ -156,7 +165,7 @@ export function PhaetonRoomScreen({
       const res = await fetch(`${config.url}/api/room?room=${encodeURIComponent(activeRoomId)}`, {
         method: 'GET',
         credentials: 'include',
-        headers: { Accept: 'application/json' },
+        headers: authHeaders(),
       })
       if (res.status === 401) {
         setNeedsLogin(true)
@@ -215,9 +224,13 @@ export function PhaetonRoomScreen({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: loginUser.trim(), password: loginPass }),
       })
+      const body = (await res.json().catch(() => ({}))) as { error?: string; token?: string }
       if (!res.ok) {
-        const body = await res.json().catch(() => ({})) as { error?: string }
         throw new Error(body.error || 'Login failed.')
+      }
+      if (body.token) {
+        const updated = savePhaetonRoomConfig({ ...config, sessionToken: body.token })
+        setConfig(updated)
       }
       setLoginPass('')
       setNeedsLogin(false)
@@ -238,7 +251,7 @@ export function PhaetonRoomScreen({
       const res = await fetch(`${config.url}/api/room/send`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           from: config.displayName,
           text,
@@ -279,7 +292,7 @@ export function PhaetonRoomScreen({
       const res = await fetch(`${config.url}/api/rooms`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ name: newRoomName.trim(), hermesProfiles: selectedProfiles }),
       })
       if (res.ok) {
