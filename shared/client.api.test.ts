@@ -1568,3 +1568,32 @@ test('sendGroupMessage posts a room event and groups.changed refreshes the open 
   assert.ok(calls.some(call => call.method === 'groups.log'))
   c.closeGroup()
 })
+
+test('preview.open / preview.close events update desktopPreview only for the active session and readPreviewFile calls /api/fs', async () => {
+  const c = client()
+  c.activeProfile = 'default'
+  c.live = live('s-active')
+  // Background session preview.open must not hijack the active preview.
+  c.onEvent({ type: 'preview.open', session_id: 's-other', payload: { url: '/tmp/other.html', label: 'Other' } } as any)
+  assert.equal(c.state.desktopPreview, null)
+  // Active session preview.open sets desktopPreview.
+  c.onEvent({ type: 'preview.open', session_id: 's-active', payload: { url: '/home/ubuntu/subq-contest/app/dist/preview.html', label: 'Kikura' } } as any)
+  assert.equal(c.state.desktopPreview.url, '/home/ubuntu/subq-contest/app/dist/preview.html')
+  assert.equal(c.state.desktopPreview.label, 'Kikura')
+  // readPreviewFile hits /api/fs/read-data-url and /api/fs/read-text with path & session_id.
+  const seenPaths: string[] = []
+  c.getJson = async (path: string) => {
+    seenPaths.push(path)
+    if (path.startsWith('/api/fs/read-data-url?')) return { dataUrl: 'data:text/html;base64,PGgxPkhpPC9oMT4=' }
+    return { text: '# Hello', mimeType: 'text/markdown', binary: false, truncated: false }
+  }
+  const dataRes = await c.readPreviewFile('/home/ubuntu/subq-contest/app/dist/preview.html', 'dataUrl')
+  assert.equal(dataRes.dataUrl, 'data:text/html;base64,PGgxPkhpPC9oMT4=')
+  assert.match(seenPaths[0], /^\/api\/fs\/read-data-url\?path=.*preview\.html.*session_id=s-active/)
+  const textRes = await c.readPreviewFile('/home/ubuntu/README.md', 'text')
+  assert.equal(textRes.text, '# Hello')
+  assert.match(seenPaths[1], /^\/api\/fs\/read-text\?path=.*README\.md.*session_id=s-active/)
+  // preview.close clears active preview.
+  c.onEvent({ type: 'preview.close', session_id: 's-active', payload: { url: '/home/ubuntu/subq-contest/app/dist/preview.html' } } as any)
+  assert.equal(c.state.desktopPreview, null)
+})

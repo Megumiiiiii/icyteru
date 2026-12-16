@@ -249,6 +249,7 @@ function snapshot(): Snapshot {
   base.activeGroupId = state.activeGroupId
   base.activeGroup = state.activeGroup
   base.groupSending = state.groupSending
+  base.desktopPreview = state.desktopPreview
   return base
 }
 
@@ -658,6 +659,9 @@ export async function installTauriHost(): Promise<void> {
     closeGroup: () => client.closeGroup(),
     sendGroupMessage: (text: string) => client.sendGroupMessage(text),
     disbandGroup: (roomId: string) => client.disbandGroup(roomId),
+    openDesktopPreview: (url: string, label?: string) => client.openDesktopPreview(url, label),
+    closeDesktopPreview: () => client.closeDesktopPreview(),
+    readPreviewFile: (path: string, mode?: 'text' | 'dataUrl') => client.readPreviewFile(path, mode),
     displayStatus: () => client.displayStatus(),
     displayStart: () => client.displayStart(),
     displayStop: (force?: boolean) => client.displayStop(force),

@@ -23,6 +23,7 @@ import {
 } from './presentation'
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
+import { PreviewPane, extractDesktopPreviewCall } from './PreviewPane'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import {
   getSpokenProgressSettings,
@@ -89,13 +90,16 @@ function previewTargetFrom(messages: Snapshot['transcript']['messages']): Previe
       try { result = recordValue(JSON.parse(tool.resultText || '{}')) } catch { /* result is optional */ }
       const action = typeof args.action === 'string' ? args.action : ''
       if (action === 'close') return null
-      const url = typeof args.url === 'string' ? args.url : typeof result.url === 'string' ? result.url : ''
-      if (!/^https?:\/\//i.test(url)) continue
+      const url = typeof args.url === 'string' ? args.url.trim() : typeof result.url === 'string' ? result.url.trim() : ''
+      if (!url) continue
+      const fallbackLabel = /^https?:\/\//i.test(url)
+        ? (() => { try { return new URL(url).hostname } catch { return url } })()
+        : (url.replace(/^file:\/\//i, '').split(/[/\\]/).pop() || url)
       const label = typeof args.label === 'string' && args.label.trim()
         ? args.label.trim()
         : typeof result.label === 'string' && result.label.trim()
           ? result.label.trim()
-          : new URL(url).hostname
+          : fallbackLabel
       return { url, label, id: tool.id }
     }
   }
@@ -583,10 +587,19 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     if (['history', 'profile', 'dark-history'].includes(shot)) return true
     return !window.matchMedia('(max-width: 980px)').matches
   })
-  const [pane, setPane] = useState<'history' | 'profile' | WorkspaceTab>(() => {
+  const [pane, setPane] = useState<'history' | 'profile' | 'preview' | WorkspaceTab>(() => {
     const shot = new URLSearchParams(location.search).get('shot') || ''
-    return shot === 'profile' ? 'profile' : 'history'
+    return shot === 'profile' ? 'profile' : shot === 'preview' ? 'preview' : 'history'
   })
+  const lastPreviewOpenedAt = useRef<number>(0)
+  useEffect(() => {
+    const openedAt = snapshot.desktopPreview?.openedAt || 0
+    if (openedAt && openedAt !== lastPreviewOpenedAt.current) {
+      lastPreviewOpenedAt.current = openedAt
+      setPanel(true)
+      setPane('preview')
+    }
+  }, [snapshot.desktopPreview?.openedAt])
   const [query, setQuery] = useState('')
   const [sending, setSending] = useState(false)
   const [sendActions, setSendActions] = useState<{ text: string; files: OutgoingAttachment[] } | null>(null)
@@ -2237,13 +2250,19 @@ useEffect(() => {
         )}
         </>
         )}
-        {desktopPreview && !showDesktopPreview && (
-          <button className="preview-reopen" type="button" onClick={() => setDismissedPreview('')}>
+        {desktopPreview && snapshot.desktopPreview?.url !== desktopPreview.url && (
+          <button
+            className="preview-reopen"
+            type="button"
+            onClick={() => {
+              window.icyteru.openDesktopPreview?.(desktopPreview.url, desktopPreview.label)
+              setPanel(true)
+              setPane('preview')
+              phone.setView('panel')
+            }}
+          >
             <span aria-hidden="true">▣</span> Preview: {desktopPreview.label}
           </button>
-        )}
-        {showDesktopPreview && desktopPreview && (
-          <DesktopPreviewPanel target={desktopPreview} onClose={() => setDismissedPreview(desktopPreview.id)} />
         )}
         {sessionInfo && createPortal(
           <div className="session-info-backdrop" role="presentation" onPointerDown={event => {
@@ -3343,6 +3362,19 @@ function ToolRow({ tool, now }: { tool: ToolCall; now: number }) {
         <div className="tool-body">
           {tool.argsText && <pre>{tool.argsText}</pre>}
           {tool.resultText && <pre>{tool.resultText}</pre>}
+          {(() => {
+            const previewCall = extractDesktopPreviewCall(tool)
+            if (!previewCall) return null
+            return (
+              <button
+                type="button"
+                className="tool-open-preview"
+                onClick={() => window.icyteru.openDesktopPreview?.(previewCall.url, previewCall.label)}
+              >
+                <span aria-hidden="true">▣</span> Open preview{previewCall.label ? `: ${previewCall.label}` : ''}
+              </button>
+            )
+          })()}
         </div>
       )}
     </div>
@@ -4448,8 +4480,8 @@ function ReasoningMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (
 const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setPane, query, setQuery, onNotice, reasoning, onReasoning }: {
   snapshot: Snapshot
   hidden?: boolean
-  pane: 'history' | 'profile' | WorkspaceTab
-  setPane: (pane: 'history' | 'profile' | WorkspaceTab) => void
+  pane: 'history' | 'profile' | 'preview' | WorkspaceTab
+  setPane: (pane: 'history' | 'profile' | 'preview' | WorkspaceTab) => void
   query: string
   setQuery: (query: string) => void
   onNotice: (text: string) => void
@@ -4641,10 +4673,15 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
       <div className="pane-switch">
         <button className={pane === 'history' ? 'on' : ''} type="button" onClick={() => setPane('history')}>History</button>
         <button className={pane === 'profile' ? 'on' : ''} type="button" onClick={() => setPane('profile')}>Profile</button>
+        <button className={pane === 'preview' ? 'on' : ''} type="button" onClick={() => setPane('preview')}>
+          Preview{snapshot.desktopPreview ? <span className="pane-switch-dot" aria-hidden="true" /> : null}
+        </button>
         <button className={pane === 'screen' ? 'on' : ''} type="button" onClick={() => setPane('screen')}>Screen</button>
         <button className={pane === 'terminal' ? 'on' : ''} type="button" onClick={() => setPane('terminal')}>Terminal</button>
       </div>
-      {pane === 'screen' || pane === 'terminal' ? (
+      {pane === 'preview' ? (
+        <PreviewPane snapshot={snapshot} />
+      ) : pane === 'screen' || pane === 'terminal' ? (
         <WorkspacePane
           tab={pane}
           snapshot={snapshot}

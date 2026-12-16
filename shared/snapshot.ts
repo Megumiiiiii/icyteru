@@ -104,6 +104,13 @@ export interface GroupDetail {
   error?: string
 }
 
+export interface DesktopPreviewState {
+  url: string
+  label: string
+  sessionId: string
+  openedAt: number
+}
+
 export interface Snapshot {
   screen: AppScreen
   connection: ConnectionInfo
@@ -150,6 +157,7 @@ export interface Snapshot {
   activeGroupId: string
   activeGroup: GroupDetail | null
   groupSending?: boolean
+  desktopPreview?: DesktopPreviewState | null
 }
 
 export function emptySnapshot(connection: ConnectionInfo): Snapshot {
@@ -191,6 +199,7 @@ export function emptySnapshot(connection: ConnectionInfo): Snapshot {
     groupsError: '',
     activeGroupId: '',
     activeGroup: null,
-    groupSending: false
+    groupSending: false,
+    desktopPreview: null
   }
 }

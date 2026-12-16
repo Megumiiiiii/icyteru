@@ -77,6 +77,18 @@ declare global {
       closeGroup?: () => void
       sendGroupMessage?: (text: string) => Promise<void>
       disbandGroup?: (roomId: string) => Promise<void>
+      openDesktopPreview?: (url: string, label?: string) => void
+      closeDesktopPreview?: () => void
+      readPreviewFile?: (path: string, mode?: 'text' | 'dataUrl') => Promise<{
+        dataUrl?: string
+        text?: string
+        mimeType?: string
+        language?: string
+        binary?: boolean
+        truncated?: boolean
+        byteSize?: number
+        path?: string
+      }>
       displayStatus?: () => Promise<Record<string, unknown> | null>
       displayStart?: () => Promise<Record<string, unknown> | null>
       displayStop?: (force?: boolean) => Promise<Record<string, unknown> | null>

@@ -51,7 +51,7 @@ import {
   type Transcript
 } from '../shared/protocol'
 import { HermesSocket } from '../shared/gateway-socket'
-import type { GroupDetail, GroupEventView, GroupMemberView, GroupSummary, QueuedMessage } from '../shared/snapshot'
+import type { DesktopPreviewState, GroupDetail, GroupEventView, GroupMemberView, GroupSummary, QueuedMessage } from '../shared/snapshot'
 import { connectionCardFromEvent, type ConnectionCard } from './connectionCard'
 
 export interface ProbeResult {
@@ -187,6 +187,7 @@ export class HermesClient {
   private groupSending = false
   private groupPoll: ReturnType<typeof setInterval> | null = null
   private groupSyncing = false
+  private desktopPreview: DesktopPreviewState | null = null
   private subagentPoll: ReturnType<typeof setInterval> | null = null
   private subagentPolling = false
   private subagentEmptyPolls = 0
@@ -252,6 +253,7 @@ export class HermesClient {
       activeGroupId: this.activeGroupId,
       activeGroup: this.activeGroup,
       groupSending: this.groupSending,
+      desktopPreview: this.desktopPreview,
       connected: Boolean(this.socket?.isOpen),
       activeSessionId: this.live?.stored || '',
       side: this.side
@@ -3551,6 +3553,56 @@ export class HermesClient {
     this.emit()
   }
 
+  /** Open a URL or remote VPS file in the right-hand Preview pane. */
+  openDesktopPreview(url: string, label = ''): void {
+    const trimmed = url.trim()
+    if (!trimmed) return
+    this.desktopPreview = {
+      url: trimmed,
+      label: label.trim(),
+      sessionId: this.live?.stored || this.live?.live || '',
+      openedAt: Date.now()
+    }
+    this.emit()
+  }
+
+  closeDesktopPreview(): void {
+    if (!this.desktopPreview) return
+    this.desktopPreview = null
+    this.emit()
+  }
+
+  /** Read a file on the Hermes host via `/api/fs/read-data-url` or `/api/fs/read-text` (matching Hermes Desktop). */
+  async readPreviewFile(path: string, mode: 'text' | 'dataUrl' = 'dataUrl'): Promise<{
+    dataUrl?: string
+    text?: string
+    mimeType?: string
+    language?: string
+    binary?: boolean
+    truncated?: boolean
+    byteSize?: number
+    path?: string
+  }> {
+    const trimmed = path.trim()
+    if (!trimmed) throw new Error('Preview file path is empty.')
+    const qs = new URLSearchParams({ path: trimmed })
+    const sid = this.live?.live || this.live?.stored
+    if (sid) qs.set('session_id', sid)
+    const endpoint = mode === 'text' ? '/api/fs/read-text' : '/api/fs/read-data-url'
+    const raw = await this.getJson(`${endpoint}?${qs.toString()}`)
+    const body = asRecord(raw)
+    return {
+      ...(typeof body.dataUrl === 'string' ? { dataUrl: body.dataUrl } : {}),
+      ...(typeof body.text === 'string' ? { text: body.text } : {}),
+      ...(typeof body.mimeType === 'string' ? { mimeType: body.mimeType } : {}),
+      ...(typeof body.language === 'string' ? { language: body.language } : {}),
+      ...(typeof body.binary === 'boolean' ? { binary: body.binary } : {}),
+      ...(typeof body.truncated === 'boolean' ? { truncated: body.truncated } : {}),
+      ...(typeof body.byteSize === 'number' ? { byteSize: body.byteSize } : {}),
+      ...(typeof body.path === 'string' ? { path: body.path } : {})
+    }
+  }
+
   /** Send a user message into the active group (gateway drives the member replies). */
   async sendGroupMessage(text: string): Promise<void> {
     const roomId = this.activeGroupId
@@ -4106,6 +4158,36 @@ export class HermesClient {
       if (this.question && (!promptId || this.question.promptId === promptId || this.question.id === promptId)) {
         this.question = null
         this.emit()
+      }
+      return
+    }
+    if (event.type === 'preview.open') {
+      // Agent-driven `desktop_preview` open (`tools/open_preview_tool.py`).
+      // Match Hermes Desktop: only honor for the active session so background
+      // turns never hijack the user's open pane.
+      if (sessionId && !matchesActive) return
+      const payload = asRecord(event.payload)
+      const url = typeof payload.url === 'string' ? payload.url.trim() : ''
+      if (!url) return
+      const label = typeof payload.label === 'string' ? payload.label.trim() : ''
+      this.desktopPreview = {
+        url,
+        label,
+        sessionId: sessionId || this.live?.stored || this.live?.live || '',
+        openedAt: Date.now()
+      }
+      this.emit()
+      return
+    }
+    if (event.type === 'preview.close') {
+      if (sessionId && !matchesActive) return
+      const payload = asRecord(event.payload)
+      const target = typeof payload.url === 'string' ? payload.url.trim() : ''
+      if (!target || this.desktopPreview?.url === target) {
+        if (this.desktopPreview) {
+          this.desktopPreview = null
+          this.emit()
+        }
       }
       return
     }
