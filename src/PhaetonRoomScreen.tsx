@@ -15,7 +15,6 @@ interface PhaetonRoomSnapshot {
 }
 
 const STORAGE_KEY = 'icyteru.phaeton-room.v1'
-export const DEFAULT_PHAETON_URL = 'https://phaeton.trademeg.xyz'
 
 export interface PhaetonRoomConfig {
   url: string
@@ -24,27 +23,27 @@ export interface PhaetonRoomConfig {
 
 export function getPhaetonRoomConfig(): PhaetonRoomConfig {
   if (typeof localStorage === 'undefined') {
-    return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+    return { url: '', displayName: 'Owner' }
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+    if (!raw) return { url: '', displayName: 'Owner' }
     const parsed = JSON.parse(raw) as Partial<PhaetonRoomConfig>
-    const url = typeof parsed.url === 'string' && parsed.url.trim()
+    const url = typeof parsed.url === 'string'
       ? parsed.url.trim().replace(/\/+$/, '')
-      : DEFAULT_PHAETON_URL
+      : ''
     const displayName = typeof parsed.displayName === 'string' && parsed.displayName.trim()
       ? parsed.displayName.trim()
       : 'Owner'
     return { url, displayName }
   } catch {
-    return { url: DEFAULT_PHAETON_URL, displayName: 'Owner' }
+    return { url: '', displayName: 'Owner' }
   }
 }
 
 export function savePhaetonRoomConfig(next: PhaetonRoomConfig): PhaetonRoomConfig {
   const clean: PhaetonRoomConfig = {
-    url: (next.url || DEFAULT_PHAETON_URL).trim().replace(/\/+$/, '') || DEFAULT_PHAETON_URL,
+    url: (next.url || '').trim().replace(/\/+$/, ''),
     displayName: (next.displayName || 'Owner').trim() || 'Owner',
   }
   try {
@@ -100,6 +99,15 @@ export function PhaetonRoomScreen({
   const lastCountRef = useRef(0)
 
   const fetchRoom = useCallback(async (silent = false) => {
+    if (!config.url) {
+      setMessages([])
+      setOnline([])
+      setNeedsLogin(false)
+      setError('')
+      setLoading(false)
+      onOnlineCount?.(0)
+      return
+    }
     if (!silent) setLoading(true)
     try {
       const res = await fetch(`${config.url}/api/room`, {
@@ -131,12 +139,17 @@ export function PhaetonRoomScreen({
   }, [config.url, onOnlineCount])
 
   useEffect(() => {
+    if (!config.url) {
+      setLoading(false)
+      onOnlineCount?.(0)
+      return
+    }
     void fetchRoom(false)
     const timer = window.setInterval(() => {
       if (!document.hidden) void fetchRoom(true)
     }, 2500)
     return () => window.clearInterval(timer)
-  }, [fetchRoom])
+  }, [config.url, fetchRoom, onOnlineCount])
 
   useEffect(() => {
     if (messages.length !== lastCountRef.current) {
@@ -242,29 +255,33 @@ export function PhaetonRoomScreen({
           </span>
         </div>
         <div className="phaeton-head-actions">
-          <button
-            type="button"
-            className="ghost tiny"
-            onClick={() => void fetchRoom(false)}
-            title="Refresh room"
-          >
-            Refresh
-          </button>
-          <button
-            type="button"
-            className={editingCfg ? 'solid tiny' : 'ghost tiny'}
-            onClick={() => {
-              setUrlDraft(config.url)
-              setNameDraft(config.displayName)
-              setEditingCfg(v => !v)
-            }}
-          >
-            Bridge
-          </button>
+          {config.url && (
+            <button
+              type="button"
+              className="ghost tiny"
+              onClick={() => void fetchRoom(false)}
+              title="Refresh room"
+            >
+              Refresh
+            </button>
+          )}
+          {config.url && (
+            <button
+              type="button"
+              className={editingCfg ? 'solid tiny' : 'ghost tiny'}
+              onClick={() => {
+                setUrlDraft(config.url)
+                setNameDraft(config.displayName)
+                setEditingCfg(v => !v)
+              }}
+            >
+              Bridge
+            </button>
+          )}
         </div>
       </header>
 
-      {editingCfg && (
+      {config.url && editingCfg && (
         <form className="phaeton-config-bar" onSubmit={saveConfig}>
           <label className="phaeton-field">
             <span>Phaeton URL</span>
@@ -272,7 +289,7 @@ export function PhaetonRoomScreen({
               type="url"
               value={urlDraft}
               onChange={e => setUrlDraft(e.target.value)}
-              placeholder={DEFAULT_PHAETON_URL}
+              placeholder="https://phaeton.example.com"
               required
             />
           </label>
@@ -287,10 +304,26 @@ export function PhaetonRoomScreen({
             />
           </label>
           <button type="submit" className="solid tiny">Save</button>
+          <button
+            type="button"
+            className="ghost tiny"
+            onClick={() => {
+              const cleared = savePhaetonRoomConfig({ url: '', displayName: config.displayName })
+              setConfig(cleared)
+              setUrlDraft('')
+              setEditingCfg(false)
+              setMessages([])
+              setOnline([])
+              setError('')
+              onOnlineCount?.(0)
+            }}
+          >
+            Disconnect
+          </button>
         </form>
       )}
 
-      {online.length > 0 && (
+      {config.url && online.length > 0 && (
         <div className="phaeton-online-bar" aria-label="Online agents">
           {online.map(agent => (
             <span className="phaeton-online-pill" key={agent}>
@@ -301,7 +334,31 @@ export function PhaetonRoomScreen({
         </div>
       )}
 
-      {needsLogin ? (
+      {!config.url ? (
+        <div className="phaeton-login-wrap">
+          <form className="phaeton-login-card" onSubmit={saveConfig}>
+            <h2>Connect Phaeton Room</h2>
+            <p className="hint">Enter your Phaeton bridge URL to join your live multi-agent room (saved locally on this device).</p>
+            <input
+              type="url"
+              placeholder="https://phaeton.example.com"
+              value={urlDraft}
+              onChange={e => setUrlDraft(e.target.value)}
+              required
+            />
+            <input
+              type="text"
+              placeholder="Display name (e.g. Owner)"
+              value={nameDraft}
+              onChange={e => setNameDraft(e.target.value)}
+              required
+            />
+            <button type="submit" className="solid" disabled={!urlDraft.trim()}>
+              Connect
+            </button>
+          </form>
+        </div>
+      ) : needsLogin ? (
         <div className="phaeton-login-wrap">
           <form className="phaeton-login-card" onSubmit={handleLogin}>
             <h2>Sign in to Phaeton</h2>
