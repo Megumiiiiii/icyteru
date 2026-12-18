@@ -46,13 +46,23 @@ export default function VisiPetOverlay({
     })
   )
   const wrapRef = useRef<HTMLDivElement | null>(null)
-  const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    offsetX: number
+    offsetY: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
+  const petTimerRef = useRef<number | null>(null)
   const [coords, setCoords] = useState<{ x: number; y: number } | null>(() =>
     x != null && y != null ? { x, y } : null
   )
   const [dragging, setDragging] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const speakingRef = useRef(false)
+  const stateRef = useRef<PetState>(state)
+  stateRef.current = state
 
   const size = Math.round(164 * scale)
 
@@ -154,6 +164,41 @@ export default function VisiPetOverlay({
     return () => window.removeEventListener('resize', onResize)
   }, [size])
 
+  useEffect(() => () => {
+    if (petTimerRef.current != null) window.clearTimeout(petTimerRef.current)
+  }, [])
+
+  const triggerPetTap = () => {
+    if (speakingRef.current) return
+    try {
+      if (petTimerRef.current != null) {
+        window.clearTimeout(petTimerRef.current)
+        petTimerRef.current = null
+      }
+      visi.listen()
+      visi.feel('delighted', { hold: 2.2, over: 0.28 })
+      visi.accent('soft-nod')
+      petTimerRef.current = window.setTimeout(() => {
+        petTimerRef.current = null
+        if (speakingRef.current) return
+        try {
+          if (stateRef.current === 'idle') {
+            visi.idle()
+            visi.feel(null, { over: 0.6 })
+          } else if (stateRef.current === 'review') {
+            visi.think()
+          } else if (stateRef.current === 'run') {
+            visi.work()
+          }
+        } catch {
+          // ignore
+        }
+      }, 2300)
+    } catch {
+      // ignore
+    }
+  }
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     const el = wrapRef.current
@@ -163,6 +208,9 @@ export default function VisiPetOverlay({
       pointerId: event.pointerId,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
     }
     setDragging(true)
     try { el.setPointerCapture(event.pointerId) } catch { /* ignore */ }
@@ -172,6 +220,12 @@ export default function VisiPetOverlay({
     const drag = dragRef.current
     const el = wrapRef.current
     if (!drag || !el || drag.pointerId !== event.pointerId) return
+    if (!drag.moved) {
+      const dx = event.clientX - drag.startX
+      const dy = event.clientY - drag.startY
+      if (dx * dx + dy * dy < 25) return
+      drag.moved = true
+    }
     const w = el.offsetWidth || size
     const h = el.offsetHeight || size
     const nx = Math.min(Math.max(0, event.clientX - drag.offsetX), Math.max(0, window.innerWidth - w))
@@ -183,12 +237,17 @@ export default function VisiPetOverlay({
     const drag = dragRef.current
     const el = wrapRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
+    const wasMoved = drag.moved
     dragRef.current = null
     setDragging(false)
     if (el) {
       try { el.releasePointerCapture(event.pointerId) } catch { /* ignore */ }
-      const rect = el.getBoundingClientRect()
-      setPetSettings({ x: Math.round(rect.left), y: Math.round(rect.top) })
+      if (wasMoved) {
+        const rect = el.getBoundingClientRect()
+        setPetSettings({ x: Math.round(rect.left), y: Math.round(rect.top) })
+      } else {
+        triggerPetTap()
+      }
     }
   }
 
@@ -206,7 +265,7 @@ export default function VisiPetOverlay({
       ref={wrapRef}
       className={`vrm-pet-overlay visi-pet-overlay pos-${position}${coords ? ' is-free' : ''}${dragging ? ' is-dragging' : ''}`}
       style={style}
-      title="Drag to move · Double-click to reset corner"
+      title="Click to pet · Drag to move · Double-click to reset corner"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
