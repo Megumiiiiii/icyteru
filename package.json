@@ -30,7 +30,6 @@
     "@pixiv/three-vrm": "^3.6.1",
     "html-to-image": "^1.11.13",
     "three": "^0.187.0",
-    "visi-react": "^0.2.0",
     "ws": "^8.18.2"
   },
   "devDependencies": {

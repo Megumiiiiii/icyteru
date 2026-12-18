@@ -1186,25 +1186,6 @@ function UiSoundsCard() {
   )
 }
 
-const VISI_FIGURES: readonly { id: string; label: string }[] = [
-  { id: 'visitor', label: 'Visitor' },
-  { id: 'keeper', label: 'Keeper' },
-  { id: 'sprout', label: 'Sprout' },
-  { id: 'sentinel', label: 'Sentinel' },
-  { id: 'lantern', label: 'Lantern' },
-  { id: 'flame', label: 'Flame' },
-  { id: 'warden', label: 'Warden' },
-]
-
-const VISI_MOODS: readonly { id: string; label: string }[] = [
-  { id: 'warm', label: 'Warm' },
-  { id: 'calm', label: 'Calm' },
-  { id: 'neutral', label: 'Neutral' },
-  { id: 'curious', label: 'Curious' },
-  { id: 'delighted', label: 'Delighted' },
-  { id: 'docile', label: 'Docile' },
-]
-
 function VrmPetCard() {
   const [pet, setPet] = useState<PetSettings>(() => getPetSettings())
   const [note, setNote] = useState('')
@@ -1245,7 +1226,7 @@ function VrmPetCard() {
         <div>
           <h2>Companion Pet</h2>
           <p className="hint">
-            Reacts live to agent states (thinking, working, done, error) and pauses in the tray.
+            Reacts live to agent states, tracks your cursor, syncs with TTS, and pauses in the tray.
           </p>
         </div>
         <div className="pet-mode-seg" role="radiogroup" aria-label="Companion pet mode">
@@ -1261,11 +1242,11 @@ function VrmPetCard() {
           <button
             type="button"
             role="radio"
-            aria-checked={pet.mode === 'visi'}
-            className={pet.mode === 'visi' ? 'active' : ''}
-            onClick={() => selectMode('visi')}
+            aria-checked={pet.mode === 'fairy'}
+            className={pet.mode === 'fairy' ? 'active' : ''}
+            onClick={() => selectMode('fairy')}
           >
-            Visi (Light)
+            Fairy (Light)
           </button>
           <button
             type="button"
@@ -1279,31 +1260,10 @@ function VrmPetCard() {
         </div>
       </div>
 
-      {pet.mode === 'visi' && (
-        <div className="pet-compact-grid">
-          <label className="field">
-            <span>Character</span>
-            <select
-              value={pet.visiFigure}
-              onChange={e => setPet(setPetSettings({ visiFigure: e.target.value }))}
-            >
-              {VISI_FIGURES.map(f => (
-                <option key={f.id} value={f.id}>{f.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Resting mood</span>
-            <select
-              value={pet.visiMood}
-              onChange={e => setPet(setPetSettings({ visiMood: e.target.value }))}
-            >
-              {VISI_MOODS.map(m => (
-                <option key={m.id} value={m.id}>{m.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+      {pet.mode === 'fairy' && (
+        <p className="hint" style={{ margin: 0 }}>
+          Starlight Fairy · Full-body floating chibi (&lt;1 MB RAM). Click to pet, drag to move, double-click to reset corner.
+        </p>
       )}
 
       {pet.mode === 'vrm' && (

@@ -44,7 +44,7 @@ import { SubagentInspectorScreen } from './subagents/SubagentInspectorScreen'
 import { targetNeedsUser, type ConnectionTarget } from '../shared/connectionCard'
 
 const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
-const VisiPetOverlay = lazy(() => import('./pet/VisiPetOverlay'))
+const FairyPetOverlay = lazy(() => import('./pet/FairyPetOverlay'))
 
 type IncomingAttachment = {
   path: string
@@ -2284,12 +2284,10 @@ useEffect(() => {
             />
           </Suspense>
         )}
-        {petSettings.mode === 'visi' && !appHidden && (
+        {petSettings.mode === 'fairy' && !appHidden && (
           <Suspense fallback={null}>
-            <VisiPetOverlay
+            <FairyPetOverlay
               state={petState}
-              figure={petSettings.visiFigure}
-              restingMood={petSettings.visiMood}
               scale={petSettings.scale}
               position={petSettings.position}
               x={petSettings.x}

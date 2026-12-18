@@ -1,6 +1,6 @@
 export type PetPosition = 'bottom-right' | 'bottom-left'
 export type PetState = 'idle' | 'review' | 'run' | 'wave' | 'jump' | 'failed'
-export type PetMode = 'off' | 'visi' | 'vrm'
+export type PetMode = 'off' | 'fairy' | 'vrm'
 
 export const PET_STATES: readonly PetState[] = ['idle', 'review', 'run', 'wave', 'jump', 'failed'] as const
 
@@ -8,8 +8,6 @@ export interface PetSettings {
   mode: PetMode
   enabled: boolean
   fileName: string
-  visiFigure: string
-  visiMood: string
   scale: number
   position: PetPosition
   x: number | null
@@ -27,8 +25,6 @@ const DEFAULT_SETTINGS: PetSettings = {
   mode: 'off',
   enabled: false,
   fileName: '',
-  visiFigure: 'visitor',
-  visiMood: 'warm',
   scale: 1,
   position: 'bottom-right',
   x: null,
@@ -40,7 +36,7 @@ export function getPetSettings(): PetSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
     if (!raw) return { ...DEFAULT_SETTINGS, customAnims: {} }
-    const parsed = JSON.parse(raw) as Partial<PetSettings>
+    const parsed = JSON.parse(raw) as Partial<PetSettings> & { mode?: string }
     const customAnims: Partial<Record<PetState, string>> = {}
     if (parsed.customAnims && typeof parsed.customAnims === 'object') {
       for (const st of PET_STATES) {
@@ -49,15 +45,18 @@ export function getPetSettings(): PetSettings {
       }
     }
     const fileName = typeof parsed.fileName === 'string' ? parsed.fileName : ''
-    const mode: PetMode = parsed.mode === 'visi' || parsed.mode === 'vrm' || parsed.mode === 'off'
-      ? parsed.mode
-      : (parsed.enabled && fileName ? 'vrm' : 'off')
+    const rawMode: string = typeof parsed.mode === 'string' ? parsed.mode : ''
+    const mode: PetMode = rawMode === 'fairy' || rawMode === 'visi'
+      ? 'fairy'
+      : rawMode === 'vrm'
+        ? 'vrm'
+        : rawMode === 'off'
+          ? 'off'
+          : (parsed.enabled && fileName ? 'vrm' : 'off')
     return {
       mode,
       enabled: mode !== 'off',
       fileName,
-      visiFigure: typeof parsed.visiFigure === 'string' && parsed.visiFigure ? parsed.visiFigure : 'visitor',
-      visiMood: typeof parsed.visiMood === 'string' && parsed.visiMood ? parsed.visiMood : 'warm',
       scale: typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
         ? Math.min(1.6, Math.max(0.6, parsed.scale))
         : 1,
@@ -80,7 +79,7 @@ export function setPetSettings(patch: Partial<PetSettings>): PetSettings {
   if (patch.mode !== undefined) {
     next.enabled = patch.mode !== 'off'
   } else if (patch.enabled !== undefined) {
-    next.mode = patch.enabled ? (cur.mode === 'off' ? (next.fileName ? 'vrm' : 'visi') : cur.mode) : 'off'
+    next.mode = patch.enabled ? (cur.mode === 'off' ? (next.fileName ? 'vrm' : 'fairy') : cur.mode) : 'off'
   }
   next.scale = Math.min(1.6, Math.max(0.6, next.scale))
   try {
