@@ -3,6 +3,7 @@ mod feed;
 mod files;
 mod hands;
 mod notify;
+mod sendto;
 mod vault;
 mod window;
 mod workspace;
@@ -19,6 +20,12 @@ pub fn run() {
     tauri::Builder::default()
         // Registered first: a second launch must never race the first one's vault file.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let send_files = sendto::extract_send_files(&args);
+            if !send_files.is_empty() {
+                window::show_main(app);
+                sendto::enqueue_and_emit(app, send_files);
+                return;
+            }
             let session_id = notify::session_from_args(&args);
             window::activate_from_notification(app, session_id.as_deref());
         }))
@@ -29,6 +36,12 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             notify::register_protocol();
+            sendto::sync_if_enabled();
+            let startup_args: Vec<String> = std::env::args().collect();
+            let startup_files = sendto::extract_send_files(&startup_args);
+            if !startup_files.is_empty() {
+                sendto::enqueue_paths(app.handle(), startup_files);
+            }
             window::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
                 window::restore_bounds(&window);
@@ -42,6 +55,7 @@ pub fn run() {
         .manage(feed::Feed::default())
         .manage(window::WindowPrefs::default())
         .manage(hands::Hands::default())
+        .manage(sendto::PendingFiles::default())
         .invoke_handler(tauri::generate_handler![
             bridge::gateway_request,
             bridge::ws_open,
@@ -64,6 +78,9 @@ pub fn run() {
             hands::hands_start,
             hands::hands_stop,
             hands::hands_status,
+            sendto::take_pending_files,
+            sendto::get_explorer_context_menu,
+            sendto::set_explorer_context_menu,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Icyteru")

@@ -106,6 +106,9 @@ declare global {
       setBackdrop: (dim: number, blur: number) => Promise<{ dim: number; blur: number; light: string | null; dark: string | null }>
       getCloseBehavior?: () => Promise<'quit' | 'tray'>
       setCloseBehavior?: (value: 'quit' | 'tray') => Promise<'quit' | 'tray'>
+      takePendingFiles?: () => Promise<Array<{ name: string; mime: string; base64?: string; error?: string }>>
+      getExplorerContextMenu?: () => Promise<boolean>
+      setExplorerContextMenu?: (enabled: boolean) => Promise<boolean>
       /** Desktop only: settings that must survive a reinstall. */
       workspaceLoad?: () => Promise<string>
       workspaceSave?: (json: string) => Promise<void>

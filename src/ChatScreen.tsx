@@ -1385,6 +1385,38 @@ useEffect(() => {
     if (accepted.length) setFiles(current => [...current, ...accepted])
   }
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.icyteru.takePendingFiles) return
+    let active = true
+    const drain = () => {
+      void window.icyteru.takePendingFiles?.()
+        .then(items => {
+          if (!active || !items?.length) return
+          const accepted: OutgoingAttachment[] = []
+          const errs: string[] = []
+          for (const item of items) {
+            if (item.base64) {
+              accepted.push({ name: item.name, mime: item.mime || 'application/octet-stream', base64: item.base64 })
+            } else if (item.error) {
+              errs.push(`${item.name}: ${item.error}`)
+            }
+          }
+          if (accepted.length) {
+            setFiles(current => [...current, ...accepted])
+            window.setTimeout(() => composer.current?.focus(), 60)
+          }
+          if (errs.length) setNotice(errs[0])
+        })
+        .catch(() => undefined)
+    }
+    drain()
+    window.addEventListener('icyteru:send-files', drain)
+    return () => {
+      active = false
+      window.removeEventListener('icyteru:send-files', drain)
+    }
+  }, [])
+
   async function submit(text: string, sendingFiles: OutgoingAttachment[], force = false): Promise<void> {
     if ((!text && sendingFiles.length === 0) || (sending && !force)) return
     setDraftValue('')

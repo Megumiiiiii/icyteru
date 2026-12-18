@@ -231,6 +231,18 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     initUiSounds()
   }, [])
   useEffect(() => {
+    const onSendFiles = () => {
+      setHomeOpen(false)
+      setWikiOpen(false)
+      setInboxOpen(false)
+      setPhaetonOpen(false)
+      if (snapshot.activeGroupId) void window.icyteru.closeGroup?.()
+      setPhoneView('chat')
+    }
+    window.addEventListener('icyteru:send-files', onSendFiles)
+    return () => window.removeEventListener('icyteru:send-files', onSendFiles)
+  }, [snapshot.activeGroupId])
+  useEffect(() => {
     syncSakugaPalette(mode)
   }, [mode])
   useEffect(() => {

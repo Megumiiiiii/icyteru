@@ -685,6 +685,10 @@ export async function installTauriHost(): Promise<void> {
     getCloseBehavior: async () => (await invoke<string>('get_close_behavior')) === 'tray' ? 'tray' as const : 'quit' as const,
     setCloseBehavior: async (value: 'quit' | 'tray') =>
       (await invoke<string>('set_close_behavior', { value })) === 'tray' ? 'tray' as const : 'quit' as const,
+    takePendingFiles: () =>
+      invoke<Array<{ name: string; mime: string; base64?: string; error?: string }>>('take_pending_files'),
+    getExplorerContextMenu: () => invoke<boolean>('get_explorer_context_menu'),
+    setExplorerContextMenu: (enabled: boolean) => invoke<boolean>('set_explorer_context_menu', { enabled }),
     handsStart: (url: string, token: string) => invoke<string>('hands_start', { url, token }),
     handsStop: () => invoke<string>('hands_stop'),
     handsStatus: () => invoke<{ running: boolean; lines: string[] }>('hands_status'),
@@ -752,6 +756,13 @@ export async function installTauriHost(): Promise<void> {
       publish()
     }
     void api.openSession(id).catch(() => undefined)
+  }).catch(() => undefined)
+  void listen<boolean>('icyteru-send-files', () => {
+    if (screen === 'settings') {
+      screen = 'chat'
+      publish()
+    }
+    window.dispatchEvent(new Event('icyteru:send-files'))
   }).catch(() => undefined)
   if (saved.url && screen === 'chat') void connectSaved()
   else publish()

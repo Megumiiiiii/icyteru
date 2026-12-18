@@ -1525,7 +1525,10 @@ function UpdateCard() {
 
 function WindowCloseCard() {
   const api = typeof window.icyteru.getCloseBehavior === 'function' ? window.icyteru : null
+  const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
   const [behavior, setBehavior] = useState<'quit' | 'tray' | null>(null)
+  const [explorerMenu, setExplorerMenu] = useState<boolean | null>(null)
+  const [explorerBusy, setExplorerBusy] = useState(false)
   const [note, setNote] = useState('')
 
   useEffect(() => {
@@ -1536,6 +1539,13 @@ function WindowCloseCard() {
         if (!cancelled) setBehavior(value)
       })
       .catch(() => undefined)
+    if (isWindows && api.getExplorerContextMenu) {
+      void api.getExplorerContextMenu()
+        .then(value => {
+          if (!cancelled) setExplorerMenu(value)
+        })
+        .catch(() => undefined)
+    }
     return () => {
       cancelled = true
     }
@@ -1550,6 +1560,23 @@ function WindowCloseCard() {
       .catch((error: unknown) => {
         setNote(error instanceof Error ? error.message : 'Could not save that choice.')
       })
+  }
+
+  const toggleExplorerMenu = (nextEnabled: boolean) => {
+    if (!api.setExplorerContextMenu || explorerBusy) return
+    setNote('')
+    setExplorerBusy(true)
+    void api.setExplorerContextMenu(nextEnabled)
+      .then(next => {
+        setExplorerMenu(next)
+        setNote(next
+          ? 'Added "Send to Icyteru" to Windows Explorer right-click menu.'
+          : 'Removed "Send to Icyteru" from Windows Explorer right-click menu.')
+      })
+      .catch((error: unknown) => {
+        setNote(error instanceof Error ? error.message : 'Could not update Windows Explorer menu.')
+      })
+      .finally(() => setExplorerBusy(false))
   }
 
   return (
@@ -1568,6 +1595,26 @@ function WindowCloseCard() {
         Keeping Icyteru in the tray leaves the chat connection and notifications alive after you press X. Reopen it from the
         tray icon, or choose Quit from that menu to close it for real.
       </p>
+      {isWindows && api.setExplorerContextMenu && (
+        <>
+          <span className="settings-field-label" style={{ marginTop: 12 }}>Windows Explorer</span>
+          <div className="row">
+            <button
+              className={explorerMenu ? 'solid' : 'ghost'}
+              type="button"
+              role="switch"
+              aria-checked={Boolean(explorerMenu)}
+              disabled={explorerBusy}
+              onClick={() => toggleExplorerMenu(!explorerMenu)}
+            >
+              Send to Icyteru: {explorerMenu ? 'On' : 'Off'}
+            </button>
+          </div>
+          <p className="hint">
+            Adds a right-click &ldquo;Send to Icyteru&rdquo; menu item for any file (images, docs, code, audio, video) using your user registry (no Admin required).
+          </p>
+        </>
+      )}
       {note && <p className="hint">{note}</p>}
     </section>
   )
