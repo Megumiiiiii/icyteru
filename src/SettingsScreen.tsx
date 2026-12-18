@@ -10,7 +10,7 @@ import { APP_VERSION } from './version'
 import { getCustomTheme, setCustomTheme, type CustomThemeConfig } from './customTheme'
 
 const CustomThemeModal = lazy(() => import('./CustomThemeModal').then(m => ({ default: m.CustomThemeModal })))
-import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
+import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetMode, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
 import {
   getSpokenProgressSettings,
   listAvailableVoices,
@@ -1186,6 +1186,25 @@ function UiSoundsCard() {
   )
 }
 
+const VISI_FIGURES: readonly { id: string; label: string }[] = [
+  { id: 'visitor', label: 'Visitor' },
+  { id: 'keeper', label: 'Keeper' },
+  { id: 'sprout', label: 'Sprout' },
+  { id: 'sentinel', label: 'Sentinel' },
+  { id: 'lantern', label: 'Lantern' },
+  { id: 'flame', label: 'Flame' },
+  { id: 'warden', label: 'Warden' },
+]
+
+const VISI_MOODS: readonly { id: string; label: string }[] = [
+  { id: 'warm', label: 'Warm' },
+  { id: 'calm', label: 'Calm' },
+  { id: 'neutral', label: 'Neutral' },
+  { id: 'curious', label: 'Curious' },
+  { id: 'delighted', label: 'Delighted' },
+  { id: 'docile', label: 'Docile' },
+]
+
 function VrmPetCard() {
   const [pet, setPet] = useState<PetSettings>(() => getPetSettings())
   const [note, setNote] = useState('')
@@ -1213,123 +1232,196 @@ function VrmPetCard() {
     }
   }
 
+  const customAnimCount = Object.keys(pet.customAnims).length
+
+  function selectMode(mode: PetMode) {
+    setNote('')
+    setPet(setPetSettings({ mode }))
+  }
+
   return (
-    <section>
-      <h2>3D Pet (VRM)</h2>
-      <p className="hint">
-        Optional 3D mascot overlay using your existing <code>.vrm</code> avatar (like HermesMate). Reacts to agent states (idle, thinking, working, done, plan complete, error) and auto-pauses when hidden in the tray.
-      </p>
-      <div className="row">
-        <button
-          className={pet.enabled ? 'solid' : 'ghost'}
-          type="button"
-          role="switch"
-          aria-checked={pet.enabled}
-          disabled={!pet.fileName && !pet.enabled}
-          onClick={() => setPet(setPetSettings({ enabled: !pet.enabled }))}
-        >
-          3D Pet: {pet.enabled ? 'On' : 'Off'}
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".vrm,.glb,application/octet-stream,*/*"
-          style={{ display: 'none' }}
-          onChange={event => {
-            const f = event.target.files?.[0]
-            event.target.value = ''
-            void onPickFile(f)
-          }}
-        />
-        <button className="ghost" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
-          {busy ? 'Saving…' : pet.fileName ? 'Change .vrm' : 'Choose .vrm avatar'}
-        </button>
-        {pet.fileName && (
+    <section className="pet-settings-card">
+      <div className="pet-card-head">
+        <div>
+          <h2>Companion Pet</h2>
+          <p className="hint">
+            Reacts live to agent states (thinking, working, done, error) and pauses in the tray.
+          </p>
+        </div>
+        <div className="pet-mode-seg" role="radiogroup" aria-label="Companion pet mode">
           <button
-            className="ghost"
             type="button"
-            disabled={busy}
-            onClick={() => void clearVrmFile().then(next => { setPet(next); setNote('Removed 3D pet avatar.') })}
+            role="radio"
+            aria-checked={pet.mode === 'off'}
+            className={pet.mode === 'off' ? 'active' : ''}
+            onClick={() => selectMode('off')}
           >
-            Remove
+            Off
           </button>
-        )}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={pet.mode === 'visi'}
+            className={pet.mode === 'visi' ? 'active' : ''}
+            onClick={() => selectMode('visi')}
+          >
+            Visi (Light)
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={pet.mode === 'vrm'}
+            className={pet.mode === 'vrm' ? 'active' : ''}
+            onClick={() => selectMode('vrm')}
+          >
+            3D VRM
+          </button>
+        </div>
       </div>
-      {pet.fileName && (
-        <p className="hint">Avatar: <strong>{pet.fileName}</strong></p>
+
+      {pet.mode === 'visi' && (
+        <div className="pet-compact-grid">
+          <label className="field">
+            <span>Character</span>
+            <select
+              value={pet.visiFigure}
+              onChange={e => setPet(setPetSettings({ visiFigure: e.target.value }))}
+            >
+              {VISI_FIGURES.map(f => (
+                <option key={f.id} value={f.id}>{f.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Resting mood</span>
+            <select
+              value={pet.visiMood}
+              onChange={e => setPet(setPetSettings({ visiMood: e.target.value }))}
+            >
+              {VISI_MOODS.map(m => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
       )}
-      <div className="settings-pair">
-        <label>
-          Position
-          <div className="row">
-            {(['bottom-right', 'bottom-left'] as PetPosition[]).map(pos => (
-              <button
-                key={pos}
-                type="button"
-                className={pet.position === pos && pet.x == null ? 'solid' : 'ghost'}
-                onClick={() => setPet(setPetSettings({ position: pos, x: null, y: null }))}
-              >
-                {pos === 'bottom-right' ? 'Bottom right' : 'Bottom left'}
-              </button>
-            ))}
-          </div>
-        </label>
-        <label>
-          Size ({Math.round(pet.scale * 100)}%)
+
+      {pet.mode === 'vrm' && (
+        <div className="pet-vrm-bar">
           <input
-            type="range"
-            min={0.6}
-            max={1.6}
-            step={0.05}
-            value={pet.scale}
-            onChange={event => setPet(setPetSettings({ scale: Number(event.target.value) }))}
+            ref={fileRef}
+            type="file"
+            accept=".vrm,.glb,application/octet-stream,*/*"
+            style={{ display: 'none' }}
+            onChange={event => {
+              const f = event.target.files?.[0]
+              event.target.value = ''
+              void onPickFile(f)
+            }}
           />
-        </label>
-      </div>
-      <div className="pet-anim-grid">
-        {PET_STATES.map(st => {
-          const customName = pet.customAnims[st]
-          const labels: Record<PetState, string> = {
-            idle: 'Idle',
-            review: 'Thinking',
-            run: 'Working',
-            wave: 'Turn done',
-            jump: 'Todo done',
-            failed: 'Failed',
-          }
-          return (
-            <div className="pet-anim-slot" key={st}>
-              <span className="pet-anim-label">{labels[st]}</span>
-              <span className="pet-anim-file">{customName || `Built-in (${st}.fbx)`}</span>
-              <div className="pet-anim-actions">
-                <label className="ghost tiny pet-anim-pick">
-                  Change .fbx
-                  <input
-                    type="file"
-                    accept=".fbx,application/octet-stream,*/*"
-                    style={{ display: 'none' }}
-                    onChange={event => {
-                      const f = event.target.files?.[0]
-                      event.target.value = ''
-                      if (!f) return
-                      void savePetAnimFile(st, f).then(next => { setPet(next); setNote(`Updated ${labels[st]} animation (${f.name}).`) })
-                    }}
-                  />
-                </label>
-                {customName && (
-                  <button
-                    className="ghost tiny"
-                    type="button"
-                    onClick={() => void clearPetAnimFile(st).then(next => { setPet(next); setNote(`Reset ${labels[st]} to built-in animation.`) })}
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
+          <span className="pet-vrm-file" title={pet.fileName || 'No .vrm avatar selected'}>
+            {pet.fileName || 'No .vrm avatar selected'}
+          </span>
+          <div className="row">
+            <button className="ghost tiny" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? 'Saving…' : pet.fileName ? 'Change .vrm' : 'Choose .vrm'}
+            </button>
+            {pet.fileName && (
+              <button
+                className="ghost tiny"
+                type="button"
+                disabled={busy}
+                onClick={() => void clearVrmFile().then(next => { setPet(next); setNote('Removed 3D pet avatar.') })}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {pet.mode !== 'off' && (
+        <div className="pet-compact-grid">
+          <div className="field">
+            <span>Corner</span>
+            <div className="pet-corner-row">
+              {(['bottom-right', 'bottom-left'] as PetPosition[]).map(pos => (
+                <button
+                  key={pos}
+                  type="button"
+                  className={pet.position === pos && pet.x == null ? 'solid tiny' : 'ghost tiny'}
+                  onClick={() => setPet(setPetSettings({ position: pos, x: null, y: null }))}
+                >
+                  {pos === 'bottom-right' ? 'Bottom right' : 'Bottom left'}
+                </button>
+              ))}
             </div>
-          )
-        })}
-      </div>
+          </div>
+          <label className="field">
+            <span>Size ({Math.round(pet.scale * 100)}%)</span>
+            <input
+              type="range"
+              min={0.6}
+              max={1.6}
+              step={0.05}
+              value={pet.scale}
+              onChange={event => setPet(setPetSettings({ scale: Number(event.target.value) }))}
+            />
+          </label>
+        </div>
+      )}
+
+      {pet.mode === 'vrm' && (
+        <details className="pet-anim-details">
+          <summary>
+            Custom animations (.fbx){customAnimCount > 0 ? ` · ${customAnimCount} custom` : ''}
+          </summary>
+          <div className="pet-anim-grid">
+            {PET_STATES.map(st => {
+              const customName = pet.customAnims[st]
+              const labels: Record<PetState, string> = {
+                idle: 'Idle',
+                review: 'Thinking',
+                run: 'Working',
+                wave: 'Turn done',
+                jump: 'Todo done',
+                failed: 'Failed',
+              }
+              return (
+                <div className="pet-anim-slot" key={st}>
+                  <span className="pet-anim-label">{labels[st]}</span>
+                  <span className="pet-anim-file">{customName || `Built-in (${st}.fbx)`}</span>
+                  <div className="pet-anim-actions">
+                    <label className="ghost tiny pet-anim-pick">
+                      Change .fbx
+                      <input
+                        type="file"
+                        accept=".fbx,application/octet-stream,*/*"
+                        style={{ display: 'none' }}
+                        onChange={event => {
+                          const f = event.target.files?.[0]
+                          event.target.value = ''
+                          if (!f) return
+                          void savePetAnimFile(st, f).then(next => { setPet(next); setNote(`Updated ${labels[st]} animation (${f.name}).`) })
+                        }}
+                      />
+                    </label>
+                    {customName && (
+                      <button
+                        className="ghost tiny"
+                        type="button"
+                        onClick={() => void clearPetAnimFile(st).then(next => { setPet(next); setNote(`Reset ${labels[st]} to built-in animation.`) })}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </details>
+      )}
       {note && <p className="hint">{note}</p>}
     </section>
   )

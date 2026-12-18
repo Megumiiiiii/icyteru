@@ -44,6 +44,7 @@ import { SubagentInspectorScreen } from './subagents/SubagentInspectorScreen'
 import { targetNeedsUser, type ConnectionTarget } from '../shared/connectionCard'
 
 const VrmPetOverlay = lazy(() => import('./pet/VrmPetOverlay'))
+const VisiPetOverlay = lazy(() => import('./pet/VisiPetOverlay'))
 
 type IncomingAttachment = {
   path: string
@@ -2238,7 +2239,7 @@ useEffect(() => {
             <span>{`${snapshot.tokensPerSecond} tok/s`}</span>
           </div>
         )}
-        {petSettings.enabled && petSettings.fileName && !appHidden && (
+        {petSettings.mode === 'vrm' && petSettings.fileName && !appHidden && (
           <Suspense fallback={null}>
             <VrmPetOverlay
               state={petState}
@@ -2248,6 +2249,19 @@ useEffect(() => {
               x={petSettings.x}
               y={petSettings.y}
               animKey={JSON.stringify(petSettings.customAnims)}
+            />
+          </Suspense>
+        )}
+        {petSettings.mode === 'visi' && !appHidden && (
+          <Suspense fallback={null}>
+            <VisiPetOverlay
+              state={petState}
+              figure={petSettings.visiFigure}
+              restingMood={petSettings.visiMood}
+              scale={petSettings.scale}
+              position={petSettings.position}
+              x={petSettings.x}
+              y={petSettings.y}
             />
           </Suspense>
         )}

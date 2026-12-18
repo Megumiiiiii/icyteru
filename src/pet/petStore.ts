@@ -1,11 +1,15 @@
 export type PetPosition = 'bottom-right' | 'bottom-left'
 export type PetState = 'idle' | 'review' | 'run' | 'wave' | 'jump' | 'failed'
+export type PetMode = 'off' | 'visi' | 'vrm'
 
 export const PET_STATES: readonly PetState[] = ['idle', 'review', 'run', 'wave', 'jump', 'failed'] as const
 
 export interface PetSettings {
+  mode: PetMode
   enabled: boolean
   fileName: string
+  visiFigure: string
+  visiMood: string
   scale: number
   position: PetPosition
   x: number | null
@@ -20,8 +24,11 @@ const MODEL_KEY = 'active'
 const EVENT_NAME = 'icyteru:pet-change'
 
 const DEFAULT_SETTINGS: PetSettings = {
+  mode: 'off',
   enabled: false,
   fileName: '',
+  visiFigure: 'visitor',
+  visiMood: 'warm',
   scale: 1,
   position: 'bottom-right',
   x: null,
@@ -41,9 +48,16 @@ export function getPetSettings(): PetSettings {
         if (typeof val === 'string' && val) customAnims[st] = val
       }
     }
+    const fileName = typeof parsed.fileName === 'string' ? parsed.fileName : ''
+    const mode: PetMode = parsed.mode === 'visi' || parsed.mode === 'vrm' || parsed.mode === 'off'
+      ? parsed.mode
+      : (parsed.enabled && fileName ? 'vrm' : 'off')
     return {
-      enabled: Boolean(parsed.enabled),
-      fileName: typeof parsed.fileName === 'string' ? parsed.fileName : '',
+      mode,
+      enabled: mode !== 'off',
+      fileName,
+      visiFigure: typeof parsed.visiFigure === 'string' && parsed.visiFigure ? parsed.visiFigure : 'visitor',
+      visiMood: typeof parsed.visiMood === 'string' && parsed.visiMood ? parsed.visiMood : 'warm',
       scale: typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
         ? Math.min(1.6, Math.max(0.6, parsed.scale))
         : 1,
@@ -58,9 +72,15 @@ export function getPetSettings(): PetSettings {
 }
 
 export function setPetSettings(patch: Partial<PetSettings>): PetSettings {
+  const cur = getPetSettings()
   const next: PetSettings = {
-    ...getPetSettings(),
+    ...cur,
     ...patch,
+  }
+  if (patch.mode !== undefined) {
+    next.enabled = patch.mode !== 'off'
+  } else if (patch.enabled !== undefined) {
+    next.mode = patch.enabled ? (cur.mode === 'off' ? (next.fileName ? 'vrm' : 'visi') : cur.mode) : 'off'
   }
   next.scale = Math.min(1.6, Math.max(0.6, next.scale))
   try {
@@ -106,7 +126,7 @@ export async function saveVrmFile(file: File): Promise<PetSettings> {
     tx.onerror = () => reject(tx.error ?? new Error('Failed to store VRM file'))
   })
   db.close()
-  return setPetSettings({ fileName: file.name, enabled: true })
+  return setPetSettings({ fileName: file.name, mode: 'vrm', enabled: true })
 }
 
 export async function loadVrmBuffer(): Promise<ArrayBuffer | null> {
@@ -138,7 +158,8 @@ export async function clearVrmFile(): Promise<PetSettings> {
   } catch {
     // ignore
   }
-  return setPetSettings({ fileName: '', enabled: false })
+  const cur = getPetSettings()
+  return setPetSettings({ fileName: '', ...(cur.mode === 'vrm' ? { mode: 'off', enabled: false } : {}) })
 }
 
 export async function savePetAnimFile(state: PetState, file: File): Promise<PetSettings> {
