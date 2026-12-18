@@ -6234,9 +6234,9 @@ html.app-hidden *::after {
 }
 
 .bg-notice-modal {
-  --bn-bg: color-mix(in srgb, var(--bg) 94%, var(--ink) 6%);
-  --bn-card: color-mix(in srgb, var(--bg) 86%, var(--ink) 14%);
-  --bn-border: color-mix(in srgb, var(--ink) 20%, transparent);
+  --bn-bg: var(--surface);
+  --bn-card: color-mix(in srgb, var(--panel) 72%, transparent);
+  --bn-border: var(--line);
   width: min(560px, 100%);
   max-height: calc(100vh - 36px);
   overflow-y: auto;
@@ -6246,23 +6246,10 @@ html.app-hidden *::after {
   border-radius: 18px;
   border: 1px solid var(--bn-border);
   background: var(--bn-bg);
+  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
+  backdrop-filter: blur(var(--panel-blur, 14px));
   color: var(--ink);
   box-shadow: var(--shadow);
-}
-
-:root[data-theme="liquid-dark"] .bg-notice-modal,
-:root[data-theme="transparent"] .bg-notice-modal,
-:root[data-theme="galaxy"] .bg-notice-modal,
-:root[data-theme="sea"] .bg-notice-modal {
-  --bn-bg: #161d2f;
-  --bn-card: #1d253b;
-  --bn-border: rgba(255, 255, 255, 0.18);
-}
-
-:root[data-theme="liquid-light"] .bg-notice-modal {
-  --bn-bg: #ffffff;
-  --bn-card: #f8fafc;
-  --bn-border: rgba(15, 23, 42, 0.15);
 }
 
 .bg-notice-modal-head {
