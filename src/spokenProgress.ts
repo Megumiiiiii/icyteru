@@ -191,12 +191,42 @@ function pickVoice(preferredUri: string): SpeechSynthesisVoice | null {
   return voices[0] ?? null
 }
 
+export interface SpeechActivityEvent {
+  speaking: boolean
+  /** 0..1 real-time loudness for Audio/Blob playback, or null for speechSynthesis built-in rhythm. */
+  level: number | null
+  /** True on a word/sentence beat while speaking. */
+  beat?: boolean
+}
+
+type SpeechListener = (event: SpeechActivityEvent) => void
+
 class SpokenProgressPlayer {
   private queue: string[] = []
   private busy = false
   private currentAudio: HTMLAudioElement | null = null
   private cancelPlayback: (() => void) | null = null
   private generation = 0
+  private listeners = new Set<SpeechListener>()
+  private speakingNow = false
+  private meterCtx: AudioContext | null = null
+
+  subscribeSpeech(listener: SpeechListener): () => void {
+    this.listeners.add(listener)
+    if (this.speakingNow) {
+      try { listener({ speaking: true, level: null }) } catch { /* ignore */ }
+    }
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emitSpeech(event: SpeechActivityEvent): void {
+    this.speakingNow = event.speaking
+    for (const listener of this.listeners) {
+      try { listener(event) } catch { /* ignore */ }
+    }
+  }
 
   enqueue(rawText: string, maxChars = 240): void {
     const settings = getSpokenProgressSettings()
@@ -242,6 +272,9 @@ class SpokenProgressPlayer {
       } catch {
         // ignore
       }
+    }
+    if (this.speakingNow) {
+      this.emitSpeech({ speaking: false, level: null })
     }
   }
 
@@ -438,10 +471,66 @@ class SpokenProgressPlayer {
       audio.playbackRate = Math.min(1.5, Math.max(0.7, rate))
       this.currentAudio = audio
       let settled = false
+      let meterStarted = false
+      let rafId: number | null = null
+      let sourceNode: MediaElementAudioSourceNode | null = null
+      let analyser: AnalyserNode | null = null
+
+      const startMeter = () => {
+        if (settled || meterStarted) return
+        meterStarted = true
+        this.emitSpeech({ speaking: true, level: null })
+        if (this.listeners.size === 0 || typeof window === 'undefined') return
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        if (!Ctx) return
+        try {
+          if (!this.meterCtx) this.meterCtx = new Ctx()
+          if (this.meterCtx.state === 'suspended') {
+            void this.meterCtx.resume().catch(() => undefined)
+          }
+          sourceNode = this.meterCtx.createMediaElementSource(audio)
+          analyser = this.meterCtx.createAnalyser()
+          analyser.fftSize = 256
+          analyser.smoothingTimeConstant = 0.65
+          sourceNode.connect(analyser)
+          analyser.connect(this.meterCtx.destination)
+          const buf = new Uint8Array(analyser.fftSize)
+          let lastEmit = 0
+          const tick = (now: number) => {
+            if (settled || !analyser) return
+            if (now - lastEmit >= 33) {
+              lastEmit = now
+              analyser.getByteTimeDomainData(buf)
+              let sumSq = 0
+              for (let i = 0; i < buf.length; i++) {
+                const v = (buf[i] - 128) / 128
+                sumSq += v * v
+              }
+              const rms = Math.sqrt(sumSq / buf.length)
+              // Map typical speech RMS (0.02..0.28) cleanly into 0..1
+              const level = Math.min(1, Math.max(0, (rms - 0.015) * 4.2))
+              this.emitSpeech({ speaking: true, level })
+            }
+            rafId = window.requestAnimationFrame(tick)
+          }
+          rafId = window.requestAnimationFrame(tick)
+        } catch {
+          // If Web Audio meter is unavailable, Visi falls back to built-in speech rhythm (level: null)
+        }
+      }
+
       const done = () => {
         if (settled) return
         settled = true
         window.clearTimeout(safetyTimer)
+        if (rafId != null) {
+          window.cancelAnimationFrame(rafId)
+          rafId = null
+        }
+        try { sourceNode?.disconnect() } catch { /* ignore */ }
+        try { analyser?.disconnect() } catch { /* ignore */ }
+        sourceNode = null
+        analyser = null
         if (this.currentAudio === audio) this.currentAudio = null
         if (this.cancelPlayback === done) this.cancelPlayback = null
         try {
@@ -453,10 +542,12 @@ class SpokenProgressPlayer {
         if (objectUrl) {
           try { URL.revokeObjectURL(objectUrl) } catch { /* ignore */ }
         }
+        this.emitSpeech({ speaking: false, level: null })
         resolve()
       }
       const safetyTimer = window.setTimeout(done, 45_000)
       this.cancelPlayback = done
+      audio.onplaying = startMeter
       audio.onended = done
       audio.onerror = done
       void audio.play().catch(done)
@@ -481,14 +572,29 @@ class SpokenProgressPlayer {
         const finish = () => {
           if (settled) return
           settled = true
+          this.emitSpeech({ speaking: false, level: null })
           resolve()
+        }
+        u.onstart = () => {
+          if (!settled) this.emitSpeech({ speaking: true, level: null })
+        }
+        let lastBeat = 0
+        u.onboundary = () => {
+          if (settled) return
+          const now = performance.now()
+          if (now - lastBeat > 750) {
+            lastBeat = now
+            this.emitSpeech({ speaking: true, level: null, beat: true })
+          }
         }
         u.onend = finish
         u.onerror = finish
         // Guard against WebView2 occasionally dropping onend
         window.setTimeout(finish, Math.max(4000, text.length * 140))
+        this.emitSpeech({ speaking: true, level: null })
         window.speechSynthesis.speak(u)
       } catch {
+        this.emitSpeech({ speaking: false, level: null })
         resolve()
       }
     })

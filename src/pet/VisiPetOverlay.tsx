@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createVisi, FIGURE_NAMES, FEELING_NAMES, Visi, type FeelingName, type FigureName } from 'visi-react'
 import { setPetSettings, type PetPosition, type PetState } from './petStore'
+import { spokenProgress } from '../spokenProgress'
 
 const STATE_LABELS: Record<PetState, string> = {
   idle: 'Idle',
@@ -50,6 +51,8 @@ export default function VisiPetOverlay({
     x != null && y != null ? { x, y } : null
   )
   const [dragging, setDragging] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  const speakingRef = useRef(false)
 
   const size = Math.round(164 * scale)
 
@@ -70,6 +73,7 @@ export default function VisiPetOverlay({
   }, [visi, restingMood])
 
   useEffect(() => {
+    if (speaking) return
     try {
       switch (state) {
         case 'review':
@@ -103,7 +107,32 @@ export default function VisiPetOverlay({
     } catch {
       // keep overlay resilient
     }
-  }, [visi, state])
+  }, [visi, state, speaking])
+
+  useEffect(() => {
+    return spokenProgress.subscribeSpeech(event => {
+      try {
+        if (event.speaking) {
+          if (!speakingRef.current) {
+            speakingRef.current = true
+            setSpeaking(true)
+            visi.speak()
+            visi.feel('warm', { over: 0.35 })
+          }
+          visi.voice(event.level)
+          if (event.beat) {
+            visi.accent()
+          }
+        } else if (speakingRef.current) {
+          speakingRef.current = false
+          visi.voice(null)
+          setSpeaking(false)
+        }
+      } catch {
+        // ignore animation errors
+      }
+    })
+  }, [visi])
 
   useEffect(() => {
     setCoords(x != null && y != null ? { x, y } : null)
@@ -187,8 +216,10 @@ export default function VisiPetOverlay({
       <div className="visi-pet-stage" style={{ width: size, height: size }}>
         <Visi visi={visi} />
       </div>
-      {state !== 'idle' && (
-        <span className={`vrm-pet-badge state-${state}`}>{STATE_LABELS[state]}</span>
+      {(speaking || state !== 'idle') && (
+        <span className={`vrm-pet-badge state-${speaking ? 'wave' : state}`}>
+          {speaking ? 'Speaking' : STATE_LABELS[state]}
+        </span>
       )}
     </div>
   )
