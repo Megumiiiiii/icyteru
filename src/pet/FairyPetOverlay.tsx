@@ -11,6 +11,283 @@ const STATE_LABELS: Record<PetState, string> = {
   failed: 'Oops…',
 }
 
+const VERT_SRC = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`
+
+const FRAG_SRC = `
+precision highp float;
+
+varying vec2 vUv;
+
+uniform vec2 uRes;
+uniform float uTime;
+uniform vec2 uGaze;
+uniform float uBlink;
+uniform float uHappy;
+uniform float uSad;
+uniform float uThink;
+uniform float uWork;
+uniform float uWave;
+uniform float uJump;
+uniform float uVoice;
+
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+vec2 rot2(vec2 p, float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c) * p;
+}
+
+float sdCircle(vec2 p, float r) {
+  return length(p) - r;
+}
+
+float sdEllipse(vec2 p, vec2 r) {
+  float k0 = length(p / r);
+  float k1 = length(p / (r * r));
+  return k0 * (k0 - 1.0) / max(k1, 1e-4);
+}
+
+float sdCapsule(vec2 p, vec2 a, vec2 b, float r) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+
+float sdHalo(vec2 p, vec2 rad, float thick) {
+  return abs(sdEllipse(p, rad)) - thick;
+}
+
+// Smooth flowing nebula noise (lightweight trigonometric domain warp)
+float auroraField(vec2 p, float t) {
+  vec2 q = p * 2.4;
+  q += vec2(sin(q.y * 1.4 + t * 0.7), cos(q.x * 1.3 - t * 0.6)) * 0.55;
+  q += vec2(cos(q.y * 2.1 - t * 0.9), sin(q.x * 1.9 + t * 0.8)) * 0.35;
+  float v = 0.5 + 0.5 * sin(q.x * 1.5 + q.y * 1.2 + t * 0.5);
+  return v;
+}
+
+void main() {
+  // Normalized coordinates centered at (0, 0), Y up, aspect-corrected
+  vec2 p = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 2.25;
+
+  float t = uTime;
+  float floatSpeed = mix(2.0, 4.2, max(uWork, uJump));
+  float floatAmp = mix(0.045, 0.075, max(uJump, uHappy * 0.5));
+  float bobY = sin(t * floatSpeed) * floatAmp + uVoice * 0.025;
+  float swayX = cos(t * 1.25) * 0.022;
+
+  // Body-wide float & gentle lean
+  vec2 bp = p - vec2(swayX, bobY);
+  float bodyTilt = sin(t * 1.35) * 0.04 - uWork * 0.11 + uSad * 0.09;
+  bp = rot2(bp, bodyTilt);
+
+  // --- Head (tilts slightly with gaze / thinking / happy) ---
+  vec2 headCenter = vec2(0.0, 0.34);
+  float headTilt = -uGaze.x * 0.10 + uThink * 0.16 + uWave * sin(t * 6.5) * 0.08 - uSad * 0.12;
+  vec2 hp = rot2(bp - headCenter, headTilt);
+  // Subtle squash & stretch with voice / happy
+  vec2 headRad = vec2(0.315 + uHappy * 0.015 + uVoice * 0.012, 0.295 - uHappy * 0.01 + uVoice * 0.015);
+  float dHead = sdEllipse(hp, headRad);
+
+  // Subtle wispy chibi hair side-tufts blended softly into head silhouette
+  float dTuftL = sdCapsule(hp, vec2(-0.24, 0.05), vec2(-0.31, -0.17), 0.068);
+  float dTuftR = sdCapsule(hp, vec2(0.24, 0.05), vec2(0.31, -0.17), 0.068);
+  float dCrown = sdCapsule(hp, vec2(0.0, 0.26), vec2(0.06, 0.35), 0.032);
+  dHead = smin(dHead, dTuftL, 0.065);
+  dHead = smin(dHead, dTuftR, 0.065);
+  dHead = smin(dHead, dCrown, 0.045);
+
+  // --- Floating Halo / Crown Ring (Paimon silhouette signature) ---
+  vec2 haloP = hp - vec2(0.0, 0.42 + sin(t * 2.6 + 0.8) * 0.02);
+  haloP = rot2(haloP, sin(t * 1.5) * 0.08);
+  float dHalo = sdHalo(haloP, vec2(0.21, 0.052), 0.017);
+  // Small glowing 4-point star atop halo
+  vec2 sp = haloP - vec2(0.0, 0.065);
+  float dHaloStar = length(sp) - (0.026 + 0.012 * cos(4.0 * atan(sp.y, sp.x)));
+  dHalo = min(dHalo, dHaloStar);
+
+  // --- Torso (chibi floating fairy body) ---
+  float dTorso = sdCapsule(bp, vec2(0.0, 0.05), vec2(0.0, -0.25), 0.145);
+  // Slightly flared tunic hem
+  float dHem = sdEllipse(bp - vec2(0.0, -0.24), vec2(0.20, 0.12));
+  dTorso = smin(dTorso, dHem, 0.08);
+
+  // --- Flowing Starry Cape (behind body, gently waving) ---
+  float capeSway = sin(t * (2.3 + uWork * 2.5) - bp.y * 3.0) * (0.045 + uWork * 0.035);
+  vec2 cp = bp - vec2(capeSway, -0.22);
+  float dCapeL = sdCapsule(cp, vec2(-0.11, 0.24), vec2(-0.34, -0.30), 0.105);
+  float dCapeR = sdCapsule(cp, vec2(0.11, 0.24), vec2(0.34, -0.30), 0.105);
+  float dCapeMid = sdEllipse(cp - vec2(0.0, -0.10), vec2(0.29, 0.30));
+  float dCape = smin(dCapeMid, min(dCapeL, dCapeR), 0.10);
+
+  // --- Floating Chibi Arms ---
+  vec2 shL = vec2(-0.16, -0.02);
+  vec2 shR = vec2(0.16, -0.02);
+
+  float armAngL = -0.75 + sin(t * 2.2) * 0.14 + uJump * 1.95 - uWork * 0.35;
+  float armAngR = 0.75 - sin(t * 2.2 + 0.7) * 0.14
+    - uWave * (1.75 + sin(t * 11.5) * 0.35)
+    - uJump * 1.95
+    - uThink * 1.35
+    + uWork * 0.35;
+
+  vec2 handL = shL + rot2(vec2(-0.20, -0.08), armAngL);
+  vec2 handR = shR + rot2(vec2(0.20, -0.08), armAngR);
+  float dArmL = sdCapsule(bp, shL, handL, 0.058);
+  float dArmR = sdCapsule(bp, shR, handR, 0.058);
+
+  // --- Floating Chibi Legs (dangling & kicking gently in air) ---
+  vec2 hipL = vec2(-0.085, -0.32);
+  vec2 hipR = vec2(0.085, -0.32);
+  float legSpeed = 2.5 + uWork * 3.2 + uJump * 3.0;
+  float legAmp = 0.16 + uWork * 0.12 + uJump * 0.14;
+  float legAngL = 0.10 + sin(t * legSpeed) * legAmp;
+  float legAngR = -0.10 + sin(t * legSpeed + 1.5) * legAmp;
+  vec2 footL = hipL + rot2(vec2(-0.03, -0.28), legAngL);
+  vec2 footR = hipR + rot2(vec2(0.03, -0.28), legAngR);
+  float dLegL = sdCapsule(bp, hipL, footL, 0.058);
+  float dLegR = sdCapsule(bp, hipR, footR, 0.058);
+
+  // Combine foreground body silhouette smoothly
+  float dBody = smin(dTorso, dArmL, 0.055);
+  dBody = smin(dBody, dArmR, 0.055);
+  dBody = smin(dBody, dLegL, 0.05);
+  dBody = smin(dBody, dLegR, 0.05);
+  float dChar = smin(dHead, dBody, 0.045);
+
+  // --- Aurora Nebula Palette (Visi-style glowing cobalt / sky / mint, shifts with mood) ---
+  float f1 = auroraField(bp + vec2(0.0, 0.2), t * (0.85 + uWork * 0.7));
+  float f2 = auroraField(bp * 1.45 - vec2(1.2, -0.6), -t * (0.65 + uWork * 0.5));
+
+  vec3 colIndigo = vec3(0.32, 0.36, 0.96);
+  vec3 colSky    = vec3(0.36, 0.74, 1.00);
+  vec3 colMint   = vec3(0.46, 0.96, 0.84);
+
+  // Mood tint shifts
+  vec3 colWarm   = vec3(0.98, 0.62, 0.86);
+  vec3 colGold   = vec3(1.00, 0.86, 0.48);
+  vec3 colSad    = vec3(0.42, 0.45, 0.68);
+
+  vec3 cA = mix(colIndigo, colWarm, uHappy * 0.65);
+  vec3 cB = mix(colSky, colGold, uHappy * 0.45);
+  vec3 cC = mix(colMint, colSky, uThink * 0.5);
+
+  vec3 aurora = mix(cA, cB, f1);
+  aurora = mix(aurora, cC, smoothstep(0.35, 0.85, f2) * 0.68);
+  aurora = mix(aurora, colSad, uSad * 0.55);
+
+  // Inner 3D-like spherical shading (bright center & soft rim)
+  float innerGlow = smoothstep(0.02, -0.24, dChar);
+  float rim = smoothstep(-0.08, 0.0, dChar) * smoothstep(0.03, -0.01, dChar);
+  vec3 bodyCol = aurora * (0.72 + 0.38 * innerGlow) + vec3(0.55, 0.82, 1.0) * rim * 0.28;
+  bodyCol *= (1.0 + uVoice * 0.22);
+
+  // Cape is slightly deeper & dreamier behind the body
+  vec3 capeCol = mix(aurora * 0.52, vec3(0.18, 0.26, 0.68), 0.45);
+  // Subtle twinkling star motes inside the cape
+  float st1 = exp(-length(cp - vec2(-0.18, -0.14)) * 38.0);
+  float st2 = exp(-length(cp - vec2(0.19, -0.18)) * 38.0);
+  float st3 = exp(-length(cp - vec2(0.05, -0.28)) * 42.0);
+  capeCol += vec3(0.85, 0.95, 1.0) * (st1 + st2 + st3) * (0.55 + 0.45 * sin(t * 4.0));
+
+  // Anti-aliased masks
+  float aa = 0.018;
+  float charAlpha = 1.0 - smoothstep(-aa, aa, dChar);
+  float capeAlpha = (1.0 - smoothstep(-aa * 1.4, aa * 1.4, dCape)) * 0.62;
+  // Soft fade at very bottom of cape/legs like Visi
+  float bottomFade = smoothstep(-0.88, -0.46, bp.y);
+  capeAlpha *= bottomFade;
+
+  // Halo mask + golden-ice glow
+  float haloAlpha = 1.0 - smoothstep(-aa * 0.9, aa * 0.9, dHalo);
+  float haloGlow = exp(-max(dHalo, 0.0) * 18.0) * 0.55;
+  vec3 haloCol = mix(vec3(0.75, 0.92, 1.0), vec3(1.0, 0.90, 0.58), 0.65);
+
+  // Ambient outer aura around character
+  float outerAura = exp(-max(dChar, 0.0) * 7.5) * (0.24 + uVoice * 0.14 + uHappy * 0.08);
+
+  // Composite layers (back to front): aura -> cape -> body -> halo
+  vec3 col = aurora * outerAura;
+  float alpha = outerAura;
+
+  col = mix(col, capeCol, capeAlpha);
+  alpha = max(alpha, capeAlpha);
+
+  col = mix(col, bodyCol, charAlpha);
+  alpha = max(alpha, charAlpha);
+
+  col += haloCol * haloGlow;
+  alpha = max(alpha, haloGlow * 0.7);
+  col = mix(col, haloCol, haloAlpha);
+  alpha = max(alpha, haloAlpha);
+
+  // --- Iconic Glowing White Expressive Eyes (Visi style!) ---
+  vec2 gazeOff = uGaze * vec2(0.068, 0.048);
+  vec2 eyeLPos = vec2(-0.108, 0.015) + gazeOff;
+  vec2 eyeRPos = vec2(0.108, 0.015) + gazeOff;
+
+  vec2 eL = hp - eyeLPos;
+  vec2 eR = hp - eyeRPos;
+
+  // Slight expressive slant on sad / happy
+  eL = rot2(eL, -uSad * 0.25);
+  eR = rot2(eR, uSad * 0.25);
+
+  float openY = mix(0.064, 0.008, uBlink);
+  openY += uVoice * 0.008;
+  vec2 eyeRad = vec2(0.056, openY);
+
+  float dEyeL = sdEllipse(eL, eyeRad);
+  float dEyeR = sdEllipse(eR, eyeRad);
+
+  // Happy curved squint (^ ^): carve lower half upward into a smiling arc
+  if (uHappy > 0.01) {
+    float carveL = sdEllipse(eL - vec2(0.0, -0.052), vec2(0.064, 0.052 * uHappy));
+    float carveR = sdEllipse(eR - vec2(0.0, -0.052), vec2(0.064, 0.052 * uHappy));
+    dEyeL = max(dEyeL, -carveL);
+    dEyeR = max(dEyeR, -carveR);
+  }
+
+  float dEyes = min(dEyeL, dEyeR);
+  float eyeCore = (1.0 - smoothstep(-0.012, 0.010, dEyes)) * charAlpha;
+  float eyeBloom = exp(-max(dEyes, 0.0) * 19.0) * 0.72 * charAlpha;
+
+  col = mix(col, vec3(1.0), eyeCore);
+  col += vec3(0.86, 0.96, 1.0) * eyeBloom;
+
+  // Subtle glowing voice pulse on cheeks/chin while speaking
+  if (uVoice > 0.02) {
+    float mouthD = sdEllipse(hp - vec2(0.0, -0.115) + gazeOff * 0.4, vec2(0.032 + uVoice * 0.018, 0.010 + uVoice * 0.026));
+    float mouthGlow = (1.0 - smoothstep(-0.01, 0.012, mouthD)) * 0.85 * charAlpha;
+    col = mix(col, vec3(0.95, 0.99, 1.0), mouthGlow);
+  }
+
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+}
+`
+
+function compileShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
+  const sh = gl.createShader(type)
+  if (!sh) return null
+  gl.shaderSource(sh, src)
+  gl.compileShader(sh)
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    gl.deleteShader(sh)
+    return null
+  }
+  return sh
+}
+
 export default function FairyPetOverlay({
   state,
   scale,
@@ -25,6 +302,7 @@ export default function FairyPetOverlay({
   y: number | null
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dragRef = useRef<{
     pointerId: number
     offsetX: number
@@ -40,11 +318,11 @@ export default function FairyPetOverlay({
   const [dragging, setDragging] = useState(false)
   const [petted, setPetted] = useState(false)
   const [speaking, setSpeaking] = useState(false)
-  const [blinking, setBlinking] = useState(false)
 
-  // Live animation refs driven by a single lightweight 30fps rAF loop
+  // Live shader animation refs
   const pointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
   const gazeRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const blinkRef = useRef(0)
   const voiceLevelRef = useRef<number | null>(null)
   const speakingRef = useRef(false)
   const stateRef = useRef<PetState>(state)
@@ -52,54 +330,41 @@ export default function FairyPetOverlay({
   stateRef.current = state
   pettedRef.current = petted
 
-  // Direct SVG element refs for zero-React-rerender 30fps motion
-  const bodyGroupRef = useRef<SVGGElement | null>(null)
-  const headGroupRef = useRef<SVGGElement | null>(null)
-  const haloGroupRef = useRef<SVGGElement | null>(null)
-  const capeGroupRef = useRef<SVGGElement | null>(null)
-  const leftArmRef = useRef<SVGGElement | null>(null)
-  const rightArmRef = useRef<SVGGElement | null>(null)
-  const leftLegRef = useRef<SVGGElement | null>(null)
-  const rightLegRef = useRef<SVGGElement | null>(null)
-  const pupilsRef = useRef<SVGGElement | null>(null)
-  const mouthOpenRef = useRef<SVGEllipseElement | null>(null)
-  const sparklesRef = useRef<SVGGElement | null>(null)
+  const width = Math.round(174 * scale)
+  const height = Math.round(212 * scale)
 
-  const width = Math.round(166 * scale)
-  const height = Math.round(196 * scale)
-
-  // Track mouse pointer globally for eye & subtle head gaze
+  // Track mouse pointer globally for gaze
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const el = wrapRef.current
       if (!el) return
       const rect = el.getBoundingClientRect()
       const cx = rect.left + rect.width * 0.5
-      const cy = rect.top + rect.height * 0.36
+      const cy = rect.top + rect.height * 0.34
       const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 260))
-      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 220))
+      const dy = Math.max(-1, Math.min(1, -(e.clientY - cy) / 220))
       pointerRef.current = { x: dx, y: dy }
     }
     window.addEventListener('pointermove', onMove, { passive: true })
     return () => window.removeEventListener('pointermove', onMove)
   }, [])
 
-  // Natural random blinking
+  // Natural blinking
   useEffect(() => {
     let closedTimer: number | null = null
     let nextTimer: number | null = null
     let alive = true
     const schedule = () => {
       if (!alive) return
-      const wait = 2600 + Math.random() * 3200
+      const wait = 2500 + Math.random() * 3400
       nextTimer = window.setTimeout(() => {
         if (!alive) return
         if (!document.hidden) {
-          setBlinking(true)
+          blinkRef.current = 1
           closedTimer = window.setTimeout(() => {
-            if (alive) setBlinking(false)
+            if (alive) blinkRef.current = 0
             schedule()
-          }, 135)
+          }, 125)
         } else {
           schedule()
         }
@@ -122,143 +387,124 @@ export default function FairyPetOverlay({
     })
   }, [])
 
-  // Single 30fps procedural float + limb + gaze + mouth animation loop
+  // WebGL shader render loop (30fps cap, pauses when hidden)
   useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: true })
+    if (!gl) return
+
+    const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC)
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC)
+    if (!vs || !fs) return
+    const prog = gl.createProgram()
+    if (!prog) return
+    gl.attachShader(prog, vs)
+    gl.attachShader(prog, fs)
+    gl.linkProgram(prog)
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog)
+      return
+    }
+    gl.useProgram(prog)
+
+    const buf = gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf)
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+    const aPos = gl.getAttribLocation(prog, 'aPos')
+    gl.enableVertexAttribArray(aPos)
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
+
+    const loc = {
+      res: gl.getUniformLocation(prog, 'uRes'),
+      time: gl.getUniformLocation(prog, 'uTime'),
+      gaze: gl.getUniformLocation(prog, 'uGaze'),
+      blink: gl.getUniformLocation(prog, 'uBlink'),
+      happy: gl.getUniformLocation(prog, 'uHappy'),
+      sad: gl.getUniformLocation(prog, 'uSad'),
+      think: gl.getUniformLocation(prog, 'uThink'),
+      work: gl.getUniformLocation(prog, 'uWork'),
+      wave: gl.getUniformLocation(prog, 'uWave'),
+      jump: gl.getUniformLocation(prog, 'uJump'),
+      voice: gl.getUniformLocation(prog, 'uVoice'),
+    }
+
+    const smooth = { blink: 0, happy: 0, sad: 0, think: 0, work: 0, wave: 0, jump: 0, voice: 0 }
     let rafId = 0
     let lastTick = 0
     const start = performance.now()
 
-    const tick = (now: number) => {
-      rafId = window.requestAnimationFrame(tick)
+    const render = (now: number) => {
+      rafId = window.requestAnimationFrame(render)
       if (document.hidden) return
-      if (now - lastTick < 32) return // ~30fps cap for ultra-low CPU/GPU
+      if (now - lastTick < 32) return
       lastTick = now
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const pw = Math.max(1, Math.round(canvas.clientWidth * dpr))
+      const ph = Math.max(1, Math.round(canvas.clientHeight * dpr))
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw
+        canvas.height = ph
+      }
+      gl.viewport(0, 0, pw, ph)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
 
       const t = (now - start) / 1000
       const st = stateRef.current
       const isPet = pettedRef.current
       const isSpeak = speakingRef.current
 
-      // Smooth spring gaze toward cursor (or upward when thinking)
       const targetGx = st === 'review' && !isPet ? 0.55 : pointerRef.current.x
-      const targetGy = st === 'review' && !isPet ? -0.45 : pointerRef.current.y
+      const targetGy = st === 'review' && !isPet ? 0.45 : pointerRef.current.y
       gazeRef.current.x += (targetGx - gazeRef.current.x) * 0.16
       gazeRef.current.y += (targetGy - gazeRef.current.y) * 0.16
 
-      // Floating bobbing & tilt
-      const floatSpeed = st === 'run' ? 4.4 : st === 'jump' || isPet ? 5.6 : 2.1
-      const floatAmp = st === 'jump' || isPet ? 8.5 : st === 'run' ? 6.5 : 5.5
-      const bobY = Math.sin(t * floatSpeed) * floatAmp
-      const swayX = Math.cos(t * 1.35) * (st === 'run' ? 3.5 : 2.0)
-      const bodyTilt = st === 'run'
-        ? -7 + Math.sin(t * 4.4) * 3
-        : st === 'failed'
-          ? 6 + Math.sin(t * 2) * 1.5
-          : Math.sin(t * 1.4) * 2.5
+      const tHappy = isPet || st === 'wave' || st === 'jump' ? 1 : 0
+      const tSad = !isPet && st === 'failed' ? 1 : 0
+      const tThink = !isPet && st === 'review' ? 1 : 0
+      const tWork = !isPet && st === 'run' ? 1 : 0
+      const tWave = isPet || st === 'wave' ? 1 : 0
+      const tJump = !isPet && st === 'jump' ? 1 : 0
+      const tVoice = isSpeak
+        ? (voiceLevelRef.current != null
+            ? voiceLevelRef.current
+            : 0.25 + 0.55 * Math.abs(Math.sin(t * 11.2) * Math.cos(t * 4.5)))
+        : 0
 
-      if (bodyGroupRef.current) {
-        bodyGroupRef.current.setAttribute(
-          'transform',
-          `translate(${swayX.toFixed(2)}, ${bobY.toFixed(2)}) rotate(${bodyTilt.toFixed(2)}, 110, 140)`
-        )
-      }
+      smooth.blink += (blinkRef.current - smooth.blink) * 0.42
+      smooth.happy += (tHappy - smooth.happy) * 0.14
+      smooth.sad += (tSad - smooth.sad) * 0.14
+      smooth.think += (tThink - smooth.think) * 0.14
+      smooth.work += (tWork - smooth.work) * 0.14
+      smooth.wave += (tWave - smooth.wave) * 0.16
+      smooth.jump += (tJump - smooth.jump) * 0.16
+      smooth.voice += (tVoice - smooth.voice) * 0.32
 
-      // Head tilt & nod
-      let headRot = gazeRef.current.x * 6
-      if (st === 'review' && !isPet) headRot = -11 + Math.sin(t * 1.8) * 2.5
-      else if (isPet || st === 'wave') headRot = Math.sin(t * 6.5) * 7
-      else if (st === 'failed') headRot = 10 + Math.sin(t * 5) * 3
-      else if (isSpeak) headRot = Math.sin(t * 4.5) * 4
-      if (headGroupRef.current) {
-        headGroupRef.current.setAttribute('transform', `rotate(${headRot.toFixed(2)}, 110, 108)`)
-      }
+      gl.uniform2f(loc.res, pw, ph)
+      gl.uniform1f(loc.time, t)
+      gl.uniform2f(loc.gaze, gazeRef.current.x, gazeRef.current.y)
+      gl.uniform1f(loc.blink, smooth.blink)
+      gl.uniform1f(loc.happy, smooth.happy)
+      gl.uniform1f(loc.sad, smooth.sad)
+      gl.uniform1f(loc.think, smooth.think)
+      gl.uniform1f(loc.work, smooth.work)
+      gl.uniform1f(loc.wave, smooth.wave)
+      gl.uniform1f(loc.jump, smooth.jump)
+      gl.uniform1f(loc.voice, smooth.voice)
 
-      // Halo gentle counter-bob & tilt
-      if (haloGroupRef.current) {
-        const haloY = Math.sin(t * 2.8 + 0.9) * 3.2
-        const haloTilt = Math.sin(t * 1.7) * 4.5
-        haloGroupRef.current.setAttribute(
-          'transform',
-          `translate(0, ${haloY.toFixed(2)}) rotate(${haloTilt.toFixed(2)}, 110, 32)`
-        )
-      }
-
-      // Starry cape flow
-      if (capeGroupRef.current) {
-        const capeWave = Math.sin(t * (st === 'run' ? 5.2 : 2.4) - 0.6) * (st === 'run' ? 8 : 4.2)
-        capeGroupRef.current.setAttribute('transform', `rotate(${capeWave.toFixed(2)}, 110, 126)`)
-      }
-
-      // Arms (pivoted at shoulders: left=(86,136), right=(134,136))
-      let leftArmRot = 10 + Math.sin(t * 2.3) * 7
-      let rightArmRot = -10 - Math.sin(t * 2.3 + 0.5) * 7
-      if (isPet || st === 'wave') {
-        leftArmRot = 16 + Math.sin(t * 3) * 5
-        rightArmRot = -118 + Math.sin(t * 12) * 24 // cheerful wave!
-      } else if (st === 'jump') {
-        leftArmRot = 128 + Math.sin(t * 10) * 14
-        rightArmRot = -128 - Math.sin(t * 10) * 14
-      } else if (st === 'review') {
-        leftArmRot = 14 + Math.sin(t * 1.8) * 3
-        rightArmRot = -86 + Math.sin(t * 2.2) * 4 // hand near chin
-      } else if (st === 'run') {
-        leftArmRot = 34 + Math.sin(t * 6) * 10
-        rightArmRot = -42 - Math.sin(t * 6) * 10
-      } else if (st === 'failed') {
-        leftArmRot = -8
-        rightArmRot = 8
-      }
-      if (leftArmRef.current) {
-        leftArmRef.current.setAttribute('transform', `rotate(${leftArmRot.toFixed(2)}, 86, 136)`)
-      }
-      if (rightArmRef.current) {
-        rightArmRef.current.setAttribute('transform', `rotate(${rightArmRot.toFixed(2)}, 134, 136)`)
-      }
-
-      // Chibi floating legs (pivoted at hips: left=(99,174), right=(121,174))
-      const legSpeed = st === 'run' ? 6.5 : st === 'jump' || isPet ? 7.5 : 2.6
-      const legAmp = st === 'run' ? 16 : st === 'jump' || isPet ? 14 : 9
-      const leftLegRot = 6 + Math.sin(t * legSpeed) * legAmp
-      const rightLegRot = -6 + Math.sin(t * legSpeed + 1.4) * legAmp
-      if (leftLegRef.current) {
-        leftLegRef.current.setAttribute('transform', `rotate(${leftLegRot.toFixed(2)}, 99, 174)`)
-      }
-      if (rightLegRef.current) {
-        rightLegRef.current.setAttribute('transform', `rotate(${rightLegRot.toFixed(2)}, 121, 174)`)
-      }
-
-      // Pupils track cursor smoothly
-      if (pupilsRef.current) {
-        const px = gazeRef.current.x * 3.4
-        const py = gazeRef.current.y * 2.4
-        pupilsRef.current.setAttribute('transform', `translate(${px.toFixed(2)}, ${py.toFixed(2)})`)
-      }
-
-      // Mouth lip-sync when speaking
-      if (mouthOpenRef.current) {
-        if (isSpeak) {
-          const rawLevel = voiceLevelRef.current
-          const level = rawLevel != null
-            ? rawLevel
-            : 0.25 + 0.55 * Math.abs(Math.sin(t * 11.5) * Math.cos(t * 4.7))
-          const ry = 1.8 + Math.min(1, Math.max(0, level)) * 5.6
-          const rx = 4.2 + Math.min(1, Math.max(0, level)) * 2.0
-          mouthOpenRef.current.setAttribute('rx', rx.toFixed(2))
-          mouthOpenRef.current.setAttribute('ry', ry.toFixed(2))
-        } else {
-          mouthOpenRef.current.setAttribute('ry', '0')
-        }
-      }
-
-      // Floating sparkles gentle drift
-      if (sparklesRef.current) {
-        const spY = Math.sin(t * 3.2) * 3.5
-        sparklesRef.current.setAttribute('transform', `translate(0, ${spY.toFixed(2)})`)
-      }
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     }
 
-    rafId = window.requestAnimationFrame(tick)
-    return () => window.cancelAnimationFrame(rafId)
+    rafId = window.requestAnimationFrame(render)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      gl.deleteBuffer(buf)
+      gl.deleteProgram(prog)
+      gl.deleteShader(vs)
+      gl.deleteShader(fs)
+    }
   }, [])
 
   useEffect(() => () => {
@@ -355,10 +601,6 @@ export default function FairyPetOverlay({
     ? { left: `${coords.x}px`, top: `${coords.y}px`, right: 'auto', bottom: 'auto' }
     : undefined
 
-  const happyEyes = petted || state === 'wave' || state === 'jump'
-  const sadEyes = !petted && state === 'failed'
-  const showSparkles = petted || state === 'jump' || state === 'run' || state === 'wave' || state === 'review'
-
   return (
     <div
       ref={wrapRef}
@@ -371,307 +613,13 @@ export default function FairyPetOverlay({
       onPointerCancel={onPointerUp}
       onDoubleClick={onDoubleClick}
     >
-      <svg
+      <canvas
+        ref={canvasRef}
         className="fairy-pet-svg"
-        width={width}
-        height={height}
-        viewBox="0 0 220 260"
+        style={{ width, height }}
         role="img"
-        aria-label="Starlight Fairy companion"
-      >
-        <defs>
-          <linearGradient id="fairyCapeGrad" x1="0" y1="0" x2="0.4" y2="1">
-            <stop offset="0%" stopColor="#263578" />
-            <stop offset="55%" stopColor="#1b2252" />
-            <stop offset="100%" stopColor="#13163b" />
-          </linearGradient>
-          <linearGradient id="fairyHairGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="65%" stopColor="#eef6ff" />
-            <stop offset="100%" stopColor="#cfe3ff" />
-          </linearGradient>
-          <linearGradient id="fairyTunicGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="100%" stopColor="#e2edff" />
-          </linearGradient>
-          <linearGradient id="fairyGoldGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fde68a" />
-            <stop offset="50%" stopColor="#f59e0b" />
-            <stop offset="100%" stopColor="#fbbf24" />
-          </linearGradient>
-          <linearGradient id="fairyIrisGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1e3a8a" />
-            <stop offset="55%" stopColor="#3b82f6" />
-            <stop offset="100%" stopColor="#7dd3fc" />
-          </linearGradient>
-          <radialGradient id="fairyAuraGrad" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#93c5fd" stopOpacity="0.34" />
-            <stop offset="100%" stopColor="#93c5fd" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-
-        {/* Soft ambient floating shadow & starlight aura */}
-        <ellipse cx="110" cy="142" rx="74" ry="80" fill="url(#fairyAuraGrad)" />
-        <ellipse cx="110" cy="242" rx="34" ry="7" fill="rgba(15, 23, 42, 0.24)" />
-
-        <g ref={bodyGroupRef}>
-          {/* Starry Flowing Cape (behind body) */}
-          <g ref={capeGroupRef}>
-            <path
-              d="M84 128 C58 148, 46 184, 52 214 C72 206, 92 214, 110 218 C128 214, 148 206, 168 214 C174 184, 162 148, 136 128 Z"
-              fill="url(#fairyCapeGrad)"
-              stroke="#fbbf24"
-              strokeWidth="2.2"
-              strokeLinejoin="round"
-            />
-            {/* Tiny stars on cape */}
-            <circle cx="72" cy="176" r="1.8" fill="#fde68a" opacity="0.9" />
-            <circle cx="148" cy="172" r="2" fill="#93c5fd" opacity="0.9" />
-            <circle cx="84" cy="196" r="1.4" fill="#e0f2fe" opacity="0.8" />
-            <circle cx="136" cy="194" r="1.6" fill="#fde68a" opacity="0.85" />
-            <path d="M64 192 l2.5 5 5 2.5-5 2.5-2.5 5-2.5-5-5-2.5 5-2.5z" fill="#fde68a" opacity="0.85" />
-            <path d="M153 186 l2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="#bae6fd" opacity="0.9" />
-          </g>
-
-          {/* Back Hair */}
-          <path
-            d="M66 94 C58 122, 62 144, 76 146 L144 146 C158 144, 162 122, 154 94 Z"
-            fill="#dbeafe"
-            stroke="#94a3b8"
-            strokeWidth="1.6"
-          />
-
-          {/* Floating Chibi Legs */}
-          <g ref={leftLegRef}>
-            <path d="M95 174 L92 204 C91 210, 96 213, 101 212 L105 204 L104 174 Z" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.6" />
-            {/* Left fairy boot */}
-            <path d="M90 198 L105 198 L104 211 C103 216, 94 217, 90 212 Z" fill="#1e295a" stroke="#fbbf24" strokeWidth="1.6" strokeLinejoin="round" />
-            <path d="M91 200 L105 200" stroke="#fbbf24" strokeWidth="2.2" />
-          </g>
-          <g ref={rightLegRef}>
-            <path d="M116 174 L115 204 L119 212 C124 213, 129 210, 128 204 L125 174 Z" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.6" />
-            {/* Right fairy boot */}
-            <path d="M115 198 L130 198 L130 212 C126 217, 117 216, 116 211 Z" fill="#1e295a" stroke="#fbbf24" strokeWidth="1.6" strokeLinejoin="round" />
-            <path d="M115 200 L129 200" stroke="#fbbf24" strokeWidth="2.2" />
-          </g>
-
-          {/* Left Arm */}
-          <g ref={leftArmRef}>
-            <path
-              d="M86 135 C74 142, 66 154, 68 164 C70 169, 77 169, 80 163 C83 156, 87 148, 91 144 Z"
-              fill="#fff1e6"
-              stroke="#cbd5e1"
-              strokeWidth="1.4"
-            />
-            {/* Puffy sleeve */}
-            <ellipse cx="83" cy="141" rx="9" ry="8" fill="#ffffff" stroke="#93c5fd" strokeWidth="1.6" />
-          </g>
-
-          {/* Right Arm */}
-          <g ref={rightArmRef}>
-            <path
-              d="M134 135 C146 142, 154 154, 152 164 C150 169, 143 169, 140 163 C137 156, 133 148, 129 144 Z"
-              fill="#fff1e6"
-              stroke="#cbd5e1"
-              strokeWidth="1.4"
-            />
-            {/* Puffy sleeve */}
-            <ellipse cx="137" cy="141" rx="9" ry="8" fill="#ffffff" stroke="#93c5fd" strokeWidth="1.6" />
-          </g>
-
-          {/* Chibi Torso / Fairy Tunic */}
-          <path
-            d="M88 130 C86 146, 84 166, 82 178 C96 184, 124 184, 138 178 C136 166, 134 146, 132 130 Z"
-            fill="url(#fairyTunicGrad)"
-            stroke="#94a3b8"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          {/* Gold hem & blue fairy scarf/collar */}
-          <path d="M84 174 C98 180, 122 180, 136 174" fill="none" stroke="#fbbf24" strokeWidth="2.6" strokeLinecap="round" />
-          <path
-            d="M86 128 Q110 144 134 128 L130 140 Q110 152 90 140 Z"
-            fill="#38bdf8"
-            stroke="#0284c7"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          {/* Golden Star Emblem on Chest */}
-          <path
-            d="M110 142 L114 150 L122 153 L114 156 L110 164 L106 156 L98 153 L106 150 Z"
-            fill="url(#fairyGoldGrad)"
-            stroke="#b45309"
-            strokeWidth="1"
-          />
-
-          {/* Head Group (tilts & nods!) */}
-          <g ref={headGroupRef}>
-            {/* Floating Golden Halo / Crown */}
-            <g ref={haloGroupRef}>
-              <ellipse
-                cx="110"
-                cy="33"
-                rx="32"
-                ry="8.5"
-                fill="none"
-                stroke="url(#fairyGoldGrad)"
-                strokeWidth="3.6"
-              />
-              <ellipse
-                cx="110"
-                cy="33"
-                rx="32"
-                ry="8.5"
-                fill="none"
-                stroke="#fef3c7"
-                strokeWidth="1.2"
-                opacity="0.85"
-              />
-              {/* Crown mini star */}
-              <path
-                d="M110 17 L113 24 L120 27 L113 30 L110 37 L107 30 L100 27 L107 24 Z"
-                fill="url(#fairyGoldGrad)"
-                stroke="#b45309"
-                strokeWidth="0.9"
-              />
-            </g>
-
-            {/* Face Base */}
-            <ellipse
-              cx="110"
-              cy="94"
-              rx="41"
-              ry="37"
-              fill="#fff3e8"
-              stroke="#cbd5e1"
-              strokeWidth="1.8"
-            />
-
-            {/* Soft Rosy Blush */}
-            <ellipse
-              cx="84"
-              cy="106"
-              rx="7.5"
-              ry="4.2"
-              fill="#fb7185"
-              opacity={petted || state === 'jump' || state === 'wave' ? 0.55 : 0.28}
-            />
-            <ellipse
-              cx="136"
-              cy="106"
-              rx="7.5"
-              ry="4.2"
-              fill="#fb7185"
-              opacity={petted || state === 'jump' || state === 'wave' ? 0.55 : 0.28}
-            />
-
-            {/* Eyes */}
-            {happyEyes ? (
-              <g stroke="#1e293b" strokeWidth="3" strokeLinecap="round" fill="none">
-                <path d="M84 98 Q93 88 102 98" />
-                <path d="M118 98 Q127 88 136 98" />
-              </g>
-            ) : sadEyes ? (
-              <g stroke="#1e293b" strokeWidth="2.8" strokeLinecap="round" fill="none">
-                <path d="M85 92 L99 98 L85 103" />
-                <path d="M135 92 L121 98 L135 103" />
-                {/* Cute sweatdrop */}
-                <path d="M144 82 Q148 89 144 93 Q140 89 144 82 Z" fill="#7dd3fc" stroke="#0284c7" strokeWidth="1.2" />
-              </g>
-            ) : blinking ? (
-              <g stroke="#1e293b" strokeWidth="2.8" strokeLinecap="round" fill="none">
-                <path d="M84 98 Q93 102 102 98" />
-                <path d="M118 98 Q127 102 136 98" />
-              </g>
-            ) : (
-              <g>
-                {/* Sclera */}
-                <ellipse cx="93" cy="96" rx="10.5" ry="11.5" fill="#ffffff" stroke="#1e293b" strokeWidth="1.5" />
-                <ellipse cx="127" cy="96" rx="10.5" ry="11.5" fill="#ffffff" stroke="#1e293b" strokeWidth="1.5" />
-                {/* Moving Pupils + Irises */}
-                <g ref={pupilsRef}>
-                  <ellipse cx="93" cy="97" rx="7.2" ry="8.5" fill="url(#fairyIrisGrad)" />
-                  <ellipse cx="127" cy="97" rx="7.2" ry="8.5" fill="url(#fairyIrisGrad)" />
-                  <circle cx="93" cy="97.5" r="3.4" fill="#0f172a" />
-                  <circle cx="127" cy="97.5" r="3.4" fill="#0f172a" />
-                  {/* Anime specular catchlights */}
-                  <circle cx="96" cy="93.5" r="2.6" fill="#ffffff" />
-                  <circle cx="130" cy="93.5" r="2.6" fill="#ffffff" />
-                  <circle cx="90.5" cy="100.5" r="1.4" fill="#e0f2fe" />
-                  <circle cx="124.5" cy="100.5" r="1.4" fill="#e0f2fe" />
-                </g>
-                {/* Upper eyelashes */}
-                <path d="M81 92 Q93 82 104 91" fill="none" stroke="#1e293b" strokeWidth="3.2" strokeLinecap="round" />
-                <path d="M116 91 Q127 82 139 92" fill="none" stroke="#1e293b" strokeWidth="3.2" strokeLinecap="round" />
-              </g>
-            )}
-
-            {/* Mouth (Lip-sync oval when speaking, expressive curve otherwise) */}
-            <ellipse
-              ref={mouthOpenRef}
-              cx="110"
-              cy="113"
-              rx="4.5"
-              ry="0"
-              fill="#f43f5e"
-              stroke="#881337"
-              strokeWidth="1.4"
-            />
-            {!speaking && (
-              sadEyes ? (
-                <path d="M104 115 Q110 110 116 115" fill="none" stroke="#881337" strokeWidth="2.1" strokeLinecap="round" />
-              ) : happyEyes ? (
-                <path d="M102 110 Q110 120 118 110 Z" fill="#fb7185" stroke="#881337" strokeWidth="1.6" strokeLinejoin="round" />
-              ) : state === 'review' ? (
-                <circle cx="110" cy="113" r="2.2" fill="#881337" />
-              ) : (
-                <path d="M105 111 Q110 116 115 111" fill="none" stroke="#881337" strokeWidth="2.1" strokeLinecap="round" />
-              )
-            )}
-
-            {/* Fluffy White Hair & Bangs */}
-            <path
-              d="M65 98 C62 64, 82 46, 110 46 C138 46, 158 64, 155 98 C153 84, 146 76, 138 72 C140 82, 136 88, 131 90 C131 79, 123 72, 115 70 C114 81, 108 87, 103 89 C104 78, 98 72, 91 71 C88 80, 82 86, 76 88 C74 82, 70 84, 65 98 Z"
-              fill="url(#fairyHairGrad)"
-              stroke="#94a3b8"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            {/* Side hair locks */}
-            <path d="M67 86 C61 102, 64 118, 72 126 C73 114, 72 102, 75 92 Z" fill="url(#fairyHairGrad)" stroke="#94a3b8" strokeWidth="1.5" />
-            <path d="M153 86 C159 102, 156 118, 148 126 C147 114, 148 102, 145 92 Z" fill="url(#fairyHairGrad)" stroke="#94a3b8" strokeWidth="1.5" />
-            {/* Cute ahoge */}
-            <path d="M110 47 Q118 35 126 44 Q117 44 113 49" fill="#ffffff" stroke="#94a3b8" strokeWidth="1.5" strokeLinejoin="round" />
-            {/* Side Star Hairclip */}
-            <path
-              d="M142 66 L145 72 L151 74 L145 76 L142 82 L139 76 L133 74 L139 72 Z"
-              fill="#38bdf8"
-              stroke="#fbbf24"
-              strokeWidth="1.3"
-            />
-          </g>
-        </g>
-
-        {/* Emote Sparkles / Hearts */}
-        {showSparkles && (
-          <g ref={sparklesRef}>
-            {petted ? (
-              <path
-                d="M170 68 C170 63, 177 61, 179 66 C181 61, 188 63, 188 68 C188 74, 179 80, 179 80 C179 80, 170 74, 170 68 Z"
-                fill="#fb7185"
-                stroke="#fff1f2"
-                strokeWidth="1.4"
-              />
-            ) : (
-              <>
-                <path d="M174 62 L177 69 L184 72 L177 75 L174 82 L171 75 L164 72 L171 69 Z" fill="#fde68a" />
-                <path d="M44 78 L46 83 L51 85 L46 87 L44 92 L42 87 L37 85 L42 83 Z" fill="#7dd3fc" />
-              </>
-            )}
-          </g>
-        )}
-      </svg>
-
+        aria-label="Starlight Fairy glowing aurora companion"
+      />
       {(speaking || petted || state !== 'idle') && (
         <span className={`vrm-pet-badge state-${speaking || petted ? 'wave' : state}`}>
           {speaking ? 'Speaking' : petted ? 'Hehe ♡' : STATE_LABELS[state]}
