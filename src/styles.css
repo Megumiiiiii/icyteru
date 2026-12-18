@@ -6158,41 +6158,49 @@ html.app-hidden *::after {
   }
 }
 
-/* Hermes-Mobile-style Background process completion pill + detail modal */
+/* Collapsible Background process completion card (matches tool-call group cards & follows theme) */
 .bg-notice-wrap {
-  display: flex;
-  justify-content: flex-start;
+  display: block;
   margin: 6px 0 4px;
 }
 
-.bg-notice-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, #22c55e 42%, var(--line));
-  background: color-mix(in srgb, #14532d 30%, var(--surface));
+.bg-notice-card {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, #22c55e 36%, var(--line));
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
+  backdrop-filter: blur(var(--panel-blur, 14px));
   color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
+  overflow: hidden;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.bg-notice-pill:hover {
-  border-color: color-mix(in srgb, #22c55e 70%, var(--line));
-  background: color-mix(in srgb, #14532d 42%, var(--surface));
+.bg-notice-card:hover {
+  border-color: color-mix(in srgb, #22c55e 62%, var(--line));
 }
 
-.bg-notice-pill.err {
-  border-color: color-mix(in srgb, #ef4444 45%, var(--line));
-  background: color-mix(in srgb, #7f1d1d 28%, var(--surface));
+.bg-notice-card.err {
+  border-color: color-mix(in srgb, #ef4444 42%, var(--line));
 }
 
-.bg-notice-pill.err:hover {
-  border-color: color-mix(in srgb, #ef4444 72%, var(--line));
+.bg-notice-card.err:hover {
+  border-color: color-mix(in srgb, #ef4444 68%, var(--line));
+}
+
+.bg-notice-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
 }
 
 .bg-notice-icon {
@@ -6201,7 +6209,7 @@ html.app-hidden *::after {
   color: #34d399;
 }
 
-.bg-notice-pill.err .bg-notice-icon {
+.bg-notice-card.err .bg-notice-icon {
   color: #f87171;
 }
 
@@ -6212,6 +6220,7 @@ html.app-hidden *::after {
 }
 
 .bg-notice-summary {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6221,78 +6230,24 @@ html.app-hidden *::after {
   color: var(--ink);
 }
 
-.bg-notice-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(6, 9, 16, 0.68);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-
-.bg-notice-modal {
-  --bn-bg: var(--surface);
-  --bn-card: color-mix(in srgb, var(--panel) 72%, transparent);
-  --bn-border: var(--line);
-  width: min(560px, 100%);
-  max-height: calc(100vh - 36px);
-  overflow-y: auto;
-  display: grid;
-  gap: 14px;
-  padding: 18px;
-  border-radius: 18px;
-  border: 1px solid var(--bn-border);
-  background: var(--bn-bg);
-  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
-  backdrop-filter: blur(var(--panel-blur, 14px));
-  color: var(--ink);
-  box-shadow: var(--shadow);
-}
-
-.bg-notice-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.bg-notice-modal-head h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  text-align: center;
-  flex: 1;
-}
-
-.bg-notice-close,
-.bg-notice-head-spacer {
-  width: 30px;
-  height: 30px;
+.bg-notice-caret {
   flex: none;
-}
-
-.bg-notice-close {
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  border: 1px solid var(--bn-border);
-  background: var(--bn-card);
-  color: var(--ink);
-  font-size: 18px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
   line-height: 1;
-  cursor: pointer;
 }
 
-.bg-notice-close:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--bn-border));
+.bg-notice-body {
+  display: grid;
+  gap: 12px;
+  padding: 10px 13px 13px;
+  border-top: 1px solid var(--line);
 }
 
 .bg-notice-section {
   display: grid;
-  gap: 6px;
+  gap: 5px;
 }
 
 .bg-notice-section-head {
@@ -6325,12 +6280,12 @@ html.app-hidden *::after {
 
 .bg-notice-box {
   margin: 0;
-  padding: 11px 13px;
+  padding: 10px 12px;
   max-height: 220px;
   overflow: auto;
-  border-radius: 12px;
-  border: 1px solid var(--bn-border);
-  background: var(--bn-card);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 65%, transparent);
   color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;

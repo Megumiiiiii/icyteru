@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useState } from 'react'
 import type { ParsedBackgroundProcessNotice } from '../shared/bg-notice'
 
 function CopyButton({ text }: { text: string }) {
@@ -27,24 +26,13 @@ function CopyButton({ text }: { text: string }) {
 export function BackgroundProcessNotice({ notice }: { notice: ParsedBackgroundProcessNotice }) {
   const [open, setOpen] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setOpen(false)
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open])
-
   return (
-    <>
+    <div className={`bg-notice-card${notice.ok ? ' ok' : ' err'}${open ? ' open' : ''}`}>
       <button
         type="button"
-        className={notice.ok ? 'bg-notice-pill ok' : 'bg-notice-pill err'}
-        onClick={() => setOpen(true)}
+        className="bg-notice-head"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
         title={notice.status}
       >
         <span className="bg-notice-icon" aria-hidden="true">
@@ -56,61 +44,40 @@ export function BackgroundProcessNotice({ notice }: { notice: ParsedBackgroundPr
         </span>
         <span className="bg-notice-label">Background process</span>
         <span className="bg-notice-summary">{notice.shortStatus}</span>
+        <span className="bg-notice-caret" aria-hidden="true">{open ? '⌃' : '⌄'}</span>
       </button>
 
-      {open && createPortal(
-        <div
-          className="bg-notice-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Background process"
-          onClick={() => setOpen(false)}
-        >
-          <div className="bg-notice-modal" onClick={event => event.stopPropagation()}>
-            <header className="bg-notice-modal-head">
-              <button
-                type="button"
-                className="bg-notice-close"
-                aria-label="Close"
-                onClick={() => setOpen(false)}
-              >
-                ×
-              </button>
-              <h3>Background process</h3>
-              <span className="bg-notice-head-spacer" aria-hidden="true" />
-            </header>
+      {open && (
+        <div className="bg-notice-body">
+          <section className="bg-notice-section">
+            <div className="bg-notice-section-head">
+              <span>Status</span>
+              <CopyButton text={notice.status} />
+            </div>
+            <pre className="bg-notice-box">{notice.status}</pre>
+          </section>
 
+          {notice.command && (
             <section className="bg-notice-section">
               <div className="bg-notice-section-head">
-                <span>Status</span>
-                <CopyButton text={notice.status} />
+                <span>Command</span>
+                <CopyButton text={notice.command} />
               </div>
-              <pre className="bg-notice-box">{notice.status}</pre>
+              <pre className="bg-notice-box">{notice.command}</pre>
             </section>
+          )}
 
-            {notice.command && (
-              <section className="bg-notice-section">
-                <div className="bg-notice-section-head">
-                  <span>Command</span>
-                  <CopyButton text={notice.command} />
-                </div>
-                <pre className="bg-notice-box">{notice.command}</pre>
-              </section>
-            )}
-
-            <section className="bg-notice-section">
-              <div className="bg-notice-section-head">
-                <span>Output</span>
-                {notice.output && <CopyButton text={notice.output} />}
-              </div>
-              <pre className={notice.output ? 'bg-notice-box' : 'bg-notice-box empty'}>
-                {notice.output || '(no output)'}
-              </pre>
-            </section>
-          </div>
-        </div>,
-        document.body
+          <section className="bg-notice-section">
+            <div className="bg-notice-section-head">
+              <span>Output</span>
+              {notice.output && <CopyButton text={notice.output} />}
+            </div>
+            <pre className={notice.output ? 'bg-notice-box' : 'bg-notice-box empty'}>
+              {notice.output || '(no output)'}
+            </pre>
+          </section>
+        </div>
       )}
-    </>
+    </div>
   )
 }
