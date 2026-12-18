@@ -24,6 +24,8 @@ import {
 import { PinIcon } from './PinIcon'
 import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { PreviewPane, extractDesktopPreviewCall } from './PreviewPane'
+import { BackgroundProcessNotice } from './BackgroundProcessNotice'
+import { parseBackgroundProcessNotice } from '../shared/bg-notice'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import {
   getSpokenProgressSettings,
@@ -825,11 +827,9 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     pid?: number
     startedAt?: number
   }> | null>(null)
+  const hasRunningRegistryTask = Boolean(registryTasks?.some(task => task.status === 'running'))
   useEffect(() => {
-    if (!streaming) {
-      setRegistryTasks(null)
-      return
-    }
+    if (snapshot.phase !== 'ready' || hidden) return
     let cancelled = false
     const read = async () => {
       const rows = await window.icyteru.listProcesses?.().catch(() => null)
@@ -848,12 +848,16 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
         : null)
     }
     void read()
-    const timer = window.setInterval(() => void read(), 3000)
+    // Poll fast (3s) while streaming or while any background process is running,
+    // and gently (8s) while idle so running background tasks stay visible even when
+    // the agent is waiting between turns.
+    const intervalMs = streaming || hasRunningRegistryTask ? 3000 : 8000
+    const timer = window.setInterval(() => void read(), intervalMs)
     return () => {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [streaming])
+  }, [snapshot.phase, snapshot.activeProfile, snapshot.activeSessionId, hidden, streaming, hasRunningRegistryTask])
   // When the current turn began, so the registry's retained (finished) processes can be told
   // apart from the ones this turn actually spawned.
   const turnStartedAtRef = useRef<number | null>(null)
@@ -863,21 +867,20 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   }, [streaming])
 
   const bgTasks = useMemo(() => {
-    if (!streaming) return []
     if (registryTasks) {
-      // The registry keeps finished records, so a dead server from an earlier chat kept
-      // reappearing as a live task. Show a run while it is working, and a finished one only
-      // if this turn started it — older records belong to the transcript, not this card.
+      // Always show currently running background processes even when the agent is idle
+      // between turns; show finished ones only if the active turn spawned them.
       const turnStart = turnStartedAtRef.current
       const seen = new Set<string>()
       return registryTasks.filter(task => {
         if (seen.has(task.id)) return false
         if (task.status === 'running') { seen.add(task.id); return true }
-        if (turnStart === null || (task.startedAt ?? 0) < turnStart - 5000) return false
+        if (!streaming || turnStart === null || (task.startedAt ?? 0) < turnStart - 5000) return false
         seen.add(task.id)
         return true
       })
     }
+    if (!streaming) return []
     const lastUser = snapshot.transcript.messages.map(m => m.role).lastIndexOf('user')
     const turnTools = snapshot.transcript.messages.slice(lastUser + 1).flatMap(m => m.tools)
     return extractBackgroundTasks(turnTools)
@@ -2698,6 +2701,20 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
           const hasAttach = media.attachments.length > 0 || (message.attachments && message.attachments.length > 0)
           const userTime = formatBubbleTime(message.timestamp)
           if (!media.text.trim() && !hasAttach && !message.error) return null
+          const bgNotice = !hasAttach ? parseBackgroundProcessNotice(media.text) : null
+          if (bgNotice) {
+            return (
+              <Fragment key={message.id}>
+                {showDay && day && (
+                  <div className="date-divider" role="separator"><span>{day.label}</span></div>
+                )}
+                <div className="bg-notice-wrap">
+                  <BackgroundProcessNotice notice={bgNotice} />
+                </div>
+                {message.error && <p className="inline-error standalone-error">{message.error}</p>}
+              </Fragment>
+            )
+          }
           return (
             <Fragment key={message.id}>
               {showDay && day && (
