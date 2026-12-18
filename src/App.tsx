@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
@@ -10,7 +10,7 @@ import { isTerminalSubagentStatus } from '../shared/protocol'
 import { Avatar } from './Avatar'
 import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
-import type { InboxItem } from './InboxScreen'
+import type { InboxItem, InboxSource } from './InboxScreen'
 import { applyCustomThemeOverrides, CUSTOM_THEME_EVENT, getCustomTheme, resolveCustomBaseTheme, type CustomThemeConfig } from './customTheme'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
@@ -55,19 +55,64 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const [inboxOpen, setInboxOpen] = useState(false)
   const [phaetonOpen, setPhaetonOpen] = useState(false)
   const [phaetonOnline, setPhaetonOnline] = useState(0)
-  const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
-  const [inboxUnread, setInboxUnread] = useState(0)
+  const [routineInboxItems, setRoutineInboxItems] = useState<InboxItem[]>([])
   const [inboxLoading, setInboxLoading] = useState(false)
   const [inboxError, setInboxError] = useState('')
+  const [socialReadMap, setSocialReadMap] = useState<Record<string, number>>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('icyteru-inbox-read-v1') || '{}')
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, number> : {}
+    } catch {
+      return {}
+    }
+  })
+
+  const saveSocialReadMap = useCallback((updater: (prev: Record<string, number>) => Record<string, number>) => {
+    setSocialReadMap(prev => {
+      const next = updater(prev)
+      if (next === prev) return prev
+      try {
+        localStorage.setItem('icyteru-inbox-read-v1', JSON.stringify(next))
+      } catch {
+        // Ignore storage quota errors.
+      }
+      return next
+    })
+  }, [])
+
+  // Seed existing Telegram/Discord sessions on first sight so old history doesn't
+  // flood the badge; only newer incoming messages (`updatedAt > watermark`) light up unread.
+  useEffect(() => {
+    if (!snapshot.sessions.length) return
+    saveSocialReadMap(prev => {
+      let changed = false
+      let next = prev
+      for (const session of snapshot.sessions) {
+        const src = (session.source || '').trim().toLowerCase()
+        if (src !== 'telegram' && src !== 'discord') continue
+        const key = `${snapshot.activeGatewayId}:${snapshot.activeProfile}:${session.id}`
+        const ts = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt) ? session.updatedAt : 0
+        if (!(key in next)) {
+          if (!changed) { next = { ...prev }; changed = true }
+          next[key] = ts
+        } else if (session.id === snapshot.activeSessionId && ts > (next[key] ?? 0)) {
+          if (!changed) { next = { ...prev }; changed = true }
+          next[key] = ts
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [snapshot.sessions, snapshot.activeGatewayId, snapshot.activeProfile, snapshot.activeSessionId, saveSocialReadMap])
 
   const refreshInbox = useCallback(async () => {
-    if (!window.icyteru.listInbox) return
     setInboxLoading(true)
     setInboxError('')
     try {
-      const res = await window.icyteru.listInbox(200)
-      setInboxItems(res.items)
-      setInboxUnread(res.unreadCount)
+      const [inboxRes] = await Promise.all([
+        window.icyteru.listInbox ? window.icyteru.listInbox(200) : Promise.resolve({ items: [], unreadCount: 0 }),
+        window.icyteru.refreshSessions().catch(() => undefined)
+      ])
+      setRoutineInboxItems(inboxRes.items.map(item => ({ ...item, source: 'routine' as const })))
     } catch (err) {
       setInboxError(err instanceof Error ? err.message : 'Could not load inbox.')
     } finally {
@@ -80,17 +125,53 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
     void refreshInbox()
   }, [snapshot.phase, snapshot.activeProfile, refreshInbox])
 
-  const handleMarkInboxRead = useCallback(async (sessionId: string, read: boolean) => {
-    setInboxItems(prev => {
-      const next = prev.map(item => (item.session_id === sessionId ? { ...item, unread: !read } : item))
-      setInboxUnread(next.filter(item => item.unread).length)
-      return next
-    })
-    await window.icyteru.markInboxRead?.(sessionId, read)
-  }, [])
+  const inboxItems = useMemo<InboxItem[]>(() => {
+    const merged: InboxItem[] = []
+    const seen = new Set<string>()
+    for (const item of routineInboxItems) {
+      seen.add(item.session_id)
+      merged.push({ ...item, source: 'routine' })
+    }
+    for (const session of snapshot.sessions) {
+      const rawSrc = (session.source || '').trim().toLowerCase()
+      if (rawSrc !== 'telegram' && rawSrc !== 'discord') continue
+      if (seen.has(session.id)) continue
+      seen.add(session.id)
+      const source: InboxSource = rawSrc === 'telegram' ? 'telegram' : 'discord'
+      const ts = typeof session.updatedAt === 'number' && Number.isFinite(session.updatedAt) ? session.updatedAt : 0
+      const key = `${snapshot.activeGatewayId}:${snapshot.activeProfile}:${session.id}`
+      const readAt = key in socialReadMap ? socialReadMap[key] : ts
+      const unread = ts > readAt
+      merged.push({
+        session_id: session.id,
+        job_id: source,
+        job_name: session.title || (source === 'telegram' ? 'Telegram chat' : 'Discord chat'),
+        delivered_at: ts,
+        preview: session.preview || '',
+        unread,
+        running: Boolean(session.running),
+        source
+      })
+    }
+    return merged.sort((a, b) => (b.delivered_at || 0) - (a.delivered_at || 0))
+  }, [routineInboxItems, snapshot.sessions, snapshot.activeGatewayId, snapshot.activeProfile, socialReadMap])
+
+  const inboxUnread = useMemo(() => inboxItems.filter(item => item.unread).length, [inboxItems])
+
+  const handleMarkInboxRead = useCallback(async (sessionId: string, read: boolean, source: InboxSource = 'routine') => {
+    if (source === 'routine') {
+      setRoutineInboxItems(prev => prev.map(item => (item.session_id === sessionId ? { ...item, unread: !read } : item)))
+      await window.icyteru.markInboxRead?.(sessionId, read)
+      return
+    }
+    const session = snapshot.sessions.find(s => s.id === sessionId)
+    const ts = typeof session?.updatedAt === 'number' && Number.isFinite(session.updatedAt) ? session.updatedAt : Math.floor(Date.now() / 1000)
+    const key = `${snapshot.activeGatewayId}:${snapshot.activeProfile}:${sessionId}`
+    saveSocialReadMap(prev => ({ ...prev, [key]: read ? ts : 0 }))
+  }, [snapshot.sessions, snapshot.activeGatewayId, snapshot.activeProfile, saveSocialReadMap])
 
   const handleOpenInboxItem = useCallback((item: InboxItem) => {
-    if (item.unread) void handleMarkInboxRead(item.session_id, true)
+    if (item.unread) void handleMarkInboxRead(item.session_id, true, item.source || 'routine')
     setInboxOpen(false)
     setHomeOpen(false)
     setWikiOpen(false)
@@ -571,7 +652,7 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
                   error={inboxError}
                   onRefresh={() => void refreshInbox()}
                   onOpenItem={handleOpenInboxItem}
-                  onMarkRead={(sid, read) => void handleMarkInboxRead(sid, read)}
+                  onMarkRead={(sid, read, src) => void handleMarkInboxRead(sid, read, src)}
                   onBack={() => setInboxOpen(false)}
                 />
               )}
