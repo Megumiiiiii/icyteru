@@ -689,7 +689,8 @@ export async function installTauriHost(): Promise<void> {
       invoke<Array<{ name: string; mime: string; base64?: string; error?: string }>>('take_pending_files'),
     getExplorerContextMenu: () => invoke<boolean>('get_explorer_context_menu'),
     setExplorerContextMenu: (enabled: boolean) => invoke<boolean>('set_explorer_context_menu', { enabled }),
-    handsStart: (url: string, token: string) => invoke<string>('hands_start', { url, token }),
+    handsStart: (url: string, token: string, readOnly = false) =>
+      invoke<string>('hands_start', { url, token, readOnly }),
     handsStop: () => invoke<string>('hands_stop'),
     handsStatus: () => invoke<{ running: boolean; lines: string[] }>('hands_status'),
     setBackground: async (mode: BackdropMode, image: string) => {

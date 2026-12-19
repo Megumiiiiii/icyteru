@@ -1515,6 +1515,7 @@ function HandsButton() {
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState(() => localStorage.getItem('icyteru-hands-url') || '')
   const [token, setToken] = useState(() => localStorage.getItem('icyteru-hands-token') || '')
+  const [readOnly, setReadOnly] = useState(() => localStorage.getItem('icyteru-hands-readonly') === '1')
   const [running, setRunning] = useState(false)
   const [lines, setLines] = useState<string[]>([])
   const [note, setNote] = useState('')
@@ -1545,9 +1546,10 @@ function HandsButton() {
     if (!target || !secret) { setNote('URL dan token wajib diisi.'); return }
     localStorage.setItem('icyteru-hands-url', target)
     localStorage.setItem('icyteru-hands-token', secret)
+    localStorage.setItem('icyteru-hands-readonly', readOnly ? '1' : '0')
     try {
-      const result = await window.icyteru.handsStart?.(target, secret)
-      setNote(result === 'already running' ? 'Node sudah berjalan.' : 'Node dimulai.')
+      const result = await window.icyteru.handsStart?.(target, secret, readOnly)
+      setNote(result === 'already running' ? 'Node sudah berjalan.' : readOnly ? 'Node dimulai (read-only).' : 'Node dimulai.')
       setRunning(true)
     } catch (error) {
       setNote(handsError(error, 'Gagal memulai node.'))
@@ -1591,6 +1593,22 @@ function HandsButton() {
           <label>
             Token
             <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="relay token" autoComplete="off" />
+          </label>
+          <label className="hands-toggle">
+            <input
+              type="checkbox"
+              checked={readOnly}
+              disabled={running}
+              onChange={event => {
+                const next = event.target.checked
+                setReadOnly(next)
+                localStorage.setItem('icyteru-hands-readonly', next ? '1' : '0')
+              }}
+            />
+            <span>
+              <strong>Read-only mode</strong>
+              <small>Hanya baca/inspeksi; blokir klik, ketik, shell, dan tulis file.</small>
+            </span>
           </label>
           <div className="hands-actions">
             <button className="solid tiny" type="button" onClick={() => void start()} disabled={running}>Connect</button>

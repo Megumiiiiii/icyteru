@@ -36,7 +36,7 @@ declare global {
       deleteQueued: (id: string) => Promise<void>
       editQueued?: (id: string, text: string) => Promise<void>
       sendQueuedNow?: (id: string) => Promise<string | null>
-      handsStart?: (url: string, token: string) => Promise<string>
+      handsStart?: (url: string, token: string, readOnly?: boolean) => Promise<string>
       handsStop?: () => Promise<string>
       handsStatus?: () => Promise<{ running: boolean; lines: string[] }>
       mediaUrl: (path: string) => Promise<string>

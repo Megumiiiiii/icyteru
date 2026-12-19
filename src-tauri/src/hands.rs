@@ -129,7 +129,9 @@ pub async fn hands_start(
     state: State<'_, Hands>,
     url: String,
     token: String,
+    read_only: Option<bool>,
 ) -> Result<String, String> {
+    let read_only = read_only.unwrap_or(false);
     let url = url.trim().to_string();
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
         return Err("Relay URL must start with ws:// or wss://".into());
@@ -154,7 +156,10 @@ pub async fn hands_start(
     let (python, prefix) = python_command().ok_or_else(|| {
         "Python 3 was not found. Install it (python.org) and run pip install -r requirements.txt in the hands folder.".to_string()
     })?;
-    push(&state.log, format!("[icyteru] starting {NODE_NAME} via {python}…"));
+    push(&state.log, format!(
+        "[icyteru] starting {NODE_NAME} via {python}{}…",
+        if read_only { " (read-only)" } else { "" }
+    ));
     let mut command = Command::new(&python);
     command
         .args(&prefix)
@@ -168,6 +173,9 @@ pub async fn hands_start(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if read_only {
+        command.arg("--read-only");
+    }
     hide_console(&mut command);
     let mut child = command
         .spawn()
