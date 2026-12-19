@@ -528,8 +528,11 @@ function handleKeyDown(event: KeyboardEvent): void {
   if (now - lastKeySoundAt < minGap) return
 
   if (isInsideWiki(event.target)) {
-    lastKeySoundAt = now
-    playBookSound(event.key === 'Enter' ? 'page-turn' : 'paper-tick')
+    const key = event.key
+    if (key === 'Enter' || key === 'Backspace' || key === 'Delete' || key.length === 1) {
+      lastKeySoundAt = now
+      playBookSound(key === 'Enter' ? 'page-turn' : 'paper-tick')
+    }
     return
   }
 
