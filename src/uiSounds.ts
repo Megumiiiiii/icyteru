@@ -369,6 +369,154 @@ function classifyClickSound(el: Element): { id: UiSoundId; gain?: number; pitchJ
   return { id: 'default-select', gain: 0.9, pitchJitter: 0.02 }
 }
 
+type BookSoundKind = 'open' | 'close' | 'page-turn' | 'page-rustle' | 'paper-tick'
+
+let noiseBuffer: AudioBuffer | null = null
+
+function getPaperNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) return noiseBuffer
+  const len = Math.floor(ctx.sampleRate * 0.45)
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate)
+  const data = buf.getChannelData(0)
+  // Soft pink-ish filtered noise for organic paper grain
+  let b0 = 0
+  let b1 = 0
+  let b2 = 0
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1
+    b0 = 0.997 * b0 + white * 0.029
+    b1 = 0.985 * b1 + white * 0.032
+    b2 = 0.950 * b2 + white * 0.048
+    data[i] = (b0 + b1 + b2 + white * 0.14) * 0.55
+  }
+  noiseBuffer = buf
+  return buf
+}
+
+export function playBookSound(kind: BookSoundKind): void {
+  const settings = getUiSoundsSettings()
+  if (!settings.enabled || settings.volume <= 0) return
+  const ctx = ensureAudioContext()
+  if (!ctx || !masterGain) return
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {})
+  }
+
+  const now = ctx.currentTime
+  const jitter = 0.94 + Math.random() * 0.12
+
+  if (kind === 'open' || kind === 'close') {
+    const isOpen = kind === 'open'
+    // 1. Warm hardcover thud
+    const osc = ctx.createOscillator()
+    const oscGain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime((isOpen ? 108 : 92) * jitter, now)
+    osc.frequency.exponentialRampToValueAtTime(isOpen ? 44 : 34, now + (isOpen ? 0.11 : 0.13))
+    oscGain.gain.setValueAtTime(0.001, now)
+    oscGain.gain.linearRampToValueAtTime(isOpen ? 0.34 : 0.42, now + 0.012)
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + (isOpen ? 0.14 : 0.16))
+    osc.connect(oscGain)
+    oscGain.connect(masterGain)
+    osc.start(now)
+    osc.stop(now + 0.18)
+
+    // 2. Layered paper fan swoosh
+    const src = ctx.createBufferSource()
+    src.buffer = getPaperNoiseBuffer(ctx)
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.Q.value = 1.15
+    bp.frequency.setValueAtTime((isOpen ? 750 : 2300) * jitter, now + 0.015)
+    bp.frequency.exponentialRampToValueAtTime((isOpen ? 2600 : 620) * jitter, now + (isOpen ? 0.24 : 0.17))
+
+    const nGain = ctx.createGain()
+    nGain.gain.setValueAtTime(0.001, now + 0.01)
+    nGain.gain.linearRampToValueAtTime(isOpen ? 0.48 : 0.38, now + (isOpen ? 0.08 : 0.045))
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + (isOpen ? 0.28 : 0.19))
+
+    src.connect(bp)
+    bp.connect(nGain)
+    nGain.connect(masterGain)
+    src.start(now + 0.01)
+    src.stop(now + 0.30)
+    return
+  }
+
+  if (kind === 'page-turn') {
+    const src = ctx.createBufferSource()
+    src.buffer = getPaperNoiseBuffer(ctx)
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.Q.value = 1.4
+    bp.frequency.setValueAtTime(1150 * jitter, now)
+    bp.frequency.exponentialRampToValueAtTime(3200 * jitter, now + 0.07)
+    bp.frequency.exponentialRampToValueAtTime(1400 * jitter, now + 0.17)
+
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.linearRampToValueAtTime(0.46, now + 0.032)
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.095)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18)
+
+    src.connect(bp)
+    bp.connect(gain)
+    gain.connect(masterGain)
+    src.start(now)
+    src.stop(now + 0.19)
+    return
+  }
+
+  if (kind === 'page-rustle') {
+    const src = ctx.createBufferSource()
+    src.buffer = getPaperNoiseBuffer(ctx)
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.Q.value = 2.0
+    bp.frequency.setValueAtTime(2400 * jitter, now)
+
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.015)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06)
+
+    src.connect(bp)
+    bp.connect(gain)
+    gain.connect(masterGain)
+    src.start(now)
+    src.stop(now + 0.065)
+    return
+  }
+
+  // 'paper-tick': subtle pencil/paper tap while searching inside Memory Wiki
+  const src = ctx.createBufferSource()
+  src.buffer = getPaperNoiseBuffer(ctx)
+  const bp = ctx.createBiquadFilter()
+  bp.type = 'bandpass'
+  bp.Q.value = 2.6
+  bp.frequency.setValueAtTime(1650 * jitter, now)
+
+  const gain = ctx.createGain()
+  gain.gain.setValueAtTime(0.001, now)
+  gain.gain.linearRampToValueAtTime(0.22, now + 0.006)
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036)
+
+  src.connect(bp)
+  bp.connect(gain)
+  gain.connect(masterGain)
+  src.start(now)
+  src.stop(now + 0.04)
+}
+
+function isWikiToggleButton(el: Element): boolean {
+  const label = (el.getAttribute('aria-label') || el.getAttribute('title') || '').toLowerCase()
+  return label === 'memory wiki'
+}
+
+function isInsideWiki(el: Element | EventTarget | null): boolean {
+  return el instanceof Element && Boolean(el.closest('.wiki-stage, [data-sound-scope="wiki"]'))
+}
+
 function handleKeyDown(event: KeyboardEvent): void {
   const settings = getUiSoundsSettings()
   if (!settings.enabled || !settings.typing) return
@@ -378,6 +526,12 @@ function handleKeyDown(event: KeyboardEvent): void {
   const now = performance.now()
   const minGap = event.repeat ? 45 : 14
   if (now - lastKeySoundAt < minGap) return
+
+  if (isInsideWiki(event.target)) {
+    lastKeySoundAt = now
+    playBookSound(event.key === 'Enter' ? 'page-turn' : 'paper-tick')
+    return
+  }
 
   const key = event.key
   if (key === 'Backspace' || key === 'Delete') {
@@ -417,6 +571,20 @@ function handlePointerDown(event: PointerEvent): void {
   // Don't double-fire click sound on range sliders or text inputs
   if (target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'range') return
 
+  // Dedicated book sounds for Memory Wiki toggle & all interactions inside the Wiki book
+  if (isWikiToggleButton(target)) {
+    const currentlyOpen = target.getAttribute('aria-pressed') === 'true'
+    playBookSound(currentlyOpen ? 'close' : 'open')
+    return
+  }
+  if (isInsideWiki(target)) {
+    const cls = typeof target.className === 'string' ? target.className : ''
+    const label = (target.getAttribute('aria-label') || target.getAttribute('title') || '').toLowerCase()
+    const isClose = /\b(close|back)\b/.test(cls) || label.includes('close') || label.includes('back')
+    playBookSound(isClose ? 'close' : 'page-turn')
+    return
+  }
+
   const picked = classifyClickSound(target)
   playUiSound(picked.id, { gain: picked.gain, pitchJitter: picked.pitchJitter })
 }
@@ -439,6 +607,10 @@ function handlePointerOver(event: PointerEvent): void {
   const now = performance.now()
   if (now - lastHoverSoundAt < 55) return
   lastHoverSoundAt = now
+  if (isWikiToggleButton(target) || isInsideWiki(target)) {
+    playBookSound('page-rustle')
+    return
+  }
   playUiSound('default-hover', { gain: 0.38, pitchJitter: 0.025 })
 }
 
