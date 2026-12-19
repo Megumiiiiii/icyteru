@@ -53,6 +53,50 @@ import {
 
 type Appearance = { dim: number; blur: number; light: string | null; dark: string | null }
 type Method = 'password' | 'token'
+type SettingsTab = 'general' | 'appearance' | 'companion' | 'system'
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; hint: string; keywords: string }> = [
+  { id: 'general', label: 'Connection & Models', hint: 'Gateway, defaults', keywords: 'connection gateway url password token login model reasoning fallback default' },
+  { id: 'appearance', label: 'Appearance', hint: 'Theme, layout, fonts', keywords: 'appearance theme dark light liquid galaxy sea sakura custom chat bubble vivid rich plain font zoom text preview memory background wallpaper blur dim sakuga vfx' },
+  { id: 'companion', label: 'Companion & Audio', hint: 'Pet, voice, SFX', keywords: 'companion pet fairy vrm fbx avatar spoken progress tts voice irodori speech ui sound osu lazer click typing chime volume audio' },
+  { id: 'system', label: 'Workspace & System', hint: 'Window, alerts, about', keywords: 'layout title panel window tray close explorer context menu send to workspace terminal ttyd vnc screen background notification approval update version about' },
+]
+
+function SettingsTabIcon({ id }: { id: SettingsTab }) {
+  if (id === 'general') {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+      </svg>
+    )
+  }
+  if (id === 'appearance') {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="13.5" cy="6.5" r="0.8" fill="currentColor" />
+        <circle cx="17.5" cy="10.5" r="0.8" fill="currentColor" />
+        <circle cx="8.5" cy="7.5" r="0.8" fill="currentColor" />
+        <circle cx="6.5" cy="12.5" r="0.8" fill="currentColor" />
+        <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9Z" />
+      </svg>
+    )
+  }
+  if (id === 'companion') {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  )
+}
 
 export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, onLeftTitle }: {
   snapshot: Snapshot
@@ -61,6 +105,18 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   leftTitle: string
   onLeftTitle: (value: string) => void
 }) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general')
+  const [settingsSearch, setSettingsSearch] = useState('')
+  const searchNeedle = settingsSearch.trim().toLowerCase()
+  const filteredTabs = useMemo(
+    () => (searchNeedle
+      ? SETTINGS_TABS.filter(tab => `${tab.label} ${tab.hint} ${tab.keywords}`.toLowerCase().includes(searchNeedle))
+      : SETTINGS_TABS),
+    [searchNeedle]
+  )
+  const visibleTab: SettingsTab = filteredTabs.some(t => t.id === activeTab)
+    ? activeTab
+    : (filteredTabs[0]?.id ?? activeTab)
   const phone = useContext(PhoneNav)
   const [url, setUrl] = useState(snapshot.connection.url)
   const [token, setToken] = useState<string | undefined>(undefined)
@@ -228,9 +284,42 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           <button className="top-action tiny" onClick={() => { phone.setView('chat'); void window.icyteru.showScreen('chat') }} type="button">Back to chat</button>
         </div>
       </header>
-      <div className="settings-body">
-        <section>
-          <h2>Connection</h2>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings categories">
+          <div className="settings-search-wrap">
+            <input
+              type="search"
+              className="settings-search"
+              value={settingsSearch}
+              onChange={event => setSettingsSearch(event.target.value)}
+              placeholder="Find setting…"
+              aria-label="Find a setting"
+            />
+          </div>
+          {filteredTabs.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              className={visibleTab === tab.id ? 'settings-nav-item active' : 'settings-nav-item'}
+              aria-current={visibleTab === tab.id ? 'page' : undefined}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <SettingsTabIcon id={tab.id} />
+              <span className="settings-nav-copy">
+                <strong>{tab.label}</strong>
+                <small>{tab.hint}</small>
+              </span>
+            </button>
+          ))}
+          {filteredTabs.length === 0 && (
+            <p className="hint" style={{ padding: '6px 8px', margin: 0 }}>No matching category.</p>
+          )}
+        </nav>
+        <div className="settings-body">
+          {visibleTab === 'general' && (
+            <>
+              <section>
+                <h2>Connection</h2>
           <label>
             Gateway URL
             <SakugaField value={url} onChange={setUrl} label="Gateway URL" />
@@ -339,19 +428,24 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </div>
           {globalNote && <p className="hint">{globalNote}</p>}
         </section>
-        <div className="settings-row-2">
-          <section>
-            <h2>Layout</h2>
-            <label>
-              Left panel title
-              <input value={leftTitle} onChange={event => onLeftTitle(event.target.value)} placeholder="Agents" spellCheck={false} />
-            </label>
-            <p className="hint">Drag the divider between panels to resize them. Widths and this title are remembered on this device.</p>
-          </section>
-          <WindowCloseCard />
-        </div>
-        <section>
-          <h2>Appearance</h2>
+            </>
+          )}
+          {visibleTab === 'system' && (
+            <div className="settings-row-2">
+              <section>
+                <h2>Layout</h2>
+                <label>
+                  Left panel title
+                  <input value={leftTitle} onChange={event => onLeftTitle(event.target.value)} placeholder="Agents" spellCheck={false} />
+                </label>
+                <p className="hint">Drag the divider between panels to resize them. Widths and this title are remembered on this device.</p>
+              </section>
+              <WindowCloseCard />
+            </div>
+          )}
+          {visibleTab === 'appearance' && (
+            <section>
+              <h2>Appearance</h2>
           <div className="theme-choices theme-grid">
             {THEME_PREFERENCES.filter(theme => theme !== 'custom').map(theme => (
               <button
@@ -705,14 +799,21 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
           </div>
           <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
         </section>
-        <VrmPetCard />
-        <SpokenProgressCard />
-        <UiSoundsCard />
-        <WorkspaceCard />
-        <BackgroundConnectionCard />
-        <div className="settings-row-3">
-          <section>
-            <h2>Notifications</h2>
+          )}
+          {visibleTab === 'companion' && (
+            <>
+              <VrmPetCard />
+              <SpokenProgressCard />
+              <UiSoundsCard />
+            </>
+          )}
+          {visibleTab === 'system' && (
+            <>
+              <WorkspaceCard />
+              <BackgroundConnectionCard />
+              <div className="settings-row-3">
+                <section>
+                  <h2>Notifications</h2>
             <p className="hint">The bell in the Agents panel asks the system for permission. Use this button to check that a native notification reaches this device.</p>
             <div className="row">
               <button
@@ -759,6 +860,9 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
               Icyteru {appVersion()} talks to the Hermes gateway the same way Hermes Desktop does: HTTP <code>/api/status</code> and the <code>/api/ws</code> JSON-RPC chat socket. Models, memory, tools, skills, and chat history stay on your Hermes.
             </p>
           </section>
+        </div>
+            </>
+          )}
         </div>
       </div>
     </main>
