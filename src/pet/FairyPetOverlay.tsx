@@ -27,6 +27,10 @@ varying vec2 vUv;
 
 uniform vec2 uRes;
 uniform float uTime;
+uniform float uBobPhase;
+uniform float uCapePhase;
+uniform float uLegPhase;
+uniform float uAuroraPhase;
 uniform vec2 uGaze;
 uniform float uBlink;
 uniform float uHappy;
@@ -81,14 +85,13 @@ void main() {
   vec2 p = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 2.25;
 
   float t = uTime;
-  float floatSpeed = mix(2.0, 4.2, max(uWork, uJump));
-  float floatAmp = mix(0.045, 0.075, max(uJump, uHappy * 0.5));
-  float bobY = sin(t * floatSpeed) * floatAmp + uVoice * 0.025;
-  float swayX = cos(t * 1.25) * 0.022;
+  float floatAmp = mix(0.042, 0.068, max(uJump, uHappy * 0.5));
+  float bobY = sin(uBobPhase) * floatAmp + uVoice * 0.022;
+  float swayX = cos(uBobPhase * 0.62) * 0.020;
 
   // Body-wide float & gentle lean
   vec2 bp = p - vec2(swayX, bobY);
-  float bodyTilt = sin(t * 1.35) * 0.04 - uWork * 0.11 + uSad * 0.09;
+  float bodyTilt = sin(uBobPhase * 0.65) * 0.036 - uWork * 0.09 + uSad * 0.09;
   bp = rot2(bp, bodyTilt);
 
   // --- Head (tilts slightly with gaze / thinking / happy) ---
@@ -123,23 +126,41 @@ void main() {
   dTorso = smin(dTorso, dHem, 0.08);
 
   // --- Flowing Starry Cape (behind body, gently waving) ---
-  float capeSway = sin(t * (2.3 + uWork * 2.5) - bp.y * 3.0) * (0.045 + uWork * 0.035);
+  float capeSway = sin(uCapePhase - bp.y * 3.0) * (0.042 + uWork * 0.028);
   vec2 cp = bp - vec2(capeSway, -0.22);
   float dCapeL = sdCapsule(cp, vec2(-0.11, 0.24), vec2(-0.34, -0.30), 0.105);
   float dCapeR = sdCapsule(cp, vec2(0.11, 0.24), vec2(0.34, -0.30), 0.105);
   float dCapeMid = sdEllipse(cp - vec2(0.0, -0.10), vec2(0.29, 0.30));
   float dCape = smin(dCapeMid, min(dCapeL, dCapeR), 0.10);
 
+  // --- Luminous Starlight Wings (unfurl smoothly in Working mode like a Visi form-shift) ---
+  float wingScale = smoothstep(0.02, 0.95, uWork);
+  float wingFlap = sin(uBobPhase * 1.8) * 0.14 * wingScale;
+  vec2 wpL = rot2(bp - vec2(-0.18, 0.02), 0.35 + wingFlap);
+  vec2 wpR = rot2(bp - vec2(0.18, 0.02), -0.35 - wingFlap);
+  float wRad = max(0.001, wingScale);
+  float dWingL = smin(
+    sdEllipse(wpL - vec2(-0.22 * wRad, 0.08 * wRad), vec2(0.22 * wRad, 0.11 * wRad)),
+    sdEllipse(wpL - vec2(-0.16 * wRad, -0.07 * wRad), vec2(0.15 * wRad, 0.075 * wRad)),
+    0.05
+  );
+  float dWingR = smin(
+    sdEllipse(wpR - vec2(0.22 * wRad, 0.08 * wRad), vec2(0.22 * wRad, 0.11 * wRad)),
+    sdEllipse(wpR - vec2(0.16 * wRad, -0.07 * wRad), vec2(0.15 * wRad, 0.075 * wRad)),
+    0.05
+  );
+  float dWings = min(dWingL, dWingR);
+
   // --- Floating Chibi Arms ---
   vec2 shL = vec2(-0.16, -0.02);
   vec2 shR = vec2(0.16, -0.02);
 
-  float armAngL = -0.75 + sin(t * 2.2) * 0.14 + uJump * 1.95 - uWork * 0.35;
-  float armAngR = 0.75 - sin(t * 2.2 + 0.7) * 0.14
-    - uWave * (1.75 + sin(t * 11.5) * 0.35)
+  float armAngL = -0.75 + sin(uBobPhase * 1.1) * 0.12 + uJump * 1.95 + uWork * 0.55;
+  float armAngR = 0.75 - sin(uBobPhase * 1.1 + 0.7) * 0.12
+    - uWave * (1.75 + sin(t * 10.5) * 0.32)
     - uJump * 1.95
     - uThink * 1.35
-    + uWork * 0.35;
+    - uWork * 0.55;
 
   vec2 handL = shL + rot2(vec2(-0.20, -0.08), armAngL);
   vec2 handR = shR + rot2(vec2(0.20, -0.08), armAngR);
@@ -149,10 +170,9 @@ void main() {
   // --- Floating Chibi Legs (dangling & kicking gently in air) ---
   vec2 hipL = vec2(-0.085, -0.32);
   vec2 hipR = vec2(0.085, -0.32);
-  float legSpeed = 2.5 + uWork * 3.2 + uJump * 3.0;
-  float legAmp = 0.16 + uWork * 0.12 + uJump * 0.14;
-  float legAngL = 0.10 + sin(t * legSpeed) * legAmp;
-  float legAngR = -0.10 + sin(t * legSpeed + 1.5) * legAmp;
+  float legAmp = 0.15 + uWork * 0.08 + uJump * 0.12;
+  float legAngL = 0.10 + sin(uLegPhase) * legAmp;
+  float legAngR = -0.10 + sin(uLegPhase + 1.5) * legAmp;
   vec2 footL = hipL + rot2(vec2(-0.03, -0.28), legAngL);
   vec2 footR = hipR + rot2(vec2(0.03, -0.28), legAngR);
   float dLegL = sdCapsule(bp, hipL, footL, 0.058);
@@ -166,21 +186,27 @@ void main() {
   float dChar = smin(dHead, dBody, 0.045);
 
   // --- Aurora Nebula Palette (Visi-style glowing cobalt / sky / mint, shifts with mood) ---
-  float f1 = auroraField(bp + vec2(0.0, 0.2), t * (0.85 + uWork * 0.7));
-  float f2 = auroraField(bp * 1.45 - vec2(1.2, -0.6), -t * (0.65 + uWork * 0.5));
+  float f1 = auroraField(bp + vec2(0.0, 0.2), uAuroraPhase);
+  float f2 = auroraField(bp * 1.45 - vec2(1.2, -0.6), -uAuroraPhase * 0.78);
 
   vec3 colIndigo = vec3(0.32, 0.36, 0.96);
   vec3 colSky    = vec3(0.36, 0.74, 1.00);
   vec3 colMint   = vec3(0.46, 0.96, 0.84);
 
-  // Mood tint shifts
+  // Mood tint shifts (Working shifts to vibrant electric cyan + emerald + solar-gold)
+  vec3 colWorkA  = vec3(0.10, 0.82, 0.94);
+  vec3 colWorkB  = vec3(0.22, 0.96, 0.68);
+  vec3 colWorkC  = vec3(1.00, 0.82, 0.34);
   vec3 colWarm   = vec3(0.98, 0.62, 0.86);
   vec3 colGold   = vec3(1.00, 0.86, 0.48);
   vec3 colSad    = vec3(0.42, 0.45, 0.68);
 
-  vec3 cA = mix(colIndigo, colWarm, uHappy * 0.65);
-  vec3 cB = mix(colSky, colGold, uHappy * 0.45);
+  vec3 cA = mix(colIndigo, colWorkA, uWork * 0.85);
+  cA = mix(cA, colWarm, uHappy * 0.65);
+  vec3 cB = mix(colSky, colWorkB, uWork * 0.80);
+  cB = mix(cB, colGold, uHappy * 0.45);
   vec3 cC = mix(colMint, colSky, uThink * 0.5);
+  cC = mix(cC, colWorkC, uWork * 0.55);
 
   vec3 aurora = mix(cA, cB, f1);
   aurora = mix(aurora, cC, smoothstep(0.35, 0.85, f2) * 0.68);
@@ -216,9 +242,19 @@ void main() {
   // Ambient outer aura around character
   float outerAura = exp(-max(dChar, 0.0) * 7.5) * (0.24 + uVoice * 0.14 + uHappy * 0.08);
 
-  // Composite layers (back to front): aura -> cape -> body -> halo
+  // Composite layers (back to front): aura -> wings -> cape -> body -> halo -> sparks
   vec3 col = aurora * outerAura;
   float alpha = outerAura;
+
+  if (wingScale > 0.01) {
+    float wingAlpha = (1.0 - smoothstep(-aa * 1.6, aa * 1.6, dWings)) * 0.72 * wingScale;
+    float wingGlow = exp(-max(dWings, 0.0) * 14.0) * 0.42 * wingScale;
+    vec3 wingCol = mix(vec3(0.45, 0.95, 1.0), vec3(1.0, 0.90, 0.52), 0.35 + 0.35 * sin(uAuroraPhase * 1.4));
+    col += wingCol * wingGlow;
+    alpha = max(alpha, wingGlow * 0.65);
+    col = mix(col, wingCol, wingAlpha);
+    alpha = max(alpha, wingAlpha);
+  }
 
   col = mix(col, capeCol, capeAlpha);
   alpha = max(alpha, capeAlpha);
@@ -230,6 +266,15 @@ void main() {
   alpha = max(alpha, haloGlow * 0.7);
   col = mix(col, haloCol, haloAlpha);
   alpha = max(alpha, haloAlpha);
+
+  // Orbiting energy sparks while Working
+  if (uWork > 0.02) {
+    vec2 orb1 = bp - vec2(cos(uBobPhase * 1.2) * 0.50, 0.08 + sin(uBobPhase * 1.2) * 0.24);
+    vec2 orb2 = bp - vec2(cos(uBobPhase * 1.2 + 3.14159) * 0.50, 0.08 + sin(uBobPhase * 1.2 + 3.14159) * 0.24);
+    float spk = (exp(-length(orb1) * 24.0) + exp(-length(orb2) * 24.0)) * uWork;
+    col += vec3(0.75, 1.0, 0.92) * spk;
+    alpha = max(alpha, spk * 0.85);
+  }
 
   // --- Iconic Glowing White Expressive Eyes (Visi style!) ---
   vec2 gazeOff = uGaze * vec2(0.068, 0.048);
@@ -418,6 +463,10 @@ export default function FairyPetOverlay({
     const loc = {
       res: gl.getUniformLocation(prog, 'uRes'),
       time: gl.getUniformLocation(prog, 'uTime'),
+      bobPhase: gl.getUniformLocation(prog, 'uBobPhase'),
+      capePhase: gl.getUniformLocation(prog, 'uCapePhase'),
+      legPhase: gl.getUniformLocation(prog, 'uLegPhase'),
+      auroraPhase: gl.getUniformLocation(prog, 'uAuroraPhase'),
       gaze: gl.getUniformLocation(prog, 'uGaze'),
       blink: gl.getUniformLocation(prog, 'uBlink'),
       happy: gl.getUniformLocation(prog, 'uHappy'),
@@ -430,6 +479,7 @@ export default function FairyPetOverlay({
     }
 
     const smooth = { blink: 0, happy: 0, sad: 0, think: 0, work: 0, wave: 0, jump: 0, voice: 0 }
+    const phase = { bob: 0, cape: 0, leg: 0, aurora: 0 }
     let rafId = 0
     let lastTick = 0
     const start = performance.now()
@@ -438,6 +488,7 @@ export default function FairyPetOverlay({
       rafId = window.requestAnimationFrame(render)
       if (document.hidden) return
       if (now - lastTick < 32) return
+      const dt = lastTick === 0 ? 0.033 : Math.min(0.06, Math.max(0.001, (now - lastTick) / 1000))
       lastTick = now
 
       const dpr = Math.min(2, window.devicePixelRatio || 1)
@@ -482,8 +533,18 @@ export default function FairyPetOverlay({
       smooth.jump += (tJump - smooth.jump) * 0.16
       smooth.voice += (tVoice - smooth.voice) * 0.32
 
+      // Integrate monotonic animation phases so speed changes never cause phase jumps
+      phase.bob += dt * (2.0 + 1.8 * Math.max(smooth.work, smooth.jump))
+      phase.cape += dt * (2.2 + 1.9 * smooth.work)
+      phase.leg += dt * (2.4 + 2.4 * smooth.work + 2.2 * smooth.jump)
+      phase.aurora += dt * (0.85 + 0.75 * smooth.work)
+
       gl.uniform2f(loc.res, pw, ph)
       gl.uniform1f(loc.time, t)
+      gl.uniform1f(loc.bobPhase, phase.bob)
+      gl.uniform1f(loc.capePhase, phase.cape)
+      gl.uniform1f(loc.legPhase, phase.leg)
+      gl.uniform1f(loc.auroraPhase, phase.aurora)
       gl.uniform2f(loc.gaze, gazeRef.current.x, gazeRef.current.y)
       gl.uniform1f(loc.blink, smooth.blink)
       gl.uniform1f(loc.happy, smooth.happy)
