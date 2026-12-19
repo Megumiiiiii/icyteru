@@ -1271,8 +1271,15 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
           <span className="settings-label">Home</span>
         </button>
         <button
-          className="settings-link"
-          onClick={() => { phone.setView('chat'); onCloseHome(); setHiddenOpen(false); void window.icyteru.showScreen('settings') }}
+          className={snapshot.screen === 'settings' ? 'settings-link active' : 'settings-link'}
+          onClick={() => {
+            phone.setView('chat')
+            onCloseHome()
+            setHiddenOpen(false)
+            setIdentityOpen(false)
+            void window.icyteru.closeGroup?.()
+            void window.icyteru.showScreen('settings')
+          }}
           type="button"
           title={updateAvailable ? `Settings · Update ${updateAvailable} available` : 'Settings'}
           aria-label={updateAvailable ? `Settings, update ${updateAvailable} available` : 'Settings'}

@@ -4538,6 +4538,55 @@ function ReasoningMenu({ snapshot, onNotice }: { snapshot: Snapshot; onNotice: (
   )
 }
 
+function SessionGroupIcon({ label }: { label: string }) {
+  const key = label.trim().toLowerCase()
+  if (key.includes('telegram')) {
+    return (
+      <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M21.5 3.5 2.5 11l6.8 2.4L19 6.5l-7.2 8.7 5.5 4.3 4.2-16Z" />
+      </svg>
+    )
+  }
+  if (key.includes('discord')) {
+    return (
+      <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M8.5 7.5c2.2-.8 4.8-.8 7 0l1.8 1.2c1.2 2.4 1.6 5.2 1.2 7.8-1.3 1-2.8 1.6-4.4 2l-.9-1.5c-.8.2-1.6.2-2.4 0l-.9 1.5c-1.6-.4-3.1-1-4.4-2-.4-2.6 0-5.4 1.2-7.8l1.8-1.2Z" />
+        <circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none" />
+        <circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none" />
+      </svg>
+    )
+  }
+  if (key.includes('api') || key.includes('server') || key.includes('cli')) {
+    return (
+      <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <path d="m7.5 9.5 3 2.5-3 2.5" />
+        <path d="M13 14.5h3.5" />
+      </svg>
+    )
+  }
+  if (key.includes('desktop') || key.includes('local') || key.includes('web')) {
+    return (
+      <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="12.5" rx="2" />
+        <path d="M8.5 20h7M12 16.5V20" />
+      </svg>
+    )
+  }
+  if (key.includes('whatsapp') || key.includes('phone') || key.includes('mobile')) {
+    return (
+      <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M20 11.5a8 8 0 0 1-11.8 7L4 20l1.5-4.1A8 8 0 1 1 20 11.5Z" />
+      </svg>
+    )
+  }
+  return (
+    <svg className="session-group-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 6.5A2 2 0 0 1 5.5 4.5h4.2l1.8 2H18.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11Z" />
+    </svg>
+  )
+}
+
 const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setPane, query, setQuery, onNotice, reasoning, onReasoning }: {
   snapshot: Snapshot
   hidden?: boolean
@@ -4798,15 +4847,18 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                     >
                       <span aria-hidden="true">⠿</span>
                     </button>
-                    <span>{label}</span>
+                    <SessionGroupIcon label={label} />
+                    <span className="session-group-name">{label}</span>
                     {groupRunning && (
                       <span className="dot session-group-dot" title="Active session in this group" aria-label="Active session in this group" />
                     )}
                     <span className="session-group-count">{group.length}</span>
                     <i aria-hidden="true">›</i>
                   </div>
-                  {open && group.map(session => (
-                    <div className={session.id === snapshot.activeSessionId ? 'session-row active' : 'session-row'} key={session.id}>
+                  {open && (
+                    <div className="session-group-children">
+                      {group.map(session => (
+                        <div className={session.id === snapshot.activeSessionId ? 'session-row active' : 'session-row'} key={session.id}>
                       {renamingId === session.id ? (
                         <form
                           className="session-rename-form"
@@ -4949,7 +5001,9 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                         </>
                       )}
                     </div>
-                  ))}
+                      ))}
+                    </div>
+                  )}
                 </div>
               )
             })}
