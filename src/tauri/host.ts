@@ -693,6 +693,7 @@ export async function installTauriHost(): Promise<void> {
       invoke<string>('hands_start', { url, token, readOnly }),
     handsStop: () => invoke<string>('hands_stop'),
     handsStatus: () => invoke<{ running: boolean; lines: string[] }>('hands_status'),
+    handsUpdateClient: () => invoke<string>('hands_update_client'),
     setBackground: async (mode: BackdropMode, image: string) => {
       if (mode !== 'light' && mode !== 'dark') throw new Error('Choose light or dark.')
       if (!image) throw new Error('That file was empty.')

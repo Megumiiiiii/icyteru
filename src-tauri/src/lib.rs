@@ -78,6 +78,7 @@ pub fn run() {
             hands::hands_start,
             hands::hands_stop,
             hands::hands_status,
+            hands::hands_update_client,
             sendto::take_pending_files,
             sendto::get_explorer_context_menu,
             sendto::set_explorer_context_menu,

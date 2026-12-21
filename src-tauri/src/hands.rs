@@ -46,9 +46,23 @@ fn read_stream<R: Read + Send + 'static>(stream: R, log: Arc<Mutex<VecDeque<Stri
     });
 }
 
+const HANDS_RAW_BASE: &str =
+    "https://raw.githubusercontent.com/Megumiiiiii/hermes-hands/main/client";
+
+fn override_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join("hands"))
+}
+
 fn script_path(app: &AppHandle) -> Result<PathBuf, String> {
     let name = "hands_node.py";
     let mut candidates = Vec::new();
+    // Prefer an in-app updated copy when both node and helpers are present.
+    if let Some(dir) = override_dir(app) {
+        if dir.join(name).exists() && dir.join("hands_helpers.py").exists() {
+            return Ok(dir.join(name));
+        }
+        candidates.push(dir.join(name));
+    }
     if let Ok(base) = app.path().resource_dir() {
         // Tauri keeps the configured relative path, so both layouts are possible
         // depending on how `bundle.resources` is read.
@@ -108,6 +122,75 @@ fn python_command() -> Option<(String, Vec<String>)> {
         }
     }
     None
+}
+
+#[tauri::command]
+pub async fn hands_update_client(
+    app: AppHandle,
+    state: State<'_, Hands>,
+) -> Result<String, String> {
+    let dir = override_dir(&app)
+        .ok_or_else(|| "Could not resolve local app data directory.".to_string())?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| format!("Could not create hands update directory: {err}"))?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("icyteru-desktop")
+        .build()
+        .map_err(|err| format!("HTTP client error: {err}"))?;
+
+    let files: &[(&str, &str)] = &[
+        ("hands_node.py", "def main"),
+        ("hands_helpers.py", "def make_exec_namespace"),
+        ("requirements.txt", "websockets"),
+    ];
+
+    let mut fetched: Vec<(&str, String)> = Vec::with_capacity(files.len());
+    for (name, marker) in files {
+        let url = format!("{HANDS_RAW_BASE}/{name}");
+        let res = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|err| format!("Failed to fetch {name}: {err}"))?;
+        if !res.status().is_success() {
+            return Err(format!("GitHub returned {} for {name}", res.status()));
+        }
+        let body = res
+            .text()
+            .await
+            .map_err(|err| format!("Failed to read {name}: {err}"))?;
+        if body.trim().is_empty() || !body.contains(marker) {
+            return Err(format!("Downloaded {name} looks invalid; aborting update."));
+        }
+        fetched.push((*name, body));
+    }
+
+    for (name, body) in &fetched {
+        let tmp = dir.join(format!("{name}.tmp"));
+        let dst = dir.join(name);
+        std::fs::write(&tmp, body.as_bytes())
+            .map_err(|err| format!("Failed to write {name}: {err}"))?;
+        std::fs::rename(&tmp, &dst)
+            .map_err(|err| format!("Failed to replace {name}: {err}"))?;
+    }
+
+    let running = state
+        .child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+        .and_then(|child| child.try_wait().ok())
+        .is_some_and(|status| status.is_none());
+
+    let msg = if running {
+        "Updated hermes-hands client. Stop and Connect again to apply.".to_string()
+    } else {
+        "Updated hermes-hands client to latest main.".to_string()
+    };
+    push(&state.log, format!("[icyteru] {msg}"));
+    Ok(msg)
 }
 
 pub fn stop_on_exit(app: &AppHandle) {

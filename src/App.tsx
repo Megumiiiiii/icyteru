@@ -1546,6 +1546,7 @@ function HandsButton() {
   const [token, setToken] = useState(() => localStorage.getItem('icyteru-hands-token') || '')
   const [readOnly, setReadOnly] = useState(() => localStorage.getItem('icyteru-hands-readonly') === '1')
   const [running, setRunning] = useState(false)
+  const [updating, setUpdating] = useState(false)
   const [lines, setLines] = useState<string[]>([])
   const [note, setNote] = useState('')
   useEffect(() => {
@@ -1596,6 +1597,20 @@ function HandsButton() {
     }
   }
 
+  async function updateClient(): Promise<void> {
+    if (!window.icyteru.handsUpdateClient || updating) return
+    setUpdating(true)
+    setNote('Mengambil versi terbaru dari GitHub…')
+    try {
+      const msg = await window.icyteru.handsUpdateClient()
+      setNote(msg)
+    } catch (error) {
+      setNote(handsError(error, 'Gagal update client.'))
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   return (
     <>
       <button
@@ -1640,8 +1655,13 @@ function HandsButton() {
             </span>
           </label>
           <div className="hands-actions">
-            <button className="solid tiny" type="button" onClick={() => void start()} disabled={running}>Connect</button>
+            <button className="solid tiny" type="button" onClick={() => void start()} disabled={running || updating}>Connect</button>
             <button className="ghost tiny" type="button" onClick={() => void stop()} disabled={!running}>Stop</button>
+            {typeof window.icyteru.handsUpdateClient === 'function' && (
+              <button className="ghost tiny" type="button" onClick={() => void updateClient()} disabled={updating}>
+                {updating ? 'Updating…' : 'Update'}
+              </button>
+            )}
           </div>
           {note && <p className="hint">{note}</p>}
           {lines.length > 0 && <pre className="hands-log">{lines.join('\n')}</pre>}

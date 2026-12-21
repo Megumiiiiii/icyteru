@@ -39,6 +39,7 @@ declare global {
       handsStart?: (url: string, token: string, readOnly?: boolean) => Promise<string>
       handsStop?: () => Promise<string>
       handsStatus?: () => Promise<{ running: boolean; lines: string[] }>
+      handsUpdateClient?: () => Promise<string>
       mediaUrl: (path: string) => Promise<string>
       mediaData: (path: string) => Promise<string>
       synthesizeSpeech?: (text: string, options?: { provider?: string; voiceId?: string; speed?: number; language?: 'original' | 'japanese' }) => Promise<string | null>
