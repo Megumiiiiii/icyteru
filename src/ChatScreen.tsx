@@ -1311,13 +1311,11 @@ useEffect(() => {
         return
       }
     }
-    // Cycle sent prompt history with ArrowUp/ArrowDown when on the first/last line or empty.
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && promptHistory.length > 0) {
-      const target = event.target as HTMLTextAreaElement | null
-      const selStart = typeof target?.selectionStart === 'number' ? target.selectionStart : 0
+    // Cycle sent prompt history with Shift+ArrowUp / Shift+ArrowDown so plain
+    // ArrowUp/ArrowDown remain free for cursor navigation inside the composer.
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && promptHistory.length > 0) {
       const valueNow = draftRef.current
-      const onFirstLine = !valueNow || selStart <= 0 || !valueNow.slice(0, selStart).includes('\n')
-      if (event.key === 'ArrowUp' && (historyIndexRef.current >= 0 || !valueNow.trim() || onFirstLine)) {
+      if (event.key === 'ArrowUp') {
         if (historyIndexRef.current === -1) historyStashRef.current = valueNow
         const nextIdx = Math.min(historyIndexRef.current + 1, promptHistory.length - 1)
         if (nextIdx !== historyIndexRef.current) {
