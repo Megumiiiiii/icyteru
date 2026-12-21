@@ -647,17 +647,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
     window.addEventListener(NEXT_PROMPT_EVENT, sync)
     return () => window.removeEventListener(NEXT_PROMPT_EVENT, sync)
   }, [])
-  const lastAssistantText = useMemo(() => {
-    for (let i = snapshot.transcript.messages.length - 1; i >= 0; i -= 1) {
-      const m = snapshot.transcript.messages[i]
-      if (m.role === 'assistant' && m.text.trim()) return m.text
-    }
-    return ''
-  }, [snapshot.transcript.messages])
-  const nextPromptSuggestion = useMemo(() => {
-    if (!nextPromptOn || streaming || snapshot.phase !== 'ready' || draft.trim()) return ''
-    return suggestNextPrompt(lastAssistantText)
-  }, [nextPromptOn, streaming, snapshot.phase, draft, lastAssistantText])
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -812,6 +801,17 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   // the authoritative transcript state controls Stop/steer/queue behavior.
   const hasLiveSubagent = snapshot.subagents.some(item => !isTerminalSubagentStatus(item.status))
   const { turnRunning: streaming } = chatActivityState(snapshot.transcript.streaming, hasLiveSubagent)
+  const lastAssistantText = useMemo(() => {
+    for (let i = snapshot.transcript.messages.length - 1; i >= 0; i -= 1) {
+      const m = snapshot.transcript.messages[i]
+      if (m.role === 'assistant' && m.text.trim()) return m.text
+    }
+    return ''
+  }, [snapshot.transcript.messages])
+  const nextPromptSuggestion = useMemo(() => {
+    if (!nextPromptOn || streaming || snapshot.phase !== 'ready' || hasDraft) return ''
+    return suggestNextPrompt(lastAssistantText)
+  }, [nextPromptOn, streaming, snapshot.phase, hasDraft, lastAssistantText])
   const desktopPreview = useMemo(() => previewTargetFrom(snapshot.transcript.messages), [snapshot.transcript.messages])
   const [dismissedPreview, setDismissedPreview] = useState('')
   const showDesktopPreview = Boolean(desktopPreview && dismissedPreview !== desktopPreview.id)
