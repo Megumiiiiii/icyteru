@@ -60,7 +60,7 @@ let publishTimer: ReturnType<typeof setTimeout> | null = null
 let publishPending = false
 const listeners = new Set<(snapshot: Snapshot) => void>()
 
-const RECONNECT_DELAYS_MS = [2000, 4000, 8000, 15000, 30000]
+const RECONNECT_DELAYS_MS = [750, 1500, 2500, 4000, 6000, 10000]
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempt = 0
 

@@ -62,7 +62,7 @@ const BACKDROP_KEY = 'icyteru-backdrop'
 const BG_CONNECTION_KEY = 'icyteru-android-bg-connection'
 const DB_NAME = 'icyteru'
 const STORE = 'backgrounds'
-const RECONNECT_DELAYS_MS = [2000, 4000, 8000, 15000, 30000]
+const RECONNECT_DELAYS_MS = [750, 1500, 2500, 4000, 6000, 10000]
 
 let saved: SavedConnection = loadConnection()
 let screen: AppScreen = saved.url ? 'chat' : 'connect'
