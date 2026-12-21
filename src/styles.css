@@ -4466,6 +4466,50 @@ html[data-theme="sea"] .history-tools .ghost:active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pane-switch.pane-switch-main {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 42px;
+}
+.pane-switch button.pane-switch-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  position: relative;
+}
+.pane-sub-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, var(--surface));
+}
+.pane-sub-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease, background 120ms ease;
+}
+.pane-sub-switch button:hover {
+  color: var(--ink);
+}
+.pane-sub-switch button.on {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
 
 .workspace-pane {
   display: flex;

@@ -4831,18 +4831,61 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     else next.add(label)
     return next
   })
+  const toolPaneActive = pane === 'preview' || pane === 'screen' || pane === 'terminal'
+  const lastToolPane = useRef<'preview' | 'screen' | 'terminal'>('preview')
+  if (toolPaneActive) lastToolPane.current = pane
   return (
     <aside className="details">
       <button className="top-action tiny phone-only back-link" type="button" onClick={() => phone.setView('chat')}>Back to chat</button>
-      <div className="pane-switch">
+      <div className="pane-switch pane-switch-main">
         <button className={pane === 'history' ? 'on' : ''} type="button" onClick={() => setPane('history')}>History</button>
         <button className={pane === 'profile' ? 'on' : ''} type="button" onClick={() => setPane('profile')}>Profile</button>
-        <button className={pane === 'preview' ? 'on' : ''} type="button" onClick={() => setPane('preview')}>
-          Preview{snapshot.desktopPreview ? <span className="pane-switch-dot" aria-hidden="true" /> : null}
+        <button
+          className={toolPaneActive ? 'pane-switch-icon-btn on' : 'pane-switch-icon-btn'}
+          type="button"
+          title="Preview / Screen / Terminal"
+          aria-label="Preview, Screen, and Terminal"
+          aria-pressed={toolPaneActive}
+          onClick={() => setPane(toolPaneActive ? pane : lastToolPane.current)}
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="12.5" rx="2" />
+            <path d="M8.5 20h7M12 16.5V20" />
+          </svg>
+          {snapshot.desktopPreview ? <span className="pane-switch-dot" aria-hidden="true" /> : null}
         </button>
-        <button className={pane === 'screen' ? 'on' : ''} type="button" onClick={() => setPane('screen')}>Screen</button>
-        <button className={pane === 'terminal' ? 'on' : ''} type="button" onClick={() => setPane('terminal')}>Terminal</button>
       </div>
+      {toolPaneActive && (
+        <div className="pane-sub-switch" role="tablist" aria-label="Workspace view">
+          <button
+            className={pane === 'preview' ? 'on' : ''}
+            type="button"
+            role="tab"
+            aria-selected={pane === 'preview'}
+            onClick={() => setPane('preview')}
+          >
+            Preview{snapshot.desktopPreview ? <span className="pane-switch-dot" aria-hidden="true" /> : null}
+          </button>
+          <button
+            className={pane === 'screen' ? 'on' : ''}
+            type="button"
+            role="tab"
+            aria-selected={pane === 'screen'}
+            onClick={() => setPane('screen')}
+          >
+            Screen
+          </button>
+          <button
+            className={pane === 'terminal' ? 'on' : ''}
+            type="button"
+            role="tab"
+            aria-selected={pane === 'terminal'}
+            onClick={() => setPane('terminal')}
+          >
+            Terminal
+          </button>
+        </div>
+      )}
       {pane === 'preview' ? (
         <PreviewPane snapshot={snapshot} />
       ) : pane === 'screen' || pane === 'terminal' ? (
