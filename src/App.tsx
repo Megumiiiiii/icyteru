@@ -728,19 +728,21 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
         )}
       {crashNotice && (
         <div className="crash-recovery-toast" role="status" aria-live="polite">
-          <span>
-            <strong>Recovered from an unexpected close.</strong>
-            {crashNotice.detail ? ` (${crashNotice.detail})` : ' Your session history is intact.'}
+          <span className="crash-recovery-dot" aria-hidden="true" />
+          <span className="crash-recovery-copy">
+            <strong>Recovered from an unexpected close</strong>
+            <small>{crashNotice.detail || 'Your session history is intact.'}</small>
           </span>
           <button
             type="button"
             className="crash-recovery-dismiss"
+            aria-label="Dismiss crash recovery notice"
             onClick={() => {
               clearCrashRecoveryNotice()
               setCrashNotice(null)
             }}
           >
-            Dismiss
+            ×
           </button>
         </div>
       )}

@@ -6742,39 +6742,79 @@ html.app-hidden *::after {
     radial-gradient(ellipse 55% 40% at 88% 100%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 72%);
 }
 
-/* Crash recovery toast (#6) */
+/* Crash recovery toast (#6) — theme-aware, compact top-right below header */
 .crash-recovery-toast {
   position: fixed;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  z-index: 110;
+  top: 56px;
+  right: 16px;
+  z-index: 90;
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: min(560px, calc(100vw - 24px));
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, #f59e0b 48%, var(--line));
-  background: color-mix(in srgb, var(--bg) 92%, #451a03 8%);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  gap: 10px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 9px 11px 9px 13px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--panel-blur, 14px));
+  backdrop-filter: blur(var(--panel-blur, 14px));
   color: var(--ink);
   font-size: 12.5px;
-  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--shadow);
+}
+.crash-recovery-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.crash-recovery-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.crash-recovery-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.crash-recovery-copy small {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .crash-recovery-dismiss {
   flex: none;
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 75%, transparent);
-  color: var(--ink);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 .crash-recovery-dismiss:hover {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  border-color: var(--line);
+}
+@media (max-width: 680px) {
+  .crash-recovery-toast {
+    top: 52px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
 }
