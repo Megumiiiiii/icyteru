@@ -8,6 +8,7 @@ import { loadWorkspaceSettings, normalizeWorkspaceUrl, saveWorkspaceSettings, wi
 import { errorText } from '../shared/protocol'
 import { APP_VERSION } from './version'
 import { getCustomTheme, setCustomTheme, type CustomThemeConfig } from './customTheme'
+import { isNextPromptEnabled, setNextPromptEnabled } from './nextPrompt'
 
 const CustomThemeModal = lazy(() => import('./CustomThemeModal').then(m => ({ default: m.CustomThemeModal })))
 import { clearPetAnimFile, clearVrmFile, getPetSettings, PET_STATES, savePetAnimFile, saveVrmFile, setPetSettings, subscribePetSettings, type PetMode, type PetPosition, type PetSettings, type PetState } from './pet/petStore'
@@ -148,6 +149,10 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
   })
   const [customTheme, setCustomThemeState] = useState<CustomThemeConfig>(getCustomTheme)
   const [customModalOpen, setCustomModalOpen] = useState(false)
+  const [nextPromptOn, setNextPromptOn] = useState(() => isNextPromptEnabled())
+  const [accentBgTint, setAccentBgTint] = useState(() => {
+    try { return localStorage.getItem('icyteru-accent-bg-tint') === '1' } catch { return false }
+  })
   const isLiquid = snapshot.connection.theme === 'liquid-light'
     || snapshot.connection.theme === 'liquid-dark'
     || snapshot.connection.theme === 'transparent'
@@ -796,8 +801,35 @@ export function SettingsScreen({ snapshot, appearance, onAppearance, leftTitle, 
             >
               Sakuga VFX: {sakugaOn ? 'On' : 'Off'}
             </button>
+            <button
+              className={accentBgTint ? 'solid' : 'ghost'}
+              type="button"
+              role="switch"
+              aria-checked={accentBgTint}
+              onClick={() => {
+                const next = !accentBgTint
+                setAccentBgTint(next)
+                try { localStorage.setItem('icyteru-accent-bg-tint', next ? '1' : '0') } catch { /* ignore */ }
+                document.documentElement.dataset.accentTint = next ? 'on' : 'off'
+              }}
+            >
+              Accent background tint: {accentBgTint ? 'On' : 'Off'}
+            </button>
+            <button
+              className={nextPromptOn ? 'solid' : 'ghost'}
+              type="button"
+              role="switch"
+              aria-checked={nextPromptOn}
+              onClick={() => {
+                const next = !nextPromptOn
+                setNextPromptOn(next)
+                setNextPromptEnabled(next)
+              }}
+            >
+              Next-prompt suggestions: {nextPromptOn ? 'On' : 'Off'}
+            </button>
           </div>
-          <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, smoke puffs, and SFX lettering on buttons, tabs, pins, and sliders. Follows your active theme and automatically disables when reduced motion is on.</p>
+          <p className="hint sakuga-hint-centered">Optional anime/manga impact bursts, subtle ambient accent tint on the background, and Tab-to-accept next-prompt suggestions in the composer.</p>
         </section>
           )}
           {visibleTab === 'companion' && (

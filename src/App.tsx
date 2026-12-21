@@ -11,6 +11,7 @@ import { Avatar } from './Avatar'
 import { ChatScreen } from './ChatScreen'
 import { ConnectScreen } from './ConnectScreen'
 import type { InboxItem, InboxSource } from './InboxScreen'
+import { clearCrashRecoveryNotice, initCrashRecovery, type CrashRecoveryNotice } from './crashRecovery'
 import { applyCustomThemeOverrides, CUSTOM_THEME_EVENT, getCustomTheme, resolveCustomBaseTheme, type CustomThemeConfig } from './customTheme'
 import { initialPhone, PhoneNav, type PhoneView } from './phone'
 import { PinIcon } from './PinIcon'
@@ -58,6 +59,14 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
   const [routineInboxItems, setRoutineInboxItems] = useState<InboxItem[]>([])
   const [inboxLoading, setInboxLoading] = useState(false)
   const [inboxError, setInboxError] = useState('')
+  const [crashNotice, setCrashNotice] = useState<CrashRecoveryNotice | null>(() => initCrashRecovery())
+  useEffect(() => {
+    try {
+      document.documentElement.dataset.accentTint = localStorage.getItem('icyteru-accent-bg-tint') === '1' ? 'on' : 'off'
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [])
   const [socialReadMap, setSocialReadMap] = useState<Record<string, number>>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem('icyteru-inbox-read-v1') || '{}')
@@ -717,6 +726,24 @@ export function App({ snapshot }: { snapshot: Snapshot }) {
           </div>
           </PhoneNav.Provider>
         )}
+      {crashNotice && (
+        <div className="crash-recovery-toast" role="status" aria-live="polite">
+          <span>
+            <strong>Recovered from an unexpected close.</strong>
+            {crashNotice.detail ? ` (${crashNotice.detail})` : ' Your session history is intact.'}
+          </span>
+          <button
+            type="button"
+            className="crash-recovery-dismiss"
+            onClick={() => {
+              clearCrashRecoveryNotice()
+              setCrashNotice(null)
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </>
   )
 }

@@ -26,6 +26,9 @@ import { WorkspacePane, type WorkspaceTab } from './WorkspacePane'
 import { PreviewPane, extractDesktopPreviewCall } from './PreviewPane'
 import { BackgroundProcessNotice } from './BackgroundProcessNotice'
 import { parseBackgroundProcessNotice } from '../shared/bg-notice'
+import { compressImageDataUrl } from './imageCompress'
+import { loadPromptHistory, recordPromptHistory } from './promptHistory'
+import { isNextPromptEnabled, NEXT_PROMPT_EVENT, suggestNextPrompt } from './nextPrompt'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import {
   getSpokenProgressSettings,
@@ -635,6 +638,26 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [queueEdit, setQueueEdit] = useState<{ id: string; text: string } | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const [files, setFiles] = useState<OutgoingAttachment[]>([])
+  const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory())
+  const historyIndexRef = useRef(-1)
+  const historyStashRef = useRef('')
+  const [nextPromptOn, setNextPromptOn] = useState<boolean>(() => isNextPromptEnabled())
+  useEffect(() => {
+    const sync = () => setNextPromptOn(isNextPromptEnabled())
+    window.addEventListener(NEXT_PROMPT_EVENT, sync)
+    return () => window.removeEventListener(NEXT_PROMPT_EVENT, sync)
+  }, [])
+  const lastAssistantText = useMemo(() => {
+    for (let i = snapshot.transcript.messages.length - 1; i >= 0; i -= 1) {
+      const m = snapshot.transcript.messages[i]
+      if (m.role === 'assistant' && m.text.trim()) return m.text
+    }
+    return ''
+  }, [snapshot.transcript.messages])
+  const nextPromptSuggestion = useMemo(() => {
+    if (!nextPromptOn || streaming || snapshot.phase !== 'ready' || draft.trim()) return ''
+    return suggestNextPrompt(lastAssistantText)
+  }, [nextPromptOn, streaming, snapshot.phase, draft, lastAssistantText])
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -1157,9 +1180,21 @@ useEffect(() => {
       })
     }
     viewport?.addEventListener('resize', onViewportResize)
+    // Keep the latest reply pinned when the transcript container itself resizes
+    // (opening/closing the right panel, desktop window resize, sidebar collapse).
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (!atBottomRef.current) return
+          requestAnimationFrame(() => {
+            if (atBottomRef.current) node.scrollTop = node.scrollHeight
+          })
+        })
+      : null
+    ro?.observe(node)
     return () => {
       node.removeEventListener('scroll', onScroll)
       viewport?.removeEventListener('resize', onViewportResize)
+      ro?.disconnect()
       if (scrollTimer.current) clearTimeout(scrollTimer.current)
     }
   }, [subagentInspectorOpen])
@@ -1294,6 +1329,36 @@ useEffect(() => {
         return
       }
     }
+    // Accept next-prompt ghost text with Tab when the composer is empty.
+    if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !draftRef.current.trim() && nextPromptSuggestion) {
+      event.preventDefault()
+      setDraftValue(nextPromptSuggestion)
+      historyIndexRef.current = -1
+      return
+    }
+    // Cycle sent prompt history with ArrowUp/ArrowDown when on the first/last line or empty.
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && promptHistory.length > 0) {
+      const target = event.target as HTMLTextAreaElement | null
+      const selStart = typeof target?.selectionStart === 'number' ? target.selectionStart : 0
+      const valueNow = draftRef.current
+      const onFirstLine = !valueNow || selStart <= 0 || !valueNow.slice(0, selStart).includes('\n')
+      if (event.key === 'ArrowUp' && (historyIndexRef.current >= 0 || !valueNow.trim() || onFirstLine)) {
+        if (historyIndexRef.current === -1) historyStashRef.current = valueNow
+        const nextIdx = Math.min(historyIndexRef.current + 1, promptHistory.length - 1)
+        if (nextIdx !== historyIndexRef.current) {
+          event.preventDefault()
+          historyIndexRef.current = nextIdx
+          setDraftValue(promptHistory[nextIdx])
+          return
+        }
+      } else if (event.key === 'ArrowDown' && historyIndexRef.current >= 0) {
+        event.preventDefault()
+        const nextIdx = historyIndexRef.current - 1
+        historyIndexRef.current = nextIdx
+        setDraftValue(nextIdx < 0 ? historyStashRef.current : promptHistory[nextIdx])
+        return
+      }
+    }
     if (event.key !== 'Enter' || event.shiftKey || isAndroid) return
     event.preventDefault()
     if (streaming && draftRef.current.trim()) {
@@ -1377,7 +1442,16 @@ useEffect(() => {
         continue
       }
       try {
-        accepted.push({ name: file.name, mime: file.type || 'application/octet-stream', base64: await readBase64(file) })
+        let base64 = await readBase64(file)
+        let mime = file.type || 'application/octet-stream'
+        let name = file.name
+        if (image) {
+          const result = await compressImageDataUrl(base64, mime, name, file.size)
+          base64 = result.dataUrl
+          mime = result.mime
+          name = result.name
+        }
+        accepted.push({ name, mime, base64 })
       } catch {
         setNotice(`Could not read ${file.name}.`)
       }
@@ -1419,6 +1493,11 @@ useEffect(() => {
 
   async function submit(text: string, sendingFiles: OutgoingAttachment[], force = false): Promise<void> {
     if ((!text && sendingFiles.length === 0) || (sending && !force)) return
+    if (text.trim()) {
+      setPromptHistory(recordPromptHistory(text))
+    }
+    historyIndexRef.current = -1
+    historyStashRef.current = ''
     setDraftValue('')
     setFiles([])
     setSending(true)
@@ -2177,6 +2256,21 @@ useEffect(() => {
               <Paperclip />
             </button>
           </div>
+          {nextPromptSuggestion && (
+            <button
+              type="button"
+              className="next-prompt-hint"
+              onClick={() => {
+                setDraftValue(nextPromptSuggestion)
+                historyIndexRef.current = -1
+                composer.current?.focus()
+              }}
+              title="Use suggested prompt (Tab)"
+            >
+              <span className="next-prompt-text">{nextPromptSuggestion}</span>
+              <kbd>Tab</kbd>
+            </button>
+          )}
           <div className="composer-field">
             {contextPct > 0 && (
               <div
