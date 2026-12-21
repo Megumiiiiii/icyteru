@@ -6955,3 +6955,43 @@ html.app-hidden *::after {
 .session-row.dragging {
   opacity: 0.55;
 }
+body.icyteru-session-dragging,
+body.icyteru-session-dragging * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+.session-drag-ghost {
+  position: fixed;
+  z-index: 120;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-drag-ghost.over-composer {
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+}
+.session-drag-ghost svg {
+  flex: none;
+  color: var(--accent);
+}
+.session-drag-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

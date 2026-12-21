@@ -642,6 +642,30 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const historyStashRef = useRef('')
   const [sessionRefs, setSessionRefs] = useState<Array<{ id: string; title: string; profile: string }>>([])
   const [composerDropActive, setComposerDropActive] = useState(false)
+  useEffect(() => {
+    const onDragState = (event: Event) => {
+      const detail = (event as CustomEvent<{ overComposer?: boolean }>).detail
+      setComposerDropActive(Boolean(detail?.overComposer))
+    }
+    const onSessionDrop = (event: Event) => {
+      setComposerDropActive(false)
+      const detail = (event as CustomEvent<{ id?: string; title?: string; profile?: string }>).detail
+      if (!detail?.id) return
+      const item = {
+        id: detail.id,
+        title: detail.title || detail.id,
+        profile: detail.profile || snapshot.activeProfile || 'default'
+      }
+      setSessionRefs(prev => (prev.some(p => p.id === item.id) ? prev : [...prev, item]))
+      composer.current?.focus()
+    }
+    window.addEventListener('icyteru:session-drag', onDragState)
+    window.addEventListener('icyteru:session-drop-composer', onSessionDrop)
+    return () => {
+      window.removeEventListener('icyteru:session-drag', onDragState)
+      window.removeEventListener('icyteru:session-drop-composer', onSessionDrop)
+    }
+  }, [snapshot.activeProfile])
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -4754,7 +4778,18 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
   })
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null)
   const [draggingSessionGroup, setDraggingSessionGroup] = useState<string | null>(null)
+  const [draggingSessionGhost, setDraggingSessionGhost] = useState<{ title: string; x: number; y: number; overComposer: boolean } | null>(null)
   const [sessionDropTarget, setSessionDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null)
+  const sessionDragRef = useRef<{
+    pointerId: number
+    session: SessionRow
+    label: string
+    groupIds: string[]
+    startX: number
+    startY: number
+    active: boolean
+  } | null>(null)
+  const suppressSessionClickRef = useRef(false)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const groupDragPointer = useRef<number | null>(null)
@@ -4945,6 +4980,103 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     setDraggingGroup(null)
     setDropTarget(null)
   }
+  function beginSessionPointerDrag(event: ReactPointerEvent<HTMLButtonElement>, session: SessionRow, label: string, groupIds: string[]): void {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    sessionDragRef.current = {
+      pointerId: event.pointerId,
+      session,
+      label,
+      groupIds,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false
+    }
+    const onMove = (ev: PointerEvent) => {
+      const drag = sessionDragRef.current
+      if (!drag || ev.pointerId !== drag.pointerId) return
+      const dx = ev.clientX - drag.startX
+      const dy = ev.clientY - drag.startY
+      if (!drag.active) {
+        if (Math.hypot(dx, dy) < 6) return
+        drag.active = true
+        suppressSessionClickRef.current = true
+        document.body.classList.add('icyteru-session-dragging')
+        setDraggingSessionId(drag.session.id)
+        setDraggingSessionGroup(drag.label)
+      }
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY)
+      const overComposer = Boolean(hit?.closest?.('form.composer'))
+      window.dispatchEvent(new CustomEvent('icyteru:session-drag', { detail: { overComposer } }))
+      setDraggingSessionGhost({
+        title: drag.session.title || drag.session.id,
+        x: ev.clientX,
+        y: ev.clientY,
+        overComposer
+      })
+      if (overComposer) {
+        setSessionDropTarget(null)
+        return
+      }
+      const row = hit?.closest?.<HTMLElement>('.session-row[data-session-id]')
+      const targetId = row?.dataset.sessionId || ''
+      const targetGroup = row?.dataset.sessionGroup || ''
+      if (!targetId || targetGroup !== drag.label || targetId === drag.session.id) {
+        setSessionDropTarget(null)
+        return
+      }
+      const rect = row!.getBoundingClientRect()
+      const pos: 'before' | 'after' = ev.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+      setSessionDropTarget({ id: targetId, pos })
+    }
+    const finish = (ev: PointerEvent, cancelled: boolean) => {
+      const drag = sessionDragRef.current
+      if (!drag || ev.pointerId !== drag.pointerId) return
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      sessionDragRef.current = null
+      document.body.classList.remove('icyteru-session-dragging')
+      window.dispatchEvent(new CustomEvent('icyteru:session-drag', { detail: { overComposer: false } }))
+      if (drag.active && !cancelled) {
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY)
+        const overComposer = Boolean(hit?.closest?.('form.composer'))
+        if (overComposer) {
+          window.dispatchEvent(new CustomEvent('icyteru:session-drop-composer', {
+            detail: {
+              id: drag.session.id,
+              title: drag.session.title,
+              profile: snapshot.activeProfile || 'default'
+            }
+          }))
+        } else {
+          const row = hit?.closest?.<HTMLElement>('.session-row[data-session-id]')
+          const targetId = row?.dataset.sessionId || ''
+          const targetGroup = row?.dataset.sessionGroup || ''
+          if (targetId && targetGroup === drag.label && targetId !== drag.session.id) {
+            const rect = row!.getBoundingClientRect()
+            const after = ev.clientY > rect.top + rect.height / 2
+            const ids = drag.groupIds.filter(id => id !== drag.session.id)
+            const targetIdx = ids.indexOf(targetId)
+            if (targetIdx >= 0) {
+              ids.splice(after ? targetIdx + 1 : targetIdx, 0, drag.session.id)
+              saveSessionOrder(drag.label, ids)
+            }
+          }
+        }
+        window.setTimeout(() => { suppressSessionClickRef.current = false }, 50)
+      }
+      setDraggingSessionId(null)
+      setDraggingSessionGroup(null)
+      setDraggingSessionGhost(null)
+      setSessionDropTarget(null)
+    }
+    const onUp = (ev: PointerEvent) => finish(ev, false)
+    const onCancel = (ev: PointerEvent) => finish(ev, true)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+  }
+
   const toggleGroup = (label: string) => setOpenGroups(prev => {
     const next = new Set(prev)
     if (next.has(label)) next.delete(label)
@@ -5075,43 +5207,15 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                   {open && (
                     <div className="session-group-children">
                       {group.map(session => {
-                        const dropPos = sessionDropTarget?.id === session.id ? sessionDropTarget.pos : undefined
+                        const dropPos = sessionDropTarget?.id === session.id && draggingSessionGroup === label ? sessionDropTarget.pos : undefined
                         const isDragging = draggingSessionId === session.id
                         return (
                         <div
                           className={`${session.id === snapshot.activeSessionId ? 'session-row active' : 'session-row'}${isDragging ? ' dragging' : ''}`}
                           key={session.id}
+                          data-session-id={session.id}
+                          data-session-group={label}
                           data-drop-pos={dropPos}
-                          onDragOver={event => {
-                            if (!draggingSessionId || draggingSessionGroup !== label || draggingSessionId === session.id) return
-                            event.preventDefault()
-                            event.dataTransfer.dropEffect = 'move'
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            const pos: 'before' | 'after' = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
-                            if (sessionDropTarget?.id !== session.id || sessionDropTarget.pos !== pos) {
-                              setSessionDropTarget({ id: session.id, pos })
-                            }
-                          }}
-                          onDragLeave={event => {
-                            if (!event.currentTarget.contains(event.relatedTarget as Node | null) && sessionDropTarget?.id === session.id) {
-                              setSessionDropTarget(null)
-                            }
-                          }}
-                          onDrop={event => {
-                            if (!draggingSessionId || draggingSessionGroup !== label || draggingSessionId === session.id) return
-                            event.preventDefault()
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            const after = event.clientY > rect.top + rect.height / 2
-                            const ids = group.map(item => item.id).filter(id => id !== draggingSessionId)
-                            const targetIdx = ids.indexOf(session.id)
-                            if (targetIdx >= 0) {
-                              ids.splice(after ? targetIdx + 1 : targetIdx, 0, draggingSessionId)
-                              saveSessionOrder(label, ids)
-                            }
-                            setDraggingSessionId(null)
-                            setDraggingSessionGroup(null)
-                            setSessionDropTarget(null)
-                          }}
                         >
                       {renamingId === session.id ? (
                         <form
@@ -5166,27 +5270,16 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                           <button
                             className={session.id === snapshot.activeSessionId ? 'session active' : 'session'}
                             type="button"
-                            draggable
                             title="Drag to composer to reference, or drag within group to reorder"
-                            onDragStart={event => {
-                              setDraggingSessionId(session.id)
-                              setDraggingSessionGroup(label)
-                              setSessionDropTarget(null)
-                              event.dataTransfer.effectAllowed = 'copyMove'
-                              const profile = snapshot.activeProfile || 'default'
-                              event.dataTransfer.setData('application/x-icyteru-session', JSON.stringify({
-                                id: session.id,
-                                title: session.title,
-                                profile
-                              }))
-                              event.dataTransfer.setData('text/plain', `@session:${profile}/${session.id}`)
+                            onPointerDown={event => beginSessionPointerDrag(event, session, label, group.map(item => item.id))}
+                            onClick={() => {
+                              if (suppressSessionClickRef.current) {
+                                suppressSessionClickRef.current = false
+                                return
+                              }
+                              phone.setView('chat')
+                              void window.icyteru.openSession(session.id)
                             }}
-                            onDragEnd={() => {
-                              setDraggingSessionId(null)
-                              setDraggingSessionGroup(null)
-                              setSessionDropTarget(null)
-                            }}
-                            onClick={() => { phone.setView('chat'); void window.icyteru.openSession(session.id) }}
                           >
                             <span className="session-title">
                               {isSessionRunning(session) && (
@@ -5342,6 +5435,19 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
             </button>
           </div>
         ) : null,
+        document.body
+      )}
+      {draggingSessionGhost && createPortal(
+        <div
+          className={draggingSessionGhost.overComposer ? 'session-drag-ghost over-composer' : 'session-drag-ghost'}
+          style={{ left: draggingSessionGhost.x + 14, top: draggingSessionGhost.y - 14 }}
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>{draggingSessionGhost.title}</span>
+        </div>,
         document.body
       )}
     </aside>
