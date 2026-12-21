@@ -6893,3 +6893,65 @@ html.app-hidden *::after {
     max-width: none;
   }
 }
+
+/* Drag session reference to composer + reorderable session rows */
+.composer.drop-active .composer-field {
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.session-ref-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 22px 6px;
+}
+.session-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 100%);
+  padding: 4px 8px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+.session-ref-chip svg {
+  flex: none;
+  color: var(--accent);
+}
+.session-ref-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-ref-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.session-ref-remove:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.session-row[data-drop-pos="before"] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.session-row[data-drop-pos="after"] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.session-row.dragging {
+  opacity: 0.55;
+}

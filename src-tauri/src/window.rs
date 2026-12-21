@@ -329,6 +329,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 /// notification into a session switch when the user comes back.
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
+        WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+            let file_paths: Vec<String> = paths
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !file_paths.is_empty() {
+                crate::sendto::enqueue_and_emit(window.app_handle(), file_paths);
+            }
+        }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
             if let Some(prefs) = window.app_handle().try_state::<WindowPrefs>() {
                 prefs.capture_window(window, false);

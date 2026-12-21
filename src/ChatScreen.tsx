@@ -640,6 +640,8 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory())
   const historyIndexRef = useRef(-1)
   const historyStashRef = useRef('')
+  const [sessionRefs, setSessionRefs] = useState<Array<{ id: string; title: string; profile: string }>>([])
+  const [composerDropActive, setComposerDropActive] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -1437,17 +1439,30 @@ useEffect(() => {
     let active = true
     const drain = () => {
       void window.icyteru.takePendingFiles?.()
-        .then(items => {
+        .then(async items => {
           if (!active || !items?.length) return
           const accepted: OutgoingAttachment[] = []
           const errs: string[] = []
           for (const item of items) {
             if (item.base64) {
-              accepted.push({ name: item.name, mime: item.mime || 'application/octet-stream', base64: item.base64 })
+              let mime = item.mime || 'application/octet-stream'
+              let name = item.name
+              let base64 = item.base64
+              if (mime.startsWith('image/')) {
+                const dataUrl = base64.startsWith('data:') ? base64 : `data:${mime};base64,${base64}`
+                const res = await compressImageDataUrl(dataUrl, mime, name)
+                if (res.compressed) {
+                  base64 = res.dataUrl
+                  mime = res.mime
+                  name = res.name
+                }
+              }
+              accepted.push({ name, mime, base64 })
             } else if (item.error) {
               errs.push(`${item.name}: ${item.error}`)
             }
           }
+          if (!active) return
           if (accepted.length) {
             setFiles(current => [...current, ...accepted])
             window.setTimeout(() => composer.current?.focus(), 60)
@@ -1465,7 +1480,12 @@ useEffect(() => {
   }, [])
 
   async function submit(text: string, sendingFiles: OutgoingAttachment[], force = false): Promise<void> {
-    if ((!text && sendingFiles.length === 0) || (sending && !force)) return
+    if ((!text && sendingFiles.length === 0 && sessionRefs.length === 0) || (sending && !force)) return
+    const refsToSend = sessionRefs
+    const refPrefix = refsToSend.length
+      ? refsToSend.map(r => `@session:${r.profile}/${r.id}`).join(' ')
+      : ''
+    const outboundText = refPrefix ? (text ? `${refPrefix}\n${text}` : refPrefix) : text
     if (text.trim()) {
       setPromptHistory(recordPromptHistory(text))
     }
@@ -1473,16 +1493,18 @@ useEffect(() => {
     historyStashRef.current = ''
     setDraftValue('')
     setFiles([])
+    setSessionRefs([])
     setSending(true)
     setNotice('')
     atBottomRef.current = true
     setAtBottom(true)
     try {
-      await window.icyteru.sendMessage(text, sendingFiles)
+      await window.icyteru.sendMessage(outboundText, sendingFiles)
     } catch (error) {
       // A failed send must not eat what the user typed: put the draft and the
       // attachments back so they can retry (the clarify answer path does this too).
       setDraftValue(text)
+      if (refsToSend.length) setSessionRefs(current => [...refsToSend, ...current.filter(c => !refsToSend.some(r => r.id === c.id))])
       if (sendingFiles.length) setFiles(current => [...sendingFiles, ...current])
       setNotice(error instanceof Error ? error.message : 'Message was not sent.')
     } finally {
@@ -2193,7 +2215,69 @@ useEffect(() => {
             ))}
           </div>
         )}
-        <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
+        {sessionRefs.length > 0 && (
+          <div className="session-ref-strip" aria-label="Referenced sessions">
+            {sessionRefs.map(ref => (
+              <span className="session-ref-chip" key={`${ref.profile}:${ref.id}`} title={`@session:${ref.profile}/${ref.id}`}>
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+                <span className="session-ref-title">{ref.title || ref.id}</span>
+                <button
+                  type="button"
+                  className="session-ref-remove"
+                  aria-label={`Remove reference to ${ref.title || ref.id}`}
+                  onClick={() => setSessionRefs(prev => prev.filter(item => item.id !== ref.id))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <form
+          className={composerDropActive ? 'composer drop-active' : 'composer'}
+          onSubmit={event => { event.preventDefault(); void send() }}
+          onDragOver={event => {
+            const types = Array.from(event.dataTransfer?.types || [])
+            if (types.includes('application/x-icyteru-session') || types.includes('Files')) {
+              event.preventDefault()
+              event.dataTransfer.dropEffect = types.includes('application/x-icyteru-session') ? 'link' : 'copy'
+              if (!composerDropActive) setComposerDropActive(true)
+            }
+          }}
+          onDragLeave={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setComposerDropActive(false)
+            }
+          }}
+          onDrop={event => {
+            setComposerDropActive(false)
+            const rawSession = event.dataTransfer?.getData('application/x-icyteru-session')
+            if (rawSession) {
+              event.preventDefault()
+              try {
+                const parsed = JSON.parse(rawSession) as { id?: string; title?: string; profile?: string }
+                if (parsed.id) {
+                  const item = {
+                    id: parsed.id,
+                    title: parsed.title || parsed.id,
+                    profile: parsed.profile || snapshot.activeProfile || 'default'
+                  }
+                  setSessionRefs(prev => (prev.some(p => p.id === item.id) ? prev : [...prev, item]))
+                  composer.current?.focus()
+                }
+              } catch {
+                // Ignore malformed drag payload.
+              }
+              return
+            }
+            if (event.dataTransfer?.files?.length) {
+              event.preventDefault()
+              void addFiles(event.dataTransfer.files)
+            }
+          }}
+        >
           {sendActions && (
             <div className="send-menu" ref={sendMenuRef} role="menu" aria-label="What should happen to this message?">
               <button className="danger" type="button" onClick={() => void chooseSendAction('stop')}>
@@ -4660,6 +4744,17 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
       return normalizeGroupOrder([])
     }
   })
+  const [sessionOrder, setSessionOrder] = useState<Record<string, string[]>>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('icyteru-session-order-v1') || '{}')
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string[]> : {}
+    } catch {
+      return {}
+    }
+  })
+  const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null)
+  const [draggingSessionGroup, setDraggingSessionGroup] = useState<string | null>(null)
+  const [sessionDropTarget, setSessionDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const groupDragPointer = useRef<number | null>(null)
@@ -4758,10 +4853,37 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
     bySource.set(label, list)
   }
   const order = groupOrder
+  const sessionGroupKey = (label: string) => `${snapshot.activeGatewayId}:${snapshot.activeProfile}:${label}`
+  const saveSessionOrder = (label: string, ids: string[]) => {
+    const key = sessionGroupKey(label)
+    setSessionOrder(prev => {
+      const next = { ...prev, [key]: ids }
+      try {
+        localStorage.setItem('icyteru-session-order-v1', JSON.stringify(next))
+      } catch {
+        // Ignore storage quota errors.
+      }
+      return next
+    })
+  }
   const groups = [...bySource.entries()]
     // Schedule / Jobs outputs now live in the dedicated Inbox view; hide them from chat history.
     .filter(([label]) => label !== 'Schedule' && label !== 'Jobs')
-    .map(([label, list]) => [label, [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0))] as const)
+    .map(([label, list]) => {
+      const savedIds = sessionOrder[sessionGroupKey(label)] || []
+      const rank = (id: string) => {
+        const idx = savedIds.indexOf(id)
+        return idx < 0 ? Number.MAX_SAFE_INTEGER : idx
+      }
+      return [
+        label,
+        [...list].sort((a, b) =>
+          Number(b.pinned) - Number(a.pinned)
+          || rank(a.id) - rank(b.id)
+          || (b.updatedAt || 0) - (a.updatedAt || 0)
+        )
+      ] as const
+    })
     .sort(([a], [b]) => {
       const ia = order.indexOf(a)
       const ib = order.indexOf(b)
@@ -4952,8 +5074,45 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                   </div>
                   {open && (
                     <div className="session-group-children">
-                      {group.map(session => (
-                        <div className={session.id === snapshot.activeSessionId ? 'session-row active' : 'session-row'} key={session.id}>
+                      {group.map(session => {
+                        const dropPos = sessionDropTarget?.id === session.id ? sessionDropTarget.pos : undefined
+                        const isDragging = draggingSessionId === session.id
+                        return (
+                        <div
+                          className={`${session.id === snapshot.activeSessionId ? 'session-row active' : 'session-row'}${isDragging ? ' dragging' : ''}`}
+                          key={session.id}
+                          data-drop-pos={dropPos}
+                          onDragOver={event => {
+                            if (!draggingSessionId || draggingSessionGroup !== label || draggingSessionId === session.id) return
+                            event.preventDefault()
+                            event.dataTransfer.dropEffect = 'move'
+                            const rect = event.currentTarget.getBoundingClientRect()
+                            const pos: 'before' | 'after' = event.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
+                            if (sessionDropTarget?.id !== session.id || sessionDropTarget.pos !== pos) {
+                              setSessionDropTarget({ id: session.id, pos })
+                            }
+                          }}
+                          onDragLeave={event => {
+                            if (!event.currentTarget.contains(event.relatedTarget as Node | null) && sessionDropTarget?.id === session.id) {
+                              setSessionDropTarget(null)
+                            }
+                          }}
+                          onDrop={event => {
+                            if (!draggingSessionId || draggingSessionGroup !== label || draggingSessionId === session.id) return
+                            event.preventDefault()
+                            const rect = event.currentTarget.getBoundingClientRect()
+                            const after = event.clientY > rect.top + rect.height / 2
+                            const ids = group.map(item => item.id).filter(id => id !== draggingSessionId)
+                            const targetIdx = ids.indexOf(session.id)
+                            if (targetIdx >= 0) {
+                              ids.splice(after ? targetIdx + 1 : targetIdx, 0, draggingSessionId)
+                              saveSessionOrder(label, ids)
+                            }
+                            setDraggingSessionId(null)
+                            setDraggingSessionGroup(null)
+                            setSessionDropTarget(null)
+                          }}
+                        >
                       {renamingId === session.id ? (
                         <form
                           className="session-rename-form"
@@ -5007,6 +5166,26 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                           <button
                             className={session.id === snapshot.activeSessionId ? 'session active' : 'session'}
                             type="button"
+                            draggable
+                            title="Drag to composer to reference, or drag within group to reorder"
+                            onDragStart={event => {
+                              setDraggingSessionId(session.id)
+                              setDraggingSessionGroup(label)
+                              setSessionDropTarget(null)
+                              event.dataTransfer.effectAllowed = 'copyMove'
+                              const profile = snapshot.activeProfile || 'default'
+                              event.dataTransfer.setData('application/x-icyteru-session', JSON.stringify({
+                                id: session.id,
+                                title: session.title,
+                                profile
+                              }))
+                              event.dataTransfer.setData('text/plain', `@session:${profile}/${session.id}`)
+                            }}
+                            onDragEnd={() => {
+                              setDraggingSessionId(null)
+                              setDraggingSessionGroup(null)
+                              setSessionDropTarget(null)
+                            }}
                             onClick={() => { phone.setView('chat'); void window.icyteru.openSession(session.id) }}
                           >
                             <span className="session-title">
@@ -5096,7 +5275,8 @@ const SidePanel = memo(function SidePanel({ snapshot, hidden = false, pane, setP
                         </>
                       )}
                     </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
                 </div>
