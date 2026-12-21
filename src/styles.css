@@ -6733,48 +6733,6 @@ html.app-hidden *::after {
   }
 }
 
-/* Next-prompt ghost suggestion chip in composer (#4) */
-.next-prompt-hint {
-  grid-column: 1 / -1;
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  margin-bottom: -2px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--bg) 88%, var(--surface));
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
-}
-.next-prompt-hint:hover {
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--accent) 75%, var(--line));
-  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
-}
-.next-prompt-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.next-prompt-hint kbd {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
-  font-size: 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--muted);
-}
-
 /* Optional ambient background tint following the active accent color (#5) */
 :root[data-accent-tint="on"] body,
 :root[data-accent-tint="on"] .chat-stage,

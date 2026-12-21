@@ -28,7 +28,6 @@ import { BackgroundProcessNotice } from './BackgroundProcessNotice'
 import { parseBackgroundProcessNotice } from '../shared/bg-notice'
 import { compressImageDataUrl } from './imageCompress'
 import { loadPromptHistory, recordPromptHistory } from './promptHistory'
-import { isNextPromptEnabled, NEXT_PROMPT_EVENT, suggestNextPrompt } from './nextPrompt'
 import { SakugaProgressBar, useSakugaEnabled } from './SakugaProgressBar'
 import {
   getSpokenProgressSettings,
@@ -641,12 +640,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory())
   const historyIndexRef = useRef(-1)
   const historyStashRef = useRef('')
-  const [nextPromptOn, setNextPromptOn] = useState<boolean>(() => isNextPromptEnabled())
-  useEffect(() => {
-    const sync = () => setNextPromptOn(isNextPromptEnabled())
-    window.addEventListener(NEXT_PROMPT_EVENT, sync)
-    return () => window.removeEventListener(NEXT_PROMPT_EVENT, sync)
-  }, [])
   const scroller = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -801,17 +794,6 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   // the authoritative transcript state controls Stop/steer/queue behavior.
   const hasLiveSubagent = snapshot.subagents.some(item => !isTerminalSubagentStatus(item.status))
   const { turnRunning: streaming } = chatActivityState(snapshot.transcript.streaming, hasLiveSubagent)
-  const lastAssistantText = useMemo(() => {
-    for (let i = snapshot.transcript.messages.length - 1; i >= 0; i -= 1) {
-      const m = snapshot.transcript.messages[i]
-      if (m.role === 'assistant' && m.text.trim()) return m.text
-    }
-    return ''
-  }, [snapshot.transcript.messages])
-  const nextPromptSuggestion = useMemo(() => {
-    if (!nextPromptOn || streaming || snapshot.phase !== 'ready' || hasDraft) return ''
-    return suggestNextPrompt(lastAssistantText)
-  }, [nextPromptOn, streaming, snapshot.phase, hasDraft, lastAssistantText])
   const desktopPreview = useMemo(() => previewTargetFrom(snapshot.transcript.messages), [snapshot.transcript.messages])
   const [dismissedPreview, setDismissedPreview] = useState('')
   const showDesktopPreview = Boolean(desktopPreview && dismissedPreview !== desktopPreview.id)
@@ -1328,13 +1310,6 @@ useEffect(() => {
         selectSlashCommand(slashMatches[slashIndex] ?? slashMatches[0])
         return
       }
-    }
-    // Accept next-prompt ghost text with Tab when the composer is empty.
-    if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !draftRef.current.trim() && nextPromptSuggestion) {
-      event.preventDefault()
-      setDraftValue(nextPromptSuggestion)
-      historyIndexRef.current = -1
-      return
     }
     // Cycle sent prompt history with ArrowUp/ArrowDown when on the first/last line or empty.
     if (!event.ctrlKey && !event.metaKey && !event.altKey && promptHistory.length > 0) {
@@ -2256,21 +2231,6 @@ useEffect(() => {
               <Paperclip />
             </button>
           </div>
-          {nextPromptSuggestion && (
-            <button
-              type="button"
-              className="next-prompt-hint"
-              onClick={() => {
-                setDraftValue(nextPromptSuggestion)
-                historyIndexRef.current = -1
-                composer.current?.focus()
-              }}
-              title="Use suggested prompt (Tab)"
-            >
-              <span className="next-prompt-text">{nextPromptSuggestion}</span>
-              <kbd>Tab</kbd>
-            </button>
-          )}
           <div className="composer-field">
             {contextPct > 0 && (
               <div
