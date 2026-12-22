@@ -630,8 +630,8 @@ export async function installTauriHost(): Promise<void> {
       await client.newChat()
       void syncFeedSession()
     },
-    sendMessage: async (text: string, attachments?: OutgoingAttachment[]) => {
-      await client.send(text, attachments)
+    sendMessage: async (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => {
+      await client.send(text, attachments, replyTo)
       void syncFeedSession()
     },
     steer: async (text: string) => client.steer(text),

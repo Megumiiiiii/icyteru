@@ -151,6 +151,37 @@ export interface ReasoningStep {
   afterTools: number
 }
 
+export interface ReplyToMeta {
+  author: 'assistant' | 'user'
+  excerpt: string
+  message_id?: string
+  row_id?: number
+}
+
+export function parseReplyTo(rawDisplayMetadata: unknown): ReplyToMeta | undefined {
+  let meta: Record<string, unknown> | null = null
+  if (typeof rawDisplayMetadata === 'string' && rawDisplayMetadata.trim()) {
+    try {
+      const parsed = JSON.parse(rawDisplayMetadata)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed as Record<string, unknown>
+    } catch {
+      return undefined
+    }
+  } else if (rawDisplayMetadata && typeof rawDisplayMetadata === 'object' && !Array.isArray(rawDisplayMetadata)) {
+    meta = rawDisplayMetadata as Record<string, unknown>
+  }
+  const reply = meta?.reply_to
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return undefined
+  const r = reply as Record<string, unknown>
+  const excerpt = typeof r.excerpt === 'string' ? r.excerpt.trim() : ''
+  if (!excerpt) return undefined
+  const author: 'assistant' | 'user' = r.author === 'user' ? 'user' : 'assistant'
+  const out: ReplyToMeta = { author, excerpt }
+  if (typeof r.message_id === 'string' && r.message_id.trim()) out.message_id = r.message_id.trim()
+  if (typeof r.row_id === 'number' && Number.isFinite(r.row_id)) out.row_id = r.row_id
+  return out
+}
+
 export interface TranscriptMessage {
   id: string
   role: 'user' | 'assistant'
@@ -159,6 +190,7 @@ export interface TranscriptMessage {
   reasoningSteps?: ReasoningStep[]
   tools: ToolCall[]
   attachments?: TranscriptAttachment[]
+  replyTo?: ReplyToMeta
   timestamp?: number
   pending: boolean
   error?: string
@@ -309,11 +341,26 @@ export function stripSteerMarker(text: string): string {
   return value
 }
 
-export function appendUser(transcript: Transcript, text: string, id: string, attachments?: TranscriptAttachment[]): Transcript {
+export function appendUser(
+  transcript: Transcript,
+  text: string,
+  id: string,
+  attachments?: TranscriptAttachment[],
+  replyTo?: ReplyToMeta
+): Transcript {
   return {
     messages: [
       ...transcript.messages,
-      { id, role: 'user', text: stripSteerMarker(text), tools: [], ...(attachments?.length ? { attachments } : {}), timestamp: Date.now(), pending: false }
+      {
+        id,
+        role: 'user',
+        text: stripSteerMarker(text),
+        tools: [],
+        ...(attachments?.length ? { attachments } : {}),
+        ...(replyTo ? { replyTo } : {}),
+        timestamp: Date.now(),
+        pending: false
+      }
     ],
     streaming: true
   }
@@ -820,6 +867,7 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
         .find(value => typeof value === 'string' && value.trim()) as string | undefined
       if (!text && role === 'assistant' && !storedReasoning) continue
       const ts = historyTimeMs(record.timestamp ?? record.created_at ?? record.createdAt)
+      const replyTo = role === 'user' ? parseReplyTo(record.display_metadata) : undefined
       messages.push({
         id: record.row_id != null ? `row-${record.row_id}` : `h-${messages.length}`,
         role,
@@ -827,6 +875,7 @@ export function historyFromRows(rows: unknown, timingRows?: unknown): Transcript
         tools: [],
         pending: false,
         ...(ts ? { timestamp: ts } : {}),
+        ...(replyTo ? { replyTo } : {}),
         ...(role === 'assistant' && storedReasoning ? { reasoning: storedReasoning.trim() } : {})
       })
     }

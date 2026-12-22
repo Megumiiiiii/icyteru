@@ -40,6 +40,7 @@ import {
   type MemoryView,
   type OutgoingAttachment,
   type PendingQuestion,
+  type ReplyToMeta,
   type RemoteApproval,
   type RemoteClarify,
   type SessionRow,
@@ -2065,7 +2066,7 @@ export class HermesClient {
     if (refresh) void this.refreshSessions()
   }
 
-  async send(text: string, attachments: OutgoingAttachment[] = []): Promise<void> {
+  async send(text: string, attachments: OutgoingAttachment[] = [], replyTo?: ReplyToMeta): Promise<void> {
     const body = text.trim()
     if (!body && attachments.length === 0) return
     await this.ensureLive()
@@ -2081,23 +2082,28 @@ export class HermesClient {
         ? { dataUrl: `data:${file.mime || 'application/octet-stream'};base64,${file.base64}` }
         : {})
     }))
-    this.transcript = appendUser(this.transcript, body, `local-${submissionId}`, displayAttachments)
+    this.transcript = appendUser(this.transcript, body, `local-${submissionId}`, displayAttachments, replyTo)
     this.setSessionRunning([this.live!.live, this.live!.stored], true)
     this.emit()
     try {
       const submitPrompt = async () => {
         const liveId = this.live!.live
-        const params = {
+        const params: Record<string, unknown> = {
           session_id: liveId,
           ...await this.promptContent(liveId, body, attachments),
-          input_id: submissionId
+          input_id: submissionId,
+          ...(replyTo ? { reply_to: replyTo } : {})
         }
         try {
           await this.rpc('prompt.submit', this.scope(params))
         } catch (error) {
           const message = error instanceof Error ? error.message : ''
           if (!/invalid|unexpected|unknown param/i.test(message)) throw error
-          await this.rpc('prompt.submit', this.scope({ ...params, input_id: undefined }))
+          // Fall back if an older gateway rejects reply_to or input_id.
+          const fallback = { ...params }
+          if (/reply_to/i.test(message)) delete fallback.reply_to
+          else delete fallback.input_id
+          await this.rpc('prompt.submit', this.scope(fallback))
         }
       }
       try {

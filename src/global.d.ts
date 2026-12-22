@@ -30,7 +30,7 @@ declare global {
       readSessionTranscript: (id: string) => Promise<Transcript>
       exportSessionMarkdown: (id: string) => Promise<{ filename: string; markdown: string }>
       newChat: () => Promise<void>
-      sendMessage: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>
+      sendMessage: (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => Promise<void>
       steer: (text: string) => Promise<string>
       queue: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>
       deleteQueued: (id: string) => Promise<void>

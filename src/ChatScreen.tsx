@@ -1581,8 +1581,13 @@ useEffect(() => {
     const refPrefix = refsToSend.length
       ? refsToSend.map(r => `@session:${r.profile}/${r.id}`).join(' ')
       : ''
-    const quotePrefix = quoteToSend ? `[Replying to: "${quoteToSend.excerpt}"]` : ''
-    const outboundText = [refPrefix, quotePrefix, text].filter(Boolean).join('\n\n')
+    const replyToWire = quoteToSend
+      ? {
+          author: quoteToSend.author === 'user' ? 'user' as const : 'assistant' as const,
+          excerpt: quoteToSend.excerpt
+        }
+      : undefined
+    const outboundText = [refPrefix, text].filter(Boolean).join('\n\n')
     if (text.trim()) {
       setPromptHistory(recordPromptHistory(text))
     }
@@ -1597,7 +1602,7 @@ useEffect(() => {
     atBottomRef.current = true
     setAtBottom(true)
     try {
-      await window.icyteru.sendMessage(outboundText, sendingFiles)
+      await window.icyteru.sendMessage(outboundText, sendingFiles, replyToWire)
     } catch (error) {
       // A failed send must not eat what the user typed: put the draft and the
       // attachments back so they can retry (the clarify answer path does this too).
@@ -3032,6 +3037,13 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                     onRetry={media.text.trim() ? () => onRetry(media.text) : undefined}
                     retryDisabled={retryDisabled}
                   />
+                  {message.replyTo && (
+                    <div className="msg-reply-ref" title={message.replyTo.excerpt}>
+                      <span className="msg-reply-arrow" aria-hidden="true">↳</span>
+                      <span className="msg-reply-author">{message.replyTo.author === 'user' ? 'You' : profileName}:</span>
+                      <span className="msg-reply-excerpt">{message.replyTo.excerpt}</span>
+                    </div>
+                  )}
                   {media.text.trim() && <Markdown text={media.text} />}
                   {media.attachments.length > 0 && (
                     <div className="incoming-attachments">

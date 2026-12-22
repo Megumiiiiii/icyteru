@@ -7018,6 +7018,37 @@ body.icyteru-session-dragging * {
   text-overflow: ellipsis;
 }
 
+/* Reply-to header rendered inside a user bubble (from display_metadata.reply_to) */
+.msg-reply-ref {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 70%, var(--ink));
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+  color: color-mix(in srgb, var(--ink) 80%, transparent);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.msg-reply-arrow {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.msg-reply-author {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+.msg-reply-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Ensure right-click context menu (.icyteru-menu) is crisp and legible on all themes */
 .icyteru-menu {
   background: color-mix(in srgb, var(--panel) 94%, var(--bg)) !important;

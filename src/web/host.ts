@@ -528,7 +528,7 @@ export function installWebHost(): void {
     readSessionTranscript: (id: string): Promise<Transcript> => client.readSessionTranscript(id),
     exportSessionMarkdown: (id: string): Promise<{ filename: string; markdown: string }> => client.exportSessionMarkdown(id),
     newChat: () => client.newChat(),
-    sendMessage: async (text: string, attachments?: OutgoingAttachment[]) => client.send(text, attachments),
+    sendMessage: async (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => client.send(text, attachments, replyTo),
     steer: async (text: string) => client.steer(text),
     queue: async (text: string, attachments?: OutgoingAttachment[]) => client.queue(text, attachments),
     deleteQueued: async (id: string) => client.removeQueued(id),
