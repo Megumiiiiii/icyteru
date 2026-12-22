@@ -244,6 +244,8 @@ function snapshot(): Snapshot {
   base.storedSubagents = state.storedSubagents
   base.connectionCard = state.connectionCard
   base.hydratingHistory = state.hydratingHistory
+  base.hasMoreHistory = state.hasMoreHistory
+  base.loadingEarlierHistory = state.loadingEarlierHistory
   base.queued = state.queued
   base.groups = state.groups
   base.groupsError = state.groupsError
