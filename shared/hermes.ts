@@ -239,8 +239,9 @@ export class HermesClient {
       transcript: this.transcript,
       hydratingHistory: Boolean(this.historyHydration) || (this.openingEpoch > 0 && this.openingEpoch === this.openEpoch),
       hasMoreHistory: this.historyHasMore || Boolean(
-        this.live && this.historyLoadedRows > 0 && this.sessions.some(
-          s => (s.id === this.live?.stored || s.id === this.live?.live) && (s.messageCount || 0) > this.historyLoadedRows
+        this.live && this.transcript.messages.length > 0 && this.sessions.some(
+          s => (s.id === this.live?.stored || s.id === this.live?.live)
+            && (s.messageCount || 0) > Math.max(this.historyLoadedRows, this.transcript.messages.length)
         )
       ),
       loadingEarlierHistory: this.loadingEarlier,
@@ -3853,6 +3854,8 @@ export class HermesClient {
             messages: historyFromRows(rows, rawRows && displayRows ? displayRows : undefined).messages,
             streaming: this.transcript.streaming,
           }
+          this.historyLoadedRows = rows.length
+          this.historyHasMore = expected > rows.length || rows.length >= pageSize
           painted = true
           if (this.openingEpoch === epoch) this.openingEpoch = 0
           this.emit()
@@ -3872,15 +3875,16 @@ export class HermesClient {
   /** Prepend one older page of 120 messages when the user clicks "Load earlier messages". */
   async loadEarlierHistory(): Promise<boolean> {
     const id = this.live?.stored || this.live?.live
-    if (!id || !this.historyHasMore || this.loadingEarlier) return false
+    if (!id || this.loadingEarlier) return false
     const epoch = this.openEpoch
     const pageSize = 120
+    const offset = this.historyLoadedRows > 0 ? this.historyLoadedRows : this.transcript.messages.length
     this.loadingEarlier = true
     this.emit()
     try {
       const qs = this.historyBeforeCursor
         ? `limit=${pageSize}&order=latest&before_cursor=${encodeURIComponent(this.historyBeforeCursor)}&include_compacted=true&tool_preview_chars=2048`
-        : `limit=${pageSize}&offset=${this.historyLoadedRows}&order=latest&include_compacted=true&tool_preview_chars=2048`
+        : `limit=${pageSize}&offset=${offset}&order=latest&include_compacted=true&tool_preview_chars=2048`
       const raw = await this.getJson(
         `/api/sessions/${encodeURIComponent(id)}/messages?${qs}`
       ).catch(() => null)
