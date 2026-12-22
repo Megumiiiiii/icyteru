@@ -4114,7 +4114,18 @@ export class HermesClient {
     }
     if (matchedTail) {
       const older = rebuilt.messages.length - current.length
-      if (older > 0) current.unshift(...rebuilt.messages.slice(0, older))
+      if (older > 0) {
+        const existingIds = new Set(current.map(m => m.id))
+        const existingUserTexts = new Set(current.filter(m => m.role === 'user').map(m => m.text))
+        const head = rebuilt.messages.slice(0, older).filter(m => {
+          if (existingIds.has(m.id)) return false
+          // Never prepend a duplicate copy of a user turn already on screen
+          // (e.g. local-<uuid> vs row-<id> during a live multi-tool turn).
+          if (m.role === 'user' && existingUserTexts.has(m.text)) return false
+          return true
+        })
+        if (head.length) current.unshift(...head)
+      }
     } else {
       // Multi-step turns store multiple assistant/tool rows in the DB while
       // live streaming accumulates into one pending assistant message. Anchor
