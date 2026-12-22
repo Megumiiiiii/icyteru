@@ -440,6 +440,15 @@ function installContextMenu(): void {
   }, true)
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') close()
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'l') {
+      const target = event.target as HTMLElement | null
+      if (target?.closest?.('textarea, input, [contenteditable="true"]')) return
+      const selected = String(window.getSelection() ?? '').trim()
+      if (!selected) return
+      event.preventDefault()
+      close()
+      window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: selected } }))
+    }
   })
   window.addEventListener('blur', close)
 
@@ -472,6 +481,12 @@ function installContextMenu(): void {
 
     let hasItems = false
     if (selected) {
+      const trimmed = selected.trim()
+      if (trimmed) {
+        add('Quote (Ctrl+L)', () => {
+          window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed } }))
+        })
+      }
       add('Copy', () => void copy(selected))
       add('Select all', () => window.getSelection()?.selectAllChildren(document.body))
       hasItems = true

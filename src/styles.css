@@ -6995,3 +6995,32 @@ body.icyteru-session-dragging * {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Ensure right-click context menu (.icyteru-menu) is crisp and legible on all themes */
+.icyteru-menu {
+  background: color-mix(in srgb, var(--panel) 94%, var(--bg)) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+}
+:root[data-theme="liquid-dark"] .icyteru-menu,
+:root[data-theme="transparent"] .icyteru-menu,
+:root[data-theme="galaxy"] .icyteru-menu,
+:root[data-theme="sea"] .icyteru-menu,
+:root[data-theme="dark"] .icyteru-menu,
+:root[data-theme="abyss"] .icyteru-menu,
+:root[data-theme="github-dark"] .icyteru-menu,
+:root[data-theme="nous"] .icyteru-menu {
+  background: rgba(18, 24, 42, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+:root[data-theme="liquid-light"] .icyteru-menu,
+:root[data-theme="light"] .icyteru-menu,
+:root[data-theme="github-light"] .icyteru-menu,
+:root[data-theme="sakura"] .icyteru-menu,
+:root[data-theme="antartika"] .icyteru-menu,
+:root[data-theme="kraft"] .icyteru-menu {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
