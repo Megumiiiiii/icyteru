@@ -636,6 +636,13 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const [queueOpen, setQueueOpen] = useState(false)
   const [queueEdit, setQueueEdit] = useState<{ id: string; text: string } | null>(null)
   const [atBottom, setAtBottom] = useState(true)
+  const autoLoadCooldownRef = useRef(0)
+  const hasMoreHistoryRef = useRef(false)
+  const loadingEarlierRef = useRef(false)
+  const hydratingHistoryRef = useRef(false)
+  hasMoreHistoryRef.current = Boolean(snapshot.hasMoreHistory)
+  loadingEarlierRef.current = Boolean(snapshot.loadingEarlierHistory)
+  hydratingHistoryRef.current = Boolean(snapshot.hydratingHistory)
   const [files, setFiles] = useState<OutgoingAttachment[]>([])
   const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory())
   const historyIndexRef = useRef(-1)
@@ -1167,6 +1174,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   useEffect(() => {
     atBottomRef.current = true
     setAtBottom(true)
+    autoLoadCooldownRef.current = 0
   }, [snapshot.activeSessionId])
 
   const subagentInspectorOpen = subagentInspectorId !== null
@@ -1212,6 +1220,34 @@ useEffect(() => {
       if (scrollTimer.current) clearTimeout(scrollTimer.current)
       scrollTimer.current = setTimeout(() => node.classList.remove('scrolling'), 700)
       syncAtBottom()
+      // Auto-load older messages when scrolling near the top (Hermes Webapp parity).
+      // The top pill remains visible as a manual fallback if auto-load fails.
+      if (
+        node.scrollTop < 120
+        && hasMoreHistoryRef.current
+        && !loadingEarlierRef.current
+        && !hydratingHistoryRef.current
+        && Date.now() >= autoLoadCooldownRef.current
+        && typeof window.icyteru.loadEarlierHistory === 'function'
+      ) {
+        const prevHeight = node.scrollHeight
+        const prevTop = node.scrollTop
+        autoLoadCooldownRef.current = Date.now() + 1500
+        void window.icyteru.loadEarlierHistory()
+          .then(ok => {
+            if (!ok) {
+              autoLoadCooldownRef.current = Date.now() + 8000
+              return
+            }
+            requestAnimationFrame(() => {
+              const delta = node.scrollHeight - prevHeight
+              if (delta > 0) node.scrollTop = prevTop + delta
+            })
+          })
+          .catch(() => {
+            autoLoadCooldownRef.current = Date.now() + 8000
+          })
+      }
     }
     syncAtBottom()
     node.addEventListener('scroll', onScroll, { passive: true })
