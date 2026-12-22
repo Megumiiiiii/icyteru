@@ -3814,10 +3814,10 @@ export class HermesClient {
       const latestPagination = asRecord(asRecord(latestRaw).pagination)
       if (Array.isArray(latestRows) && latestRows.length > 0) {
         const latestPage = historyFromRows(latestRows).messages
-        if (this.transcript.messages.length <= latestPage.length) {
-          this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
-        }
-        this.historyLoadedRows = Math.max(this.historyLoadedRows, latestRows.length)
+        // Always paint the fresh latest page from REST so returning to a cached
+        // session never freezes on an old mid-turn snapshot missing the final reply.
+        this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
+        this.historyLoadedRows = latestRows.length
         this.historyBeforeCursor = typeof latestPagination.next_cursor === 'string' && latestPagination.next_cursor
           ? latestPagination.next_cursor
           : null
