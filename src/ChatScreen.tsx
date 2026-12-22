@@ -663,7 +663,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       setSessionRefs(prev => (prev.some(p => p.id === item.id) ? prev : [...prev, item]))
       composer.current?.focus()
     }
-    const onQuoteText = (event: Event) => {
+    const onReplyText = (event: Event) => {
       const detail = (event as CustomEvent<{ text?: string; author?: 'assistant' | 'user' | null }>).detail
       const text = detail?.text?.trim()
       if (!text) return
@@ -673,12 +673,31 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
       requestAnimationFrame(() => composer.current?.focus())
     }
+    const onQuoteText = (event: Event) => {
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text?.trim()
+      if (!text) return
+      const quoted = text.split(/\r?\n/).map(line => `> ${line}`).join('\n')
+      const current = draftRef.current
+      const next = current.trim().length > 0
+        ? `${current.replace(/\s+$/, '')}\n\n${quoted}\n\n`
+        : `${quoted}\n\n`
+      setDraftValue(next)
+      try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
+      requestAnimationFrame(() => {
+        const el = composer.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(next.length, next.length)
+      })
+    }
     window.addEventListener('icyteru:session-drag', onDragState)
     window.addEventListener('icyteru:session-drop-composer', onSessionDrop)
+    window.addEventListener('icyteru:reply-text', onReplyText)
     window.addEventListener('icyteru:quote-text', onQuoteText)
     return () => {
       window.removeEventListener('icyteru:session-drag', onDragState)
       window.removeEventListener('icyteru:session-drop-composer', onSessionDrop)
+      window.removeEventListener('icyteru:reply-text', onReplyText)
       window.removeEventListener('icyteru:quote-text', onQuoteText)
     }
   }, [snapshot.activeProfile])

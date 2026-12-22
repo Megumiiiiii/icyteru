@@ -495,12 +495,14 @@ function installContextMenu(): void {
       const trimmed = selected.trim()
       if (trimmed) {
         const author = detectQuoteAuthor(window.getSelection()?.anchorNode ?? null)
-        add('Reply / Quote (Ctrl+L)', () => {
-          window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed, author } }))
+        add('Reply', () => {
+          window.dispatchEvent(new CustomEvent('icyteru:reply-text', { detail: { text: trimmed, author } }))
+        })
+        add('Quote (Ctrl+L)', () => {
+          window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed } }))
         })
       }
-      add('Copy', () => void copy(selected))
-      add('Select all', () => window.getSelection()?.selectAllChildren(document.body))
+      add('Copy (Ctrl+C)', () => void copy(selected))
       hasItems = true
     }
     if (hasLink) {
