@@ -1990,7 +1990,7 @@ useEffect(() => {
           </div>
         )}
         <div className="transcript-stage">
-          <div className="transcript" ref={scroller}>
+          <div className="transcript" ref={scroller} key={snapshot.activeSessionId || 'new-chat'}>
             {snapshot.hasMoreHistory && (
               <div className="load-earlier-wrap">
                 <button

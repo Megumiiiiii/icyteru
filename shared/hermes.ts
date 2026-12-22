@@ -2028,6 +2028,10 @@ export class HermesClient {
     this.cacheActiveTranscript()
     this.openEpoch += 1
     this.openingEpoch = 0
+    if (this.rowRefreshTimer !== null) {
+      clearTimeout(this.rowRefreshTimer)
+      this.rowRefreshTimer = null
+    }
     this.stopSubagentPolling()
     const previous = this.live
     const previousProfile = this.activeProfile
@@ -2038,6 +2042,13 @@ export class HermesClient {
     this.question = null
     this.subagents = []
     this.side.reasoning = ''
+    if (this.side.globalModel) {
+      this.side.models = {
+        ...this.side.models,
+        currentModel: this.side.globalModel,
+        currentProvider: this.side.globalProvider || this.side.models.currentProvider
+      }
+    }
     this.resetTokenRate()
     this.forgetSession()
     this.emit()
@@ -2643,24 +2654,42 @@ export class HermesClient {
   }
 
   async setModel(model: string, provider: string, confirm = false): Promise<string> {
-    const response = await this.postJson('/api/model/set', {
-      scope: 'main',
-      provider,
-      model,
-      confirm_expensive_model: confirm,
-      profile: this.activeProfile || undefined
-    })
-    const body = asRecord(response)
-    if (body.confirm_required === true && !confirm) {
-      throw new Error(String(body.confirm_message || 'Hermes asked for confirmation before switching to this model.'))
-    }
-    if (body.ok === false) {
-      throw new Error(String(body.confirm_message || body.detail || 'Hermes did not change the model.'))
+    const previousModel = this.side.models.currentModel
+    const previousProvider = this.side.models.currentProvider
+    const previousGlobalModel = this.side.globalModel
+    const previousGlobalProvider = this.side.globalProvider
+    // Optimistically reflect the chosen model in the header immediately; roll back
+    // if the gateway rejects the change or asks for confirmation.
+    this.side.models = { ...this.side.models, currentModel: model, currentProvider: provider }
+    this.side.globalModel = model
+    this.side.globalProvider = provider
+    this.emit()
+    try {
+      const response = await this.postJson('/api/model/set', {
+        scope: 'main',
+        provider,
+        model,
+        confirm_expensive_model: confirm,
+        profile: this.activeProfile || undefined
+      })
+      const body = asRecord(response)
+      if (body.confirm_required === true && !confirm) {
+        throw new Error(String(body.confirm_message || 'Hermes asked for confirmation before switching to this model.'))
+      }
+      if (body.ok === false) {
+        throw new Error(String(body.confirm_message || body.detail || 'Hermes did not change the model.'))
+      }
+    } catch (error) {
+      this.side.models = { ...this.side.models, currentModel: previousModel, currentProvider: previousProvider }
+      this.side.globalModel = previousGlobalModel
+      this.side.globalProvider = previousGlobalProvider
+      this.emit()
+      throw error
     }
     if (this.live) {
-      await this.tryRpc('command.dispatch', this.scope({ session_id: this.live.live, name: 'model', arg: model }))
+      void this.tryRpc('command.dispatch', this.scope({ session_id: this.live.live, name: 'model', arg: model }))
     }
-    await this.refreshSideData()
+    void this.refreshSideData()
     return 'Model saved on Hermes. New messages use it.'
   }
 
@@ -4012,6 +4041,7 @@ export class HermesClient {
 
   private async refreshTranscriptFromRows(): Promise<void> {
     const live = this.live
+    const epoch = this.openEpoch
     if (!live) return
     const base = `/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200`
     // The gateway accepts only order=oldest|latest for /messages (anything else is a
@@ -4019,7 +4049,7 @@ export class HermesClient {
     // back into chronological order below.
     const payload = await this.getJson(this.profileApiPath(`${base}&order=latest`)).catch(() => null)
       ?? await this.getJson(this.profileApiPath(base)).catch(() => null)
-    if (!payload || this.live !== live) return
+    if (!payload || this.live !== live || this.openEpoch !== epoch) return
     const rawRows = Array.isArray(payload) ? payload : asRecord(payload).messages
     if (!Array.isArray(rawRows) || rawRows.length === 0) return
     const firstTs = Number(asRecord(rawRows[0]).timestamp ?? asRecord(rawRows[0]).created_at ?? 0)
