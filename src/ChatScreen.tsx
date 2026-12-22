@@ -641,7 +641,11 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const historyIndexRef = useRef(-1)
   const historyStashRef = useRef('')
   const [sessionRefs, setSessionRefs] = useState<Array<{ id: string; title: string; profile: string }>>([])
+  const [replyQuote, setReplyQuote] = useState<{ author: 'assistant' | 'user' | null; excerpt: string; fullText: string } | null>(null)
   const [composerDropActive, setComposerDropActive] = useState(false)
+  useEffect(() => {
+    setReplyQuote(null)
+  }, [snapshot.activeSessionId, snapshot.activeProfile])
   useEffect(() => {
     const onDragState = (event: Event) => {
       const detail = (event as CustomEvent<{ overComposer?: boolean }>).detail
@@ -660,21 +664,14 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       composer.current?.focus()
     }
     const onQuoteText = (event: Event) => {
-      const text = (event as CustomEvent<{ text?: string }>).detail?.text?.trim()
+      const detail = (event as CustomEvent<{ text?: string; author?: 'assistant' | 'user' | null }>).detail
+      const text = detail?.text?.trim()
       if (!text) return
-      const quoted = text.split(/\r?\n/).map(line => `> ${line}`).join('\n')
-      const current = draftRef.current
-      const next = current.trim().length > 0
-        ? `${current.replace(/\s+$/, '')}\n\n${quoted}\n\n`
-        : `${quoted}\n\n`
-      setDraftValue(next)
+      const oneLine = text.replace(/\s+/g, ' ').trim()
+      const excerpt = oneLine.length > 240 ? `${oneLine.slice(0, 239)}…` : oneLine
+      setReplyQuote({ author: detail?.author ?? null, excerpt, fullText: text })
       try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
-      requestAnimationFrame(() => {
-        const el = composer.current
-        if (!el) return
-        el.focus()
-        el.setSelectionRange(next.length, next.length)
-      })
+      requestAnimationFrame(() => composer.current?.focus())
     }
     window.addEventListener('icyteru:session-drag', onDragState)
     window.addEventListener('icyteru:session-drop-composer', onSessionDrop)
@@ -1525,10 +1522,12 @@ useEffect(() => {
   async function submit(text: string, sendingFiles: OutgoingAttachment[], force = false): Promise<void> {
     if ((!text && sendingFiles.length === 0 && sessionRefs.length === 0) || (sending && !force)) return
     const refsToSend = sessionRefs
+    const quoteToSend = replyQuote
     const refPrefix = refsToSend.length
       ? refsToSend.map(r => `@session:${r.profile}/${r.id}`).join(' ')
       : ''
-    const outboundText = refPrefix ? (text ? `${refPrefix}\n${text}` : refPrefix) : text
+    const quotePrefix = quoteToSend ? `[Replying to: "${quoteToSend.excerpt}"]` : ''
+    const outboundText = [refPrefix, quotePrefix, text].filter(Boolean).join('\n\n')
     if (text.trim()) {
       setPromptHistory(recordPromptHistory(text))
     }
@@ -1537,6 +1536,7 @@ useEffect(() => {
     setDraftValue('')
     setFiles([])
     setSessionRefs([])
+    setReplyQuote(null)
     setSending(true)
     setNotice('')
     atBottomRef.current = true
@@ -1547,6 +1547,7 @@ useEffect(() => {
       // A failed send must not eat what the user typed: put the draft and the
       // attachments back so they can retry (the clarify answer path does this too).
       setDraftValue(text)
+      if (quoteToSend) setReplyQuote(quoteToSend)
       if (refsToSend.length) setSessionRefs(current => [...refsToSend, ...current.filter(c => !refsToSend.some(r => r.id === c.id))])
       if (sendingFiles.length) setFiles(current => [...sendingFiles, ...current])
       setNotice(error instanceof Error ? error.message : 'Message was not sent.')
@@ -2276,6 +2277,25 @@ useEffect(() => {
                 </button>
               </span>
             ))}
+          </div>
+        )}
+        {replyQuote && (
+          <div className="reply-quote-bar" role="status" aria-label="Replying to quoted text">
+            <span className="reply-quote-icon" aria-hidden="true">↳</span>
+            <span className="reply-quote-text" title={replyQuote.fullText}>
+              <span className="reply-quote-label">
+                Replying to {replyQuote.author === 'user' ? 'You' : (snapshot.profileName || 'Hermes')}:
+              </span>{' '}
+              <span className="reply-quote-excerpt">{replyQuote.excerpt}</span>
+            </span>
+            <button
+              type="button"
+              className="reply-quote-close"
+              aria-label="Clear quoted reply"
+              onClick={() => setReplyQuote(null)}
+            >
+              ×
+            </button>
           </div>
         )}
         <form

@@ -438,16 +438,27 @@ function installContextMenu(): void {
   document.addEventListener('mousedown', event => {
     if (menu && !menu.contains(event.target as Node)) close()
   }, true)
+  const detectQuoteAuthor = (node: Node | null): 'assistant' | 'user' | null => {
+    const el = node instanceof Element ? node : node?.parentElement ?? null
+    if (!el) return null
+    if (el.closest('.bubble.user')) return 'user'
+    if (el.closest('.bubble.assistant')) return 'assistant'
+    return null
+  }
+
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') close()
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'l') {
       const target = event.target as HTMLElement | null
       if (target?.closest?.('textarea, input, [contenteditable="true"]')) return
-      const selected = String(window.getSelection() ?? '').trim()
+      const sel = window.getSelection()
+      const selected = String(sel ?? '').trim()
       if (!selected) return
       event.preventDefault()
       close()
-      window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: selected } }))
+      window.dispatchEvent(new CustomEvent('icyteru:quote-text', {
+        detail: { text: selected, author: detectQuoteAuthor(sel?.anchorNode ?? null) }
+      }))
     }
   })
   window.addEventListener('blur', close)
@@ -483,8 +494,9 @@ function installContextMenu(): void {
     if (selected) {
       const trimmed = selected.trim()
       if (trimmed) {
-        add('Quote (Ctrl+L)', () => {
-          window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed } }))
+        const author = detectQuoteAuthor(window.getSelection()?.anchorNode ?? null)
+        add('Reply / Quote (Ctrl+L)', () => {
+          window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed, author } }))
         })
       }
       add('Copy', () => void copy(selected))
