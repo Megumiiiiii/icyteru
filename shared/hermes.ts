@@ -238,7 +238,11 @@ export class HermesClient {
       version: this.version,
       transcript: this.transcript,
       hydratingHistory: Boolean(this.historyHydration) || (this.openingEpoch > 0 && this.openingEpoch === this.openEpoch),
-      hasMoreHistory: this.historyHasMore,
+      hasMoreHistory: this.historyHasMore || Boolean(
+        this.live && this.historyLoadedRows > 0 && this.sessions.some(
+          s => (s.id === this.live?.stored || s.id === this.live?.live) && (s.messageCount || 0) > this.historyLoadedRows
+        )
+      ),
       loadingEarlierHistory: this.loadingEarlier,
       sessions: this.sessions,
       question: this.question,
@@ -3809,15 +3813,33 @@ export class HermesClient {
       const latestPagination = asRecord(asRecord(latestRaw).pagination)
       if (Array.isArray(latestRows) && latestRows.length > 0) {
         const latestPage = historyFromRows(latestRows).messages
-        this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
-        this.historyLoadedRows = latestRows.length
+        if (this.transcript.messages.length <= latestPage.length) {
+          this.transcript = { messages: latestPage, streaming: this.transcript.streaming }
+        }
+        this.historyLoadedRows = Math.max(this.historyLoadedRows, latestRows.length)
         this.historyBeforeCursor = typeof latestPagination.next_cursor === 'string' && latestPagination.next_cursor
           ? latestPagination.next_cursor
           : null
-        this.historyHasMore = latestPagination.has_more === true || latestRows.length >= pageSize
+        this.historyHasMore = latestPagination.has_more === true
+          || latestRows.length >= pageSize
+          || expected > this.historyLoadedRows
         painted = true
         if (this.openingEpoch === epoch) this.openingEpoch = 0
         this.emit()
+        // If a single long agent turn filled the entire newest 120 rows without a
+        // single user message (e.g. 200+ tool steps), pull older pages so the user
+        // prompt and any earlier todo_list/context stay visible instead of vanishing.
+        let extraPages = 0
+        while (
+          this.openEpoch === epoch
+          && this.historyHasMore
+          && extraPages < 5
+          && !this.transcript.messages.some(m => m.role === 'user')
+        ) {
+          extraPages += 1
+          const loaded = await this.loadEarlierHistory()
+          if (!loaded) break
+        }
       } else if (expected > 0 && !this.transcript.messages.length) {
         // Safety fallback: if REST returned empty/HTML on a non-empty session, pull messages via WS session.resume.
         const full = await this.rpc('session.resume', this.scope({ session_id: id })).catch(() => null)
@@ -4043,7 +4065,7 @@ export class HermesClient {
     const live = this.live
     const epoch = this.openEpoch
     if (!live) return
-    const base = `/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200`
+    const base = `/api/sessions/${encodeURIComponent(live.stored)}/messages?limit=200&include_compacted=true`
     // The gateway accepts only order=oldest|latest for /messages (anything else is a
     // 400). "latest" is the newest page; the rows come newest-first and are put
     // back into chronological order below.

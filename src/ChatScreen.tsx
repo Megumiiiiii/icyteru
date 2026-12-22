@@ -1240,7 +1240,7 @@ useEffect(() => {
       ro?.disconnect()
       if (scrollTimer.current) clearTimeout(scrollTimer.current)
     }
-  }, [subagentInspectorOpen])
+  }, [subagentInspectorOpen, snapshot.activeSessionId])
 
   function jumpToLatest() {
     const node = scroller.current
@@ -1999,7 +1999,11 @@ useEffect(() => {
                   disabled={snapshot.loadingEarlierHistory === true}
                   onClick={() => void window.icyteru.loadEarlierHistory?.()}
                 >
-                  {snapshot.loadingEarlierHistory ? 'Loading earlier messages…' : 'Load earlier messages'}
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 19V5" />
+                    <path d="m5 12 7-7 7 7" />
+                  </svg>
+                  <span>{snapshot.loadingEarlierHistory ? 'Loading earlier messages…' : 'Load earlier messages'}</span>
                 </button>
               </div>
             )}
