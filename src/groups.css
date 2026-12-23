@@ -176,6 +176,55 @@
 }
 
 /* Phaeton Group Room inside .group-screen */
+.side-phaeton-toggle .side-groups-left svg {
+  color: var(--ok, #4ec9a0);
+}
+
+.phaeton-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px clamp(14px, 3vw, 28px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.phaeton-rooms-row,
+.phaeton-presence-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-feed {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px clamp(14px, 3vw, 28px) 22px;
+}
+
+.phaeton-thread {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.group-composer-wrap {
+  flex: none;
+}
+
+.group-composer-wrap .phaeton-reply-banner {
+  margin: 0 clamp(14px, 3vw, 28px) 6px;
+}
+
 .phaeton-head-actions {
   margin-left: auto;
   display: flex;
@@ -276,14 +325,17 @@
 }
 
 .phaeton-msg {
-  max-width: min(760px, 92%);
-  padding: 10px 13px;
+  width: fit-content;
+  max-width: min(820px, 94%);
+  padding: 11px 14px;
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .phaeton-msg.mine {
@@ -342,8 +394,17 @@
 .phaeton-msg-body {
   font-size: 13.5px;
   line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.phaeton-msg-body .md {
+  font-size: inherit;
+  line-height: inherit;
+}
+.phaeton-msg-body .md > :first-child {
+  margin-top: 0;
+}
+.phaeton-msg-body .md > :last-child {
+  margin-bottom: 0;
 }
 
 .phaeton-reply-banner {

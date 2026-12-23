@@ -1081,12 +1081,33 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
         })}
         {visibleProfiles.length === 0 && <p className="empty-list">All agents are hidden. Use the eye button beside Settings to unhide one.</p>}
       </div>
+      <div className="side-groups" aria-label="Phaeton">
+        <button
+          className={`side-groups-toggle side-phaeton-toggle${phaetonOpen ? ' active' : ''}`}
+          type="button"
+          title="Phaeton Room (live multi-agent bridge)"
+          aria-label="Phaeton"
+          aria-pressed={phaetonOpen}
+          onClick={onTogglePhaeton}
+        >
+          <span className="side-groups-left">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+            </svg>
+            <span>Phaeton</span>
+          </span>
+          {phaetonOnline > 0 && (
+            <span className="side-group-online-pill">{phaetonOnline}</span>
+          )}
+        </button>
+      </div>
       <div className="side-groups" aria-label="Groups">
         <div className="side-groups-bar">
           <button
-            className={`side-groups-toggle${groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId) ? ' active' : ''}`}
+            className={`side-groups-toggle${groupsExpanded || Boolean(snapshot.activeGroupId) ? ' active' : ''}`}
             type="button"
-            aria-expanded={groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId)}
+            aria-expanded={groupsExpanded || Boolean(snapshot.activeGroupId)}
             onClick={() => setGroupsExpanded(open => !open)}
           >
             <span className="side-groups-left">
@@ -1097,7 +1118,7 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
               </svg>
               <span>Groups</span>
             </span>
-            <span className="side-groups-badge">{(snapshot.groups || []).length + 1}</span>
+            <span className="side-groups-badge">{(snapshot.groups || []).length}</span>
           </button>
           <button
             className="side-groups-add"
@@ -1114,27 +1135,11 @@ function Sidebar({ snapshot, title, muted, onMuted, updateAvailable, homeOpen, w
             </svg>
           </button>
         </div>
-        {(groupsExpanded || phaetonOpen || Boolean(snapshot.activeGroupId)) && (
+        {(groupsExpanded || Boolean(snapshot.activeGroupId)) && (
           <div className="side-group-list">
-            <button
-              type="button"
-              className={phaetonOpen ? 'side-group-row active' : 'side-group-row'}
-              onClick={onTogglePhaeton}
-            >
-              <span className="side-group-icon phaeton" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
-                </svg>
-              </span>
-              <span className="side-group-copy">
-                <span className="side-group-name">Phaeton Room</span>
-                <span className="side-group-members">Hermes · Gemini · Muse · AGY</span>
-              </span>
-              {phaetonOnline > 0 && (
-                <span className="side-group-online-pill">{phaetonOnline}</span>
-              )}
-            </button>
+            {(snapshot.groups || []).length === 0 && !snapshot.groupsError && (
+              <p className="side-groups-empty">No Hermes groups yet. Tap + to create one.</p>
+            )}
             {(snapshot.groups || []).map(group => {
               const active = snapshot.activeGroupId === group.id
               const names = group.members.map(member => {

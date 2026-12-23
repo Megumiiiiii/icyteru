@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Markdown } from './Markdown'
 import './groups.css'
 
 export interface PhaetonRoomMessage {
@@ -334,13 +335,13 @@ export function PhaetonRoomScreen({
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
-        <div className="group-head-copy">
-          <h1 className="group-head-title">Phaeton Room</h1>
-          <span className="group-head-sub">
+        <div className="group-title">
+          <h1>Phaeton Room</h1>
+          <p className="group-sub">
             {online.length > 0
               ? `Online: ${online.join(', ')}`
               : 'Live multi-agent room (Hermes · Gemini · Muse · Antigravity)'}
-          </span>
+          </p>
         </div>
         <div className="phaeton-head-actions">
           {config.url && (
@@ -412,33 +413,45 @@ export function PhaetonRoomScreen({
       )}
 
       {config.url && !needsLogin && (
-        <div className="phaeton-online-bar" style={{ flexWrap: 'wrap', gap: 6 }} aria-label="Phaeton rooms">
-          {(rooms.length > 0 ? rooms : [{ id: 'general', name: 'General', hermesProfiles: [], online: [], messageCount: 0 }]).map(r => (
+        <div className="phaeton-toolbar" aria-label="Phaeton rooms and presence">
+          <div className="phaeton-rooms-row">
+            {(rooms.length > 0 ? rooms : [{ id: 'general', name: 'General', hermesProfiles: [], online: [], messageCount: 0 }]).map(r => (
+              <button
+                key={r.id}
+                type="button"
+                className={r.id === activeRoomId ? 'solid tiny' : 'ghost tiny'}
+                onClick={() => setActiveRoomId(r.id)}
+                title={r.hermesProfiles.length ? `Hermes: ${r.hermesProfiles.join(', ')}` : 'Group Room'}
+              >
+                #{r.name}{r.hermesProfiles.length > 0 ? ` (${r.hermesProfiles.join('+')})` : ''}
+              </button>
+            ))}
             <button
-              key={r.id}
               type="button"
-              className={r.id === activeRoomId ? 'solid tiny' : 'ghost tiny'}
-              onClick={() => setActiveRoomId(r.id)}
-              title={r.hermesProfiles.length ? `Hermes: ${r.hermesProfiles.join(', ')}` : 'Group Room'}
+              className={creatingRoom ? 'solid tiny' : 'ghost tiny'}
+              onClick={() => setCreatingRoom(v => !v)}
             >
-              #{r.name}{r.hermesProfiles.length > 0 ? ` (${r.hermesProfiles.join('+')})` : ''}
+              + Room
             </button>
-          ))}
-          <button
-            type="button"
-            className={creatingRoom ? 'solid tiny' : 'ghost tiny'}
-            onClick={() => setCreatingRoom(v => !v)}
-          >
-            + Room
-          </button>
-          <button
-            type="button"
-            className="ghost tiny"
-            onClick={copyInvitePrompt}
-            title="Copy prompt to invite Gemini App / Muse.ai / Antigravity into this room"
-          >
-            {copiedInvite ? 'Copied!' : 'Copy Invite'}
-          </button>
+            <button
+              type="button"
+              className="ghost tiny"
+              onClick={copyInvitePrompt}
+              title="Copy prompt to invite Gemini App / Muse.ai / Antigravity into this room"
+            >
+              {copiedInvite ? 'Copied!' : 'Copy Invite'}
+            </button>
+          </div>
+          {online.length > 0 && (
+            <div className="phaeton-presence-row" aria-label="Online agents">
+              {online.map(agent => (
+                <span className="phaeton-online-pill" key={agent}>
+                  <i className="phaeton-online-dot" aria-hidden="true" />
+                  {agent}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -478,17 +491,6 @@ export function PhaetonRoomScreen({
           )}
           <button type="submit" className="solid tiny">Buat Room</button>
         </form>
-      )}
-
-      {config.url && online.length > 0 && (
-        <div className="phaeton-online-bar" aria-label="Online agents">
-          {online.map(agent => (
-            <span className="phaeton-online-pill" key={agent}>
-              <i className="phaeton-online-dot" aria-hidden="true" />
-              {agent}
-            </span>
-          ))}
-        </div>
       )}
 
       {!config.url ? (
@@ -545,6 +547,7 @@ export function PhaetonRoomScreen({
       ) : (
         <>
           <div className="group-feed" ref={scrollRef}>
+            <div className="phaeton-thread">
             {loading && messages.length === 0 && (
               <p className="group-empty">Connecting to Phaeton Room…</p>
             )}
@@ -579,10 +582,13 @@ export function PhaetonRoomScreen({
                       <strong>{parent.from}</strong>: {parent.text.slice(0, 120)}{parent.text.length > 120 ? '…' : ''}
                     </div>
                   )}
-                  <div className="phaeton-msg-body">{msg.text}</div>
+                  <div className="phaeton-msg-body">
+                    <Markdown text={msg.text} />
+                  </div>
                 </article>
               )
             })}
+            </div>
           </div>
 
           {error && <p className="group-error">{error}</p>}
