@@ -2099,9 +2099,10 @@ export class HermesClient {
         } catch (error) {
           const message = error instanceof Error ? error.message : ''
           if (!/invalid|unexpected|unknown param/i.test(message)) throw error
-          // Fall back if an older gateway rejects reply_to or input_id.
+          // Fall back if the gateway rejects reply_to (older build or missing anchor)
+          // or input_id. Always strip reply_to first when it is present.
           const fallback = { ...params }
-          if (/reply_to/i.test(message)) delete fallback.reply_to
+          if ('reply_to' in fallback) delete fallback.reply_to
           else delete fallback.input_id
           await this.rpc('prompt.submit', this.scope(fallback))
         }

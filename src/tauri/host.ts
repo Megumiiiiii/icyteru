@@ -496,9 +496,17 @@ function installContextMenu(): void {
     if (selected) {
       const trimmed = selected.trim()
       if (trimmed) {
-        const author = detectQuoteAuthor(window.getSelection()?.anchorNode ?? null)
+        const anchorNode = window.getSelection()?.anchorNode ?? null
+        const author = detectQuoteAuthor(anchorNode)
+        const anchorEl = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement ?? null
+        const bubbleEl = anchorEl?.closest?.('article[data-msg-id]') as HTMLElement | null
+        const msgId = bubbleEl?.dataset.msgId || ''
+        const rowMatch = /^row-(\d+)$/.exec(msgId)
+        const rowId = rowMatch ? Number(rowMatch[1]) : undefined
         add('Reply', () => {
-          window.dispatchEvent(new CustomEvent('icyteru:reply-text', { detail: { text: trimmed, author } }))
+          window.dispatchEvent(new CustomEvent('icyteru:reply-text', {
+            detail: { text: trimmed, author, ...(msgId ? { messageId: msgId } : {}), ...(rowId ? { rowId } : {}) }
+          }))
         })
         add('Quote (Ctrl+L)', () => {
           window.dispatchEvent(new CustomEvent('icyteru:quote-text', { detail: { text: trimmed } }))

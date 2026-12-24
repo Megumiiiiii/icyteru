@@ -648,7 +648,7 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
   const historyIndexRef = useRef(-1)
   const historyStashRef = useRef('')
   const [sessionRefs, setSessionRefs] = useState<Array<{ id: string; title: string; profile: string }>>([])
-  const [replyQuote, setReplyQuote] = useState<{ author: 'assistant' | 'user' | null; excerpt: string; fullText: string } | null>(null)
+  const [replyQuote, setReplyQuote] = useState<{ author: 'assistant' | 'user' | null; excerpt: string; fullText: string; messageId?: string; rowId?: number } | null>(null)
   const [composerDropActive, setComposerDropActive] = useState(false)
   useEffect(() => {
     setReplyQuote(null)
@@ -671,12 +671,18 @@ export function ChatScreen({ snapshot, hidden = false, leftHidden = false, onTog
       composer.current?.focus()
     }
     const onReplyText = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: string; author?: 'assistant' | 'user' | null }>).detail
+      const detail = (event as CustomEvent<{ text?: string; author?: 'assistant' | 'user' | null; messageId?: string; rowId?: number }>).detail
       const text = detail?.text?.trim()
       if (!text) return
       const oneLine = text.replace(/\s+/g, ' ').trim()
       const excerpt = oneLine.length > 240 ? `${oneLine.slice(0, 239)}…` : oneLine
-      setReplyQuote({ author: detail?.author ?? null, excerpt, fullText: text })
+      setReplyQuote({
+        author: detail?.author ?? null,
+        excerpt,
+        fullText: text,
+        ...(detail?.messageId ? { messageId: detail.messageId } : {}),
+        ...(typeof detail?.rowId === 'number' && detail.rowId > 0 ? { rowId: detail.rowId } : {})
+      })
       try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
       requestAnimationFrame(() => composer.current?.focus())
     }
@@ -1584,7 +1590,10 @@ useEffect(() => {
     const replyToWire = quoteToSend
       ? {
           author: quoteToSend.author === 'user' ? 'user' as const : 'assistant' as const,
-          excerpt: quoteToSend.excerpt
+          excerpt: quoteToSend.excerpt,
+          ...(quoteToSend.messageId ? { message_id: quoteToSend.messageId } : {}),
+          ...(quoteToSend.rowId && quoteToSend.rowId > 0 ? { row_id: quoteToSend.rowId } : {}),
+          ...(!quoteToSend.messageId && !(quoteToSend.rowId && quoteToSend.rowId > 0) ? { message_id: 'quote' } : {})
         }
       : undefined
     const outboundText = [refPrefix, text].filter(Boolean).join('\n\n')
@@ -3029,7 +3038,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                 <div className="date-divider" role="separator"><span>{day.label}</span></div>
               )}
               {(media.text.trim() || hasAttach) && (
-                <article className="bubble user">
+                <article className="bubble user" data-msg-id={message.id}>
                   <MessageActions
                     id={`${message.id}:0`}
                     role="user"
@@ -3202,7 +3211,7 @@ const TranscriptMessages = memo(function TranscriptMessages({ messages, profileN
                           if (!displayText.trim() && !showAttach) return null
                           const links = linkPreviews && displayText.trim() ? extractPreviewLinks(displayText) : []
                           return (
-                            <article className={`bubble ${message.role}`} key={`t-${segIdx}`}>
+                            <article className={`bubble ${message.role}`} data-msg-id={message.id} key={`t-${segIdx}`}>
                               <MessageActions
                                 id={`${message.id}:${i}:${segIdx}`}
                                 role="assistant"
