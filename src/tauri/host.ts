@@ -60,9 +60,20 @@ let publishTimer: ReturnType<typeof setTimeout> | null = null
 let publishPending = false
 const listeners = new Set<(snapshot: Snapshot) => void>()
 
-const RECONNECT_DELAYS_MS = [750, 1500, 2500, 4000, 6000, 10000]
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 6000, 8000]
+const DISCONNECT_BANNER_GRACE_MS = 10_000
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+let disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null
+let pendingDisconnectMessage = ''
 let reconnectAttempt = 0
+
+function clearDisconnectGrace(): void {
+  if (disconnectGraceTimer) {
+    clearTimeout(disconnectGraceTimer)
+    disconnectGraceTimer = null
+  }
+  pendingDisconnectMessage = ''
+}
 
 /**
  * A dropped socket is not a broken setup, but the user still needs to know it
@@ -97,7 +108,11 @@ function isTransientNetworkError(message: string): boolean {
 }
 
 function isAuthError(message: string): boolean {
-  return /token|password|sign in|unauthorized|forbidden|401|403|refused the/i.test(message)
+  return /\b401\b|unauthorized|invalid token|wrong password|incorrect password|sign in again|authentication failed/i.test(message)
+}
+
+function isSoftDisconnect(message: string): boolean {
+  return /os error 1005[0-9]|forcibly closed|connection reset|reset by peer|broken pipe|econnreset|connection aborted|network is unreachable|gateway closed|socket closed|timed out|timeout|failed to fetch|networkerror/i.test(message)
 }
 
 function clearReconnectTimer(): void {
@@ -121,15 +136,45 @@ function scheduleReconnect(): void {
 const client = new HermesClient(() => {
   if (client.lastError) {
     const message = client.lastError
-    // Show the reason and keep the retry button, but never the raw IO text; the
-    // reconnect is already scheduled, so the banner says so.
-    status = ''
-    error = isTransientNetworkError(message) ? describeDisconnect(message) : message
-    phase = 'error'
-    scheduleReconnect()
+    client.lastError = ''
+    if (isSoftDisconnect(message) && !isAuthError(message) && saved.url) {
+      // Brief drops (Wi-Fi blip, brief proxy reset) reconnect silently first.
+      // Only show the warning banner if reconnection is still failing after the grace window.
+      pendingDisconnectMessage = describeDisconnect(message)
+      status = 'Reconnecting…'
+      if (!disconnectGraceTimer && !error) {
+        disconnectGraceTimer = setTimeout(() => {
+          disconnectGraceTimer = null
+          if (!client.state.connected && pendingDisconnectMessage) {
+            error = pendingDisconnectMessage
+            phase = 'error'
+            publish()
+          }
+        }, DISCONNECT_BANNER_GRACE_MS)
+      }
+      scheduleReconnect()
+    } else {
+      clearDisconnectGrace()
+      status = ''
+      error = isTransientNetworkError(message) ? describeDisconnect(message) : message
+      phase = 'error'
+      scheduleReconnect()
+    }
+  } else if (client.state.connected) {
+    clearDisconnectGrace()
+    reconnectAttempt = 0
   }
   publish()
 })
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (!saved.url || client.state.connected) return
+    reconnectAttempt = 0
+    clearReconnectTimer()
+    void ensureConnected()
+  })
+}
 
 async function loadConnection(): Promise<SavedConnection> {
   try {

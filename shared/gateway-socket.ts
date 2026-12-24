@@ -48,8 +48,8 @@ export class HermesSocket {
   private readonly maxMissedPings: number
 
   constructor(private readonly handlers: RpcHandlers, options: SocketOptions = {}) {
-    this.heartbeatMs = options.heartbeatMs ?? 7000
-    this.pingTimeoutMs = options.pingTimeoutMs ?? 4000
+    this.heartbeatMs = options.heartbeatMs ?? 12000
+    this.pingTimeoutMs = options.pingTimeoutMs ?? 6000
     this.maxMissedPings = options.maxMissedPings ?? 2
   }
 
@@ -69,7 +69,7 @@ export class HermesSocket {
       const timer = setTimeout(() => {
         fail(new Error('The gateway did not open a chat connection in time.'))
         socket.close()
-      }, 8000)
+      }, 10000)
 
       socket.addEventListener('open', () => {
         this.opened = true

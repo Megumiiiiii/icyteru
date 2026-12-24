@@ -134,7 +134,7 @@ function describeDisconnect(message: string): string {
  * card, otherwise a routine retry looks like a failure.
  */
 function isTransientNetworkError(message: string): boolean {
-  return /os error 1005[0-9]|forcibly closed|connection reset|reset by peer|broken pipe|econnreset|connection aborted|network is unreachable/i.test(message)
+  return /os error 1005[0-9]|forcibly closed|connection reset|reset by peer|broken pipe|econnreset|connection aborted|network is unreachable|gateway closed|socket closed|timed out|timeout|failed to fetch|networkerror/i.test(message)
 }
 
 const client = new HermesClient(() => {
