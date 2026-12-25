@@ -1853,13 +1853,32 @@ useEffect(() => {
     await submit(text, files)
   }
 
-  async function chooseSendAction(action: 'stop' | 'steer' | 'redirect' | 'queue'): Promise<void> {
+  async function chooseSendAction(action: 'stop' | 'interrupt-send' | 'steer' | 'redirect' | 'queue'): Promise<void> {
     const pending = sendActions
     if (!pending) return
     if (action === 'stop') {
       setSendActions(null)
       await window.icyteru.interrupt()
       setNotice('Stopped the current task. Your message is still in the composer.')
+      return
+    }
+    if (action === 'interrupt-send') {
+      setSendActions(null)
+      setDraftValue('')
+      setFiles([])
+      try {
+        if (window.icyteru.interruptAndSend) {
+          await window.icyteru.interruptAndSend(pending.text, pending.files)
+        } else {
+          await window.icyteru.interrupt()
+          await submit(pending.text, pending.files)
+        }
+        setNotice('Interrupted current task and sent your message.')
+      } catch (error) {
+        setDraftValue(pending.text)
+        setFiles(pending.files)
+        setNotice(error instanceof Error ? error.message : 'Could not interrupt and send.')
+      }
       return
     }
     if (action === 'redirect') {
@@ -2443,6 +2462,9 @@ useEffect(() => {
             <div className="send-menu" ref={sendMenuRef} role="menu" aria-label="What should happen to this message?">
               <button className="danger" type="button" onClick={() => void chooseSendAction('stop')}>
                 <span aria-hidden="true">■</span> Stop current task
+              </button>
+              <button type="button" onClick={() => void chooseSendAction('interrupt-send')}>
+                <span aria-hidden="true">⚡</span> Interrupt &amp; send now
               </button>
               <span className="send-menu-line" />
               <button type="button" disabled={sendActions.files.length > 0} onClick={() => void chooseSendAction('steer')}>

@@ -198,6 +198,7 @@ export class HermesClient {
   /** Delegated children the store knows for the open chat (survives a reload). */
   private storedSubagents: StoredSubagentRow[] = []
   private executionGeneration = 0
+  private turnAdmissionId = ''
   private tokenWindow: Array<{ t: number; chars: number }> = []
   private usageTokensPerSecond: number | null = null
   private revision = 0
@@ -1443,6 +1444,11 @@ export class HermesClient {
       ? body.stored_session_id
       : id
     this.executionGeneration = typeof body.execution_generation === 'number' ? body.execution_generation : 0
+    this.turnAdmissionId = typeof body.turn_admission_id === 'string' && body.turn_admission_id
+      ? body.turn_admission_id
+      : typeof body.active_admission_id === 'string' && body.active_admission_id
+        ? body.active_admission_id
+        : ''
     this.revision = typeof body.revision === 'number' ? body.revision : 0
     this.live = {
       live: ids.live,
@@ -2043,6 +2049,7 @@ export class HermesClient {
     const previousProfile = this.activeProfile
     this.live = null
     this.executionGeneration = 0
+    this.turnAdmissionId = ''
     this.revision = 0
     this.transcript = emptyTranscript()
     this.question = null
@@ -2066,12 +2073,18 @@ export class HermesClient {
     if (refresh) void this.refreshSessions()
   }
 
-  async send(text: string, attachments: OutgoingAttachment[] = [], replyTo?: ReplyToMeta): Promise<void> {
+  async send(
+    text: string,
+    attachments: OutgoingAttachment[] = [],
+    replyTo?: ReplyToMeta,
+    options?: { interruptActive?: boolean }
+  ): Promise<void> {
     const body = text.trim()
     if (!body && attachments.length === 0) return
     await this.ensureLive()
     this.resetTokenRate()
     const submissionId = crypto.randomUUID()
+    const interruptAdmissionId = options?.interruptActive && this.turnAdmissionId ? this.turnAdmissionId : ''
     const displayAttachments = attachments.map(file => ({
       name: file.name,
       mime: file.mime,
@@ -2092,19 +2105,25 @@ export class HermesClient {
           session_id: liveId,
           ...await this.promptContent(liveId, body, attachments),
           input_id: submissionId,
-          ...(replyTo ? { reply_to: replyTo } : {})
+          ...(replyTo ? { reply_to: replyTo } : {}),
+          ...(interruptAdmissionId ? { interrupt_admission_id: interruptAdmissionId } : {})
         }
+        let receipt: unknown
         try {
-          await this.rpc('prompt.submit', this.scope(params))
+          receipt = await this.rpc('prompt.submit', this.scope(params))
         } catch (error) {
           const message = error instanceof Error ? error.message : ''
           if (!/invalid|unexpected|unknown param/i.test(message)) throw error
-          // Fall back if the gateway rejects reply_to (older build or missing anchor)
-          // or input_id. Always strip reply_to first when it is present.
+          // Fall back if the gateway rejects interrupt_admission_id, reply_to, or input_id.
           const fallback = { ...params }
-          if ('reply_to' in fallback) delete fallback.reply_to
+          if ('interrupt_admission_id' in fallback) delete fallback.interrupt_admission_id
+          else if ('reply_to' in fallback) delete fallback.reply_to
           else delete fallback.input_id
-          await this.rpc('prompt.submit', this.scope(fallback))
+          receipt = await this.rpc('prompt.submit', this.scope(fallback))
+        }
+        const rec = asRecord(receipt)
+        if (typeof rec.admission_id === 'string' && rec.admission_id) {
+          this.turnAdmissionId = rec.admission_id
         }
       }
       try {
@@ -2292,6 +2311,17 @@ export class HermesClient {
     }
     await this.send(text)
     return null
+  }
+
+  /** Priority-interrupt the active turn with a new prompt via `interrupt_admission_id`,
+   *  falling back to `interrupt()` + `send()` when no admission id is active. */
+  async interruptAndSend(text: string, attachments: OutgoingAttachment[] = [], replyTo?: ReplyToMeta): Promise<void> {
+    if (this.turnAdmissionId) {
+      await this.send(text, attachments, replyTo, { interruptActive: true })
+      return
+    }
+    await this.interrupt().catch(() => undefined)
+    await this.send(text, attachments, replyTo)
   }
 
   /** Resume a paused/held server-owned prompt queue for the active session. */

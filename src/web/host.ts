@@ -529,6 +529,7 @@ export function installWebHost(): void {
     exportSessionMarkdown: (id: string): Promise<{ filename: string; markdown: string }> => client.exportSessionMarkdown(id),
     newChat: () => client.newChat(),
     sendMessage: async (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => client.send(text, attachments, replyTo),
+    interruptAndSend: async (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => client.interruptAndSend(text, attachments, replyTo),
     steer: async (text: string) => client.steer(text),
     redirect: async (text: string) => client.redirect(text),
     queue: async (text: string, attachments?: OutgoingAttachment[]) => client.queue(text, attachments),

@@ -31,6 +31,7 @@ declare global {
       exportSessionMarkdown: (id: string) => Promise<{ filename: string; markdown: string }>
       newChat: () => Promise<void>
       sendMessage: (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => Promise<void>
+      interruptAndSend?: (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => Promise<void>
       steer: (text: string) => Promise<string>
       redirect?: (text: string) => Promise<string>
       queue: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>

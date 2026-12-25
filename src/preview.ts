@@ -634,6 +634,7 @@ export function installPreview(shot: string): void {
     }),
     newChat: () => Promise.resolve(),
     sendMessage: () => Promise.resolve(),
+    interruptAndSend: () => Promise.resolve(),
     steer: () => Promise.resolve('Steered.'),
     redirect: () => Promise.resolve('Redirected.'),
     queue: () => Promise.resolve(),
