@@ -32,7 +32,9 @@ declare global {
       newChat: () => Promise<void>
       sendMessage: (text: string, attachments?: OutgoingAttachment[], replyTo?: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number }) => Promise<void>
       steer: (text: string) => Promise<string>
+      redirect?: (text: string) => Promise<string>
       queue: (text: string, attachments?: OutgoingAttachment[]) => Promise<void>
+      resumeQueue?: () => Promise<boolean>
       deleteQueued: (id: string) => Promise<void>
       editQueued?: (id: string, text: string) => Promise<void>
       sendQueuedNow?: (id: string) => Promise<string | null>

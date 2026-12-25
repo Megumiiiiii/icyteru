@@ -2260,6 +2260,27 @@ export class HermesClient {
     const entry = this.queued.find(item => item.id === id)
     if (!entry) return null
     const text = entry.text
+    // Prefer the atomic server verb `prompt.steer_queued` when the row has an admission id
+    // so a turn completing mid-flight never drops or duplicates the queued message.
+    if (entry.admissionId) {
+      try {
+        const receipt = asRecord(await this.rpc('prompt.steer_queued', {
+          session_id: entry.sessionId,
+          admission_id: entry.admissionId
+        }))
+        if (receipt.status === 'queued' || receipt.status === 'started' || receipt.steering === true || receipt.ok === true) {
+          this.queued = this.queued.filter(item => item !== entry)
+          this.emit()
+          return 'Steered — the agent will read it at its next tool call.'
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : ''
+        // Fall through to legacy remove+steer only when the gateway doesn't support the verb.
+        if (!/method not found|unknown method|invalid|unsupported|not_found/i.test(msg)) {
+          throw error
+        }
+      }
+    }
     await this.removeQueued(id)
     try {
       // steer() resolves with 'not_running' (instead of throwing) when the turn
@@ -2271,6 +2292,53 @@ export class HermesClient {
     }
     await this.send(text)
     return null
+  }
+
+  /** Resume a paused/held server-owned prompt queue for the active session. */
+  async resumeQueue(): Promise<boolean> {
+    const id = this.live?.live || this.live?.stored
+    if (!id) return false
+    try {
+      await this.rpc('prompt.resume_queue', this.scope({ session_id: id }))
+      void this.refreshQueued()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Redirect the active model turn toward new instructions while keeping valid work. */
+  async redirect(text: string): Promise<string> {
+    await this.ensureLive()
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let generation = this.executionGeneration
+      if (!generation) generation = await this.fetchGeneration()
+      if (!generation) return 'not_running'
+      try {
+        const result = await this.rpc('session.redirect', this.scope({
+          session_id: this.live!.live,
+          text: text.trim(),
+          execution_generation: generation
+        }))
+        const record = asRecord(result)
+        if (record.status === 'redirected' || record.status === 'queued') {
+          return 'Redirected — adjusting the current task.'
+        }
+        if (record.status === 'rejected') return 'not_running'
+        return 'Redirected — adjusting the current task.'
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (attempt === 0 && /stale|generation/i.test(message)) {
+          this.executionGeneration = await this.fetchGeneration()
+          continue
+        }
+        if (/not supported|does not support|method not found/i.test(message)) {
+          return this.steer(text)
+        }
+        throw error
+      }
+    }
+    return 'not_running'
   }
 
   private startQueuePolling(): void {

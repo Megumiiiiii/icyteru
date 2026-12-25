@@ -1853,13 +1853,37 @@ useEffect(() => {
     await submit(text, files)
   }
 
-  async function chooseSendAction(action: 'stop' | 'steer' | 'queue'): Promise<void> {
+  async function chooseSendAction(action: 'stop' | 'steer' | 'redirect' | 'queue'): Promise<void> {
     const pending = sendActions
     if (!pending) return
     if (action === 'stop') {
       setSendActions(null)
       await window.icyteru.interrupt()
       setNotice('Stopped the current task. Your message is still in the composer.')
+      return
+    }
+    if (action === 'redirect') {
+      if (pending.files.length > 0) {
+        setNotice('Redirect only sends text. Use Queue for attachments.')
+        return
+      }
+      setSendActions(null)
+      setDraftValue('')
+      setFiles([])
+      try {
+        const result = window.icyteru.redirect
+          ? await window.icyteru.redirect(pending.text)
+          : await window.icyteru.steer(pending.text)
+        if (result === 'not_running') {
+          await submit(pending.text, pending.files)
+        } else {
+          setNotice(result)
+        }
+      } catch (error) {
+        setDraftValue(pending.text)
+        setFiles(pending.files)
+        setNotice(error instanceof Error ? error.message : 'Redirect was not sent.')
+      }
       return
     }
     if (action === 'steer') {
@@ -2423,6 +2447,9 @@ useEffect(() => {
               <span className="send-menu-line" />
               <button type="button" disabled={sendActions.files.length > 0} onClick={() => void chooseSendAction('steer')}>
                 <span aria-hidden="true">↪</span> Steer current task
+              </button>
+              <button type="button" disabled={sendActions.files.length > 0} onClick={() => void chooseSendAction('redirect')}>
+                <span aria-hidden="true">⇄</span> Redirect current task
               </button>
               <button type="button" onClick={() => void chooseSendAction('queue')}>
                 <span aria-hidden="true">⇥</span> Queue for next turn

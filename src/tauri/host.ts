@@ -688,7 +688,9 @@ export async function installTauriHost(): Promise<void> {
       void syncFeedSession()
     },
     steer: async (text: string) => client.steer(text),
+    redirect: async (text: string) => client.redirect(text),
     queue: async (text: string, attachments?: OutgoingAttachment[]) => client.queue(text, attachments),
+    resumeQueue: async () => client.resumeQueue(),
     deleteQueued: async (id: string) => client.removeQueued(id),
     editQueued: async (id: string, text: string) => client.editQueued(id, text),
     sendQueuedNow: async (id: string) => client.sendQueuedNow(id),
