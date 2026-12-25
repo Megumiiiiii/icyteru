@@ -2464,7 +2464,7 @@ useEffect(() => {
                 <span aria-hidden="true">■</span> Stop current task
               </button>
               <button type="button" onClick={() => void chooseSendAction('interrupt-send')}>
-                <span aria-hidden="true">⚡</span> Interrupt &amp; send now
+                <span aria-hidden="true">»</span> Interrupt &amp; send now
               </button>
               <span className="send-menu-line" />
               <button type="button" disabled={sendActions.files.length > 0} onClick={() => void chooseSendAction('steer')}>
