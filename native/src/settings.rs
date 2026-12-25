@@ -1,0 +1,106 @@
+//! Preferences on disk, credentials in the operating system's vault.
+//!
+//! Every name here differs from the main app's, so the two never share state.
+
+use std::{fs, path::PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::gateway::Credentials;
+
+const SERVICE: &str = "dev.megumii.icyteru.native";
+const ACCOUNT: &str = "connection";
+/// Isolated home for automated runs; also keeps them away from the OS vault.
+const HOME: &str = "ICYTERU_NATIVE_HOME";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub profile: String,
+    pub dark: bool,
+    pub background: String,
+    pub glass: f32,
+    /// GPU drivers keep tens of megabytes per process, so the CPU is the default.
+    pub software_renderer: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            profile: String::new(),
+            dark: true,
+            background: String::new(),
+            glass: 0.3,
+            software_renderer: true,
+        }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    let home = std::env::var_os(HOME)
+        .map(PathBuf::from)
+        .or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))?;
+    Some(home.join("settings.json"))
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        path()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = path().ok_or("No settings folder on this system.")?;
+        let folder = path.parent().ok_or("No settings folder on this system.")?;
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let raw = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, raw).map_err(|e| e.to_string())?;
+        fs::rename(temporary, path).map_err(|e| e.to_string())
+    }
+}
+
+fn entry() -> Option<keyring::Entry> {
+    if std::env::var_os(HOME).is_some() {
+        return None;
+    }
+    keyring::Entry::new(SERVICE, ACCOUNT).ok()
+}
+
+pub fn load_credentials() -> Option<Credentials> {
+    if let Some(home) = std::env::var_os(HOME) {
+        let raw = fs::read(PathBuf::from(home).join("credentials.json")).ok()?;
+        return serde_json::from_slice(&raw).ok();
+    }
+    serde_json::from_str(&entry()?.get_password().ok()?).ok()
+}
+
+pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
+    let Some(entry) = entry() else { return Ok(()) };
+    let raw = serde_json::to_string(creds).map_err(|e| e.to_string())?;
+    entry.set_password(&raw).map_err(|e| format!("Windows could not save the login: {e}"))
+}
+
+pub fn clear_credentials() {
+    if let Some(entry) = entry() {
+        let _ = entry.delete_credential();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Touches the real vault, so it runs only on CI (`--ignored`).
+    #[test]
+    #[ignore]
+    fn the_vault_keeps_and_forgets_a_login() {
+        let creds = Credentials { url: "https://x".into(), password: "p".into(), ..Default::default() };
+        save_credentials(&creds).unwrap();
+        assert_eq!(load_credentials().unwrap().password, "p");
+        clear_credentials();
+        assert!(load_credentials().is_none());
+    }
+}

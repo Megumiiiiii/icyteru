@@ -1,0 +1,709 @@
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, Slider, Spinner } from "std-widgets.slint";
+
+export struct Cell { text: styled-text, weight: float }
+
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier }
+
+export struct Row {
+    kind: RowKind,
+    styled: styled-text,
+    // Source text: what the copy button copies and an artifact card opens.
+    text: string,
+    label: string,
+    depth: int,
+    flag: bool,
+    cells: [Cell],
+}
+
+export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool }
+
+export struct Choice { label: string, selected: bool }
+
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <bool> has-background: false;
+    // How much of the background image the panels let through.
+    in-out property <float> glass: 0.3;
+    out property <color> bg: dark ? #14101f : #f7f5fb;
+    out property <color> ink: dark ? #f4effc : #241c33;
+    out property <color> muted: dark ? #b3a6c9 : #6c6180;
+    out property <color> line: dark ? #ffffff1f : #2b1d4724;
+    out property <color> accent: dark ? #c79bff : #7a3fd0;
+    out property <color> accent-ink: dark ? #1c1130 : #ffffff;
+    out property <color> user: dark ? #4a3372 : #e6d8fb;
+    out property <color> code: dark ? #0d0a16d9 : #ece7f5e6;
+    out property <color> danger: dark ? #ff9aa8 : #b3243c;
+    out property <color> solid: dark ? #1f1830 : #ffffff;
+    out property <color> sidebar: (dark ? #1b1529 : #efeaf7).with-alpha(has-background ? 1 - glass * 0.7 : 1);
+    out property <color> panel: (dark ? #14101f : #f7f5fb).with-alpha(has-background ? 1 - glass : 1);
+    in-out property <string> mono: "Consolas";
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 30px;
+    min-width: label.preferred-width + 24px;
+    horizontal-stretch: 0;
+    border-radius: 15px;
+    opacity: enabled ? 1 : 0.5;
+    background: primary ? Theme.accent : touch.has-hover ? Theme.line : transparent;
+    border-width: primary ? 0px : 1px;
+    border-color: Theme.line;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { touch.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.primary ? Theme.accent-ink : Theme.ink;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Rich inherits StyledText {
+    default-color: Theme.ink;
+    default-font-size: 14.5px;
+    link-color: Theme.accent;
+    selectable: true;
+}
+
+component MessageRow inherits Rectangle {
+    in property <Row> entry;
+    callback copy(string);
+    callback open-link(string);
+    callback open-artifact(string, string);
+    callback load-earlier;
+
+    // Reading column: centred, never wider than a comfortable line.
+    private property <length> column: min(root.width - 40px, 820px);
+    private property <length> inset: (root.width - column) / 2;
+
+    VerticalLayout {
+        padding-left: root.inset;
+        padding-right: root.inset;
+        padding-top: root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px
+            : root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item ? 2px : 5px;
+        padding-bottom: root.entry.kind == RowKind.user ? 8px
+            : root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item ? 1px : 5px;
+
+        if root.entry.kind == RowKind.user: HorizontalLayout {
+            alignment: end;
+            Rectangle {
+                width: min(root.column * 0.78, bubble-text.preferred-width + 30px);
+                background: Theme.user;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 10px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    bubble-text := Rich { text: root.entry.styled; }
+                }
+            }
+        }
+        if root.entry.kind == RowKind.text: Rich {
+            text: root.entry.styled;
+            link-clicked(link) => { root.open-link(link); }
+        }
+        if root.entry.kind == RowKind.heading: Rich {
+            text: root.entry.styled;
+            default-font-size: root.entry.depth == 1 ? 21px : root.entry.depth == 2 ? 18px : 16px;
+            link-clicked(link) => { root.open-link(link); }
+        }
+        if root.entry.kind == RowKind.item: HorizontalLayout {
+            padding-left: root.entry.depth * 20px;
+            spacing: 6px;
+            Text {
+                width: max(18px, self.preferred-width);
+                text: root.entry.label;
+                color: Theme.accent;
+                font-size: 14.5px;
+                horizontal-alignment: right;
+                vertical-alignment: top;
+            }
+            Rich {
+                horizontal-stretch: 1;
+                text: root.entry.styled;
+                link-clicked(link) => { root.open-link(link); }
+            }
+        }
+        if root.entry.kind == RowKind.quote: HorizontalLayout {
+            spacing: 12px;
+            Rectangle { width: 3px; border-radius: 1.5px; background: Theme.accent; }
+            Rich {
+                horizontal-stretch: 1;
+                text: root.entry.styled;
+                default-color: Theme.muted;
+                link-clicked(link) => { root.open-link(link); }
+            }
+        }
+        if root.entry.kind == RowKind.code: Rectangle {
+            background: Theme.code;
+            border-radius: 10px;
+            VerticalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                spacing: 4px;
+                HorizontalLayout {
+                    Text { text: root.entry.label; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Chip { text: "Copy"; height: 24px; clicked => { root.copy(root.entry.text); } }
+                }
+                TextInput {
+                    text: root.entry.text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: char-wrap;
+                    color: Theme.ink;
+                    font-family: Theme.mono;
+                    font-size: 13px;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.accent-ink;
+                }
+            }
+        }
+        if root.entry.kind == RowKind.artifact: Rectangle {
+            background: Theme.solid;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.line;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    alignment: center;
+                    Text { text: root.entry.label; color: Theme.ink; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: "Artifact, opens in your browser"; color: Theme.muted; font-size: 12px; }
+                }
+                Chip { text: "Copy source"; clicked => { root.copy(root.entry.text); } }
+                Chip { text: "Open"; primary: true; clicked => { root.open-artifact(root.entry.label, root.entry.text); } }
+            }
+        }
+        if root.entry.kind == RowKind.table: VerticalLayout {
+            HorizontalLayout {
+                for cell in root.entry.cells: Rectangle {
+                    width: root.column * cell.weight;
+                    VerticalLayout {
+                        padding: 6px;
+                        padding-right: 12px;
+                        Rich {
+                            text: cell.text;
+                            default-font-size: 13.5px;
+                            default-color: root.entry.flag ? Theme.accent : Theme.ink;
+                            link-clicked(link) => { root.open-link(link); }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+        }
+        if root.entry.kind == RowKind.rule: Rectangle { height: 1px; background: Theme.line; }
+        if root.entry.kind == RowKind.tool: HorizontalLayout {
+            spacing: 8px;
+            padding: 3px;
+            Rectangle {
+                width: 7px;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: root.entry.flag ? Theme.accent : Theme.muted.with-alpha(0.5);
+                }
+            }
+            Text { text: root.entry.label; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.entry.text;
+                color: Theme.muted;
+                font-family: Theme.mono;
+                font-size: 12.5px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        if root.entry.kind == RowKind.error: Text { text: root.entry.text; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
+        if root.entry.kind == RowKind.copy: HorizontalLayout {
+            alignment: start;
+            Chip { text: "Copy reply"; height: 24px; clicked => { root.copy(root.entry.text); } }
+        }
+        if root.entry.kind == RowKind.earlier: HorizontalLayout {
+            alignment: center;
+            Chip { text: "Load earlier messages"; clicked => { root.load-earlier(); } }
+        }
+    }
+}
+
+component SessionRow inherits Rectangle {
+    in property <SessionItem> item;
+    callback clicked;
+    height: 50px;
+    accessible-role: button;
+    accessible-label: item.title;
+    accessible-action-default => { touch.clicked(); }
+    Rectangle {
+        x: 8px;
+        y: 2px;
+        width: parent.width - 16px;
+        height: parent.height - 4px;
+        border-radius: 10px;
+        background: root.item.active ? Theme.accent.with-alpha(0.22) : touch.has-hover ? Theme.line : transparent;
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.item.title; color: Theme.ink; font-size: 13.5px; overflow: elide; }
+            HorizontalLayout {
+                spacing: 6px;
+                if root.item.running: Text { text: "Working"; color: Theme.accent; font-size: 11.5px; }
+                if root.item.pinned: Text { text: "Pinned"; color: Theme.accent; font-size: 11.5px; }
+                Text { horizontal-stretch: 1; text: root.item.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+            }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component SignIn inherits Rectangle {
+    in-out property <string> url;
+    in-out property <string> username;
+    in-out property <string> password;
+    in-out property <string> token;
+    in-out property <bool> remember: true;
+    in property <string> notice;
+    in property <bool> busy;
+    callback submit;
+    private property <bool> use-token;
+
+    Rectangle {
+        width: 380px;
+        height: form.preferred-height;
+        background: Theme.solid;
+        border-radius: 20px;
+        border-width: 1px;
+        border-color: Theme.line;
+        form := VerticalLayout {
+            padding: 28px;
+            spacing: 10px;
+            Text { text: "Icyteru Native"; color: Theme.ink; font-size: 22px; font-weight: 700; }
+            Text { text: "Sign in to your Hermes gateway"; color: Theme.muted; font-size: 13.5px; }
+            LineEdit { placeholder-text: "https://your-gateway"; text <=> root.url; enabled: !root.busy; accepted => { root.submit(); } }
+            if !root.use-token: LineEdit { placeholder-text: "Username"; text <=> root.username; enabled: !root.busy; accepted => { root.submit(); } }
+            if !root.use-token: LineEdit { placeholder-text: "Password"; text <=> root.password; input-type: InputType.password; enabled: !root.busy; accepted => { root.submit(); } }
+            if root.use-token: LineEdit { placeholder-text: "Session token"; text <=> root.token; input-type: InputType.password; enabled: !root.busy; accepted => { root.submit(); } }
+            CheckBox { text: "Remember me on this PC"; checked <=> root.remember; }
+            if root.notice != "": Text { text: root.notice; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                Chip {
+                    text: root.use-token ? "Use password" : "Use token";
+                    clicked => {
+                        root.use-token = !root.use-token;
+                        root.token = "";
+                        root.password = "";
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: root.busy ? "Connecting…" : "Connect"; primary: true; enabled: !root.busy; clicked => { root.submit(); } }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Icyteru Native";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    in property <bool> signed-in;
+    in property <bool> busy;
+    in property <bool> online;
+    in property <string> notice;
+    in property <string> version;
+    in property <string> chat-title;
+    in property <string> model;
+    in property <bool> streaming;
+    in property <string> status;
+    in property <bool> loading;
+    in property <[string]> profiles;
+    in-out property <int> profile-index;
+    in property <[SessionItem]> sessions;
+    in property <[Row]> rows;
+    in property <image> background-image;
+
+    in-out property <string> url <=> sign-in.url;
+    in-out property <string> username <=> sign-in.username;
+    in-out property <string> password <=> sign-in.password;
+    in-out property <string> token <=> sign-in.token;
+    in-out property <bool> remember <=> sign-in.remember;
+    in-out property <string> search;
+    in-out property <string> draft <=> composer.text;
+
+    in property <bool> prompt-visible;
+    in property <bool> prompt-approval;
+    in property <string> prompt-title;
+    in property <string> prompt-body;
+    in property <[Choice]> prompt-choices;
+    in property <bool> prompt-multi;
+    in-out property <string> prompt-text;
+
+    in-out property <bool> software-renderer;
+    in property <string> renderer;
+    private property <bool> settings-open;
+    private property <bool> follow: true;
+    private property <length> last-y;
+
+    callback connect;
+    callback disconnect;
+    callback select-profile(int);
+    callback search-changed;
+    callback open-session(string);
+    callback new-chat;
+    callback send(string);
+    callback stop;
+    callback load-earlier;
+    callback copy(string);
+    callback open-link(string);
+    callback open-artifact(string, string);
+    callback prompt-choose(int);
+    callback prompt-submit(string);
+    callback clear-notice;
+    callback pick-background;
+    callback clear-background;
+    callback settings-changed;
+
+    changed profile-index => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    public function apply-scheme() {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    public function jump-to-end() {
+        root.follow = true;
+        root.pin();
+        composer.focus();
+    }
+    public function rows-changed() {
+        if root.follow { root.pin(); }
+    }
+    public function show-row(row: int) {
+        root.follow = false;
+        transcript.ensure-row-visible(row, ScrollBehavior.instant);
+    }
+    function pin() {
+        if root.rows.length > 0 {
+            transcript.ensure-row-visible(root.rows.length - 1, ScrollBehavior.instant);
+            transcript.content-y = min(0px, transcript.visible-height - transcript.content-height);
+            root.last-y = transcript.content-y;
+        }
+    }
+    function submit() {
+        if root.online && !root.streaming && composer.text != "" {
+            root.send(composer.text);
+        }
+    }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.background-image;
+        image-fit: cover;
+        visible: Theme.has-background;
+    }
+
+    sign-in := SignIn {
+        visible: !root.signed-in;
+        notice: root.notice;
+        busy: root.busy;
+        submit => { root.connect(); }
+    }
+
+    HorizontalLayout {
+        visible: root.signed-in;
+
+        Rectangle {
+            width: 270px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                spacing: 8px;
+                padding-top: 12px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        model: root.profiles;
+                        current-index <=> root.profile-index;
+                        selected => { root.select-profile(self.current-index); }
+                    }
+                    Chip { text: "New"; primary: true; height: 32px; clicked => { root.new-chat(); } }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    LineEdit { placeholder-text: "Search chats"; text <=> root.search; edited => { root.search-changed(); } }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for item in root.sessions: SessionRow {
+                        item: item;
+                        clicked => { root.open-session(item.id); }
+                    }
+                }
+                HorizontalLayout {
+                    padding: 10px;
+                    Chip { text: "Settings"; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.panel;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                    Text { text: root.model; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+
+                if root.notice != "": Rectangle {
+                    background: Theme.danger.with-alpha(0.14);
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 20px;
+                        spacing: 10px;
+                        Text { horizontal-stretch: 1; min-width: 0px; text: root.online ? root.notice : root.notice + " Reconnecting…"; color: Theme.ink; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
+                        Chip { text: "Dismiss"; height: 26px; clicked => { root.clear-notice(); } }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    transcript := ListView {
+                        width: 100%;
+                        height: 100%;
+                        scrolled => {
+                            // Any step up lets go at once: row heights settle while scrolling, and
+                            // pinning on that change would pull the reader back down.
+                            if self.content-y > root.last-y + 0.5px {
+                                root.follow = false;
+                            } else if self.content-y <= self.visible-height - self.content-height + 8px {
+                                root.follow = true;
+                            }
+                            root.last-y = self.content-y;
+                        }
+                        changed content-height => { if root.follow { root.pin(); } }
+                        changed visible-height => { if root.follow { root.pin(); } }
+                        for row in root.rows: MessageRow {
+                            entry: row;
+                            copy(text) => { root.copy(text); }
+                            open-link(link) => { root.open-link(link); }
+                            open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                            load-earlier => { root.load-earlier(); }
+                        }
+                    }
+                    if root.rows.length == 0 && !root.loading: VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text { text: root.profiles.length > root.profile-index && root.profile-index >= 0 ? "Ask " + root.profiles[root.profile-index] : "New chat"; color: Theme.ink; font-size: 24px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Ready whenever you are."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
+                    }
+                    if root.loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 14px; }
+                    if !root.follow && root.rows.length > 0: Chip {
+                        width: self.min-width;
+                        y: parent.height - self.height - 10px;
+                        text: "Jump to latest";
+                        primary: true;
+                        clicked => { root.follow = true; root.pin(); }
+                    }
+                }
+
+                if root.streaming && !root.prompt-visible: HorizontalLayout {
+                    padding-left: 24px;
+                    padding-top: 4px;
+                    Text { text: root.status != "" ? root.status + "…" : "Working…"; color: Theme.muted; font-size: 13px; overflow: elide; }
+                }
+
+                if root.prompt-visible: HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding: 14px;
+                    padding-bottom: 0px;
+                    Rectangle {
+                        background: Theme.solid;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Text { text: root.prompt-title; color: Theme.ink; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                            if root.prompt-body != "": prompt-scroll := Flickable {
+                                height: min(180px, prompt-text-item.preferred-height);
+                                content-height: prompt-text-item.preferred-height;
+                                prompt-text-item := TextInput {
+                                    width: prompt-scroll.width;
+                                    height: self.preferred-height;
+                                    text: root.prompt-body;
+                                    read-only: true;
+                                    single-line: false;
+                                    wrap: char-wrap;
+                                    color: Theme.ink;
+                                    font-family: Theme.mono;
+                                    font-size: 13px;
+                                }
+                            }
+                            for choice[index] in root.prompt-choices: Chip {
+                                text: choice.label;
+                                primary: choice.selected;
+                                clicked => { root.prompt-choose(index); }
+                            }
+                            if !root.prompt-approval: HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "Or type your own answer"; text <=> root.prompt-text; accepted(text) => { root.prompt-submit(text); } }
+                                Chip { text: "Answer"; primary: true; height: 32px; clicked => { root.prompt-submit(root.prompt-text); } }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: 14px;
+                    Rectangle {
+                        background: Theme.solid;
+                        border-radius: 20px;
+                        border-width: 1px;
+                        border-color: composer.has-focus ? Theme.accent : Theme.line;
+                        HorizontalLayout {
+                            padding: 8px;
+                            padding-left: 16px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                field := Flickable {
+                                    height: max(24px, min(composer.preferred-height, 150px));
+                                    content-height: composer.height;
+                                    content-width: self.width;
+                                    composer := TextInput {
+                                        width: field.width;
+                                        height: max(field.height, self.preferred-height);
+                                        single-line: false;
+                                        wrap: word-wrap;
+                                        color: Theme.ink;
+                                        font-size: 14.5px;
+                                        vertical-alignment: center;
+                                        selection-background-color: Theme.accent;
+                                        selection-foreground-color: Theme.accent-ink;
+                                        accessible-role: text-input;
+                                        accessible-label: "Message";
+                                        cursor-position-changed(position) => {
+                                            if position.y + field.content-y < 0px {
+                                                field.content-y = -position.y;
+                                            } else if position.y + 22px + field.content-y > field.height {
+                                                field.content-y = field.height - position.y - 22px;
+                                            }
+                                        }
+                                        key-pressed(event) => {
+                                            if event.text == Key.Return && !event.modifiers.shift {
+                                                root.submit();
+                                                return accept;
+                                            }
+                                            return reject;
+                                        }
+                                        Text {
+                                            visible: composer.text == "" && composer.preedit-text == "";
+                                            x: 0;
+                                            height: 100%;
+                                            text: root.online ? "Message " + (root.profile-index >= 0 && root.profile-index < root.profiles.length ? root.profiles[root.profile-index] : "Hermes") : "Waiting for the gateway…";
+                                            color: Theme.muted;
+                                            font-size: 14.5px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                Chip {
+                                    text: root.streaming ? "Stop" : "Send";
+                                    primary: true;
+                                    enabled: root.online;
+                                    clicked => { if root.streaming { root.stop(); } else { root.submit(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.settings-open: Rectangle {
+        background: #00000080;
+        TouchArea { clicked => { root.settings-open = false; } }
+        Rectangle {
+            width: 420px;
+            height: min(parent.height - 40px, settings.preferred-height);
+            background: Theme.solid;
+            border-radius: 20px;
+            clip: true;
+            TouchArea { }
+            settings := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: "Settings"; color: Theme.ink; font-size: 20px; font-weight: 700; }
+                CheckBox {
+                    text: "Dark theme";
+                    checked: Theme.dark;
+                    toggled => { Theme.dark = self.checked; root.apply-scheme(); root.settings-changed(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Choose background"; clicked => { root.pick-background(); } }
+                    if Theme.has-background: Chip { text: "Remove"; clicked => { root.clear-background(); } }
+                }
+                if Theme.has-background: HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "See-through"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                    Slider { minimum: 0; maximum: 0.8; value: Theme.glass; changed(value) => { Theme.glass = value; } released(value) => { root.settings-changed(); } }
+                }
+                CheckBox {
+                    text: "Low memory: draw without the GPU (after restart)";
+                    checked <=> root.software-renderer;
+                    toggled => { root.settings-changed(); }
+                }
+                Text { text: "Drawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; }
+                Text { text: "Icyteru Native " + root.version; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                AboutSlint { height: 90px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Sign out"; clicked => { root.settings-open = false; root.disconnect(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Chip { text: "Done"; primary: true; clicked => { root.settings-open = false; } }
+                }
+            }
+        }
+    }
+}
