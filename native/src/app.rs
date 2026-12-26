@@ -17,8 +17,9 @@ use crate::{
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    media,
+    media, platform,
     rows::{CHAT_LINK, Rows},
+    select::Selection,
     settings::{self, Settings},
     ui::{AppWindow, Choice, SessionItem, Theme},
 };
@@ -32,6 +33,7 @@ pub struct State {
     pub preview: Option<media::Preview>,
     notice_timer: slint::Timer,
     pub rows: Rows,
+    selection: Option<Selection>,
     sessions: Rc<VecModel<SessionItem>>,
     pub view: View,
     prompt: Option<Arc<Prompt>>,
@@ -44,14 +46,8 @@ pub struct State {
 pub fn run() -> Result<(), String> {
     let settings = Settings::load();
     let software = settings.software_renderer && !std::env::args().any(|a| a == "--gpu");
-    let start = |renderer: &str| {
-        slint::BackendSelector::new()
-            .backend_name("winit".into())
-            .renderer_name(renderer.into())
-            .select()
-            .map_err(|e| e.to_string())
-            .and_then(|_| AppWindow::new().map_err(|e| e.to_string()))
-    };
+    let start =
+        |renderer: &str| platform::start(renderer).and_then(|_| AppWindow::new().map_err(|e| e.to_string()));
     let renderer = if software { "software" } else { "femtovg" };
     let window = start(renderer).map_err(|e| format!("Could not open the window ({renderer}): {e}"))?;
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
@@ -70,6 +66,7 @@ pub fn run() -> Result<(), String> {
         preview: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
+        selection: None,
         sessions: Rc::new(VecModel::default()),
         view: View::default(),
         prompt: None,
@@ -78,8 +75,10 @@ pub fn run() -> Result<(), String> {
         unsaved: None,
     }));
     prepare(&window, &state);
-    watch_window(&window);
-    wire(&window, &state, &commands);
+    let selection = Selection::new(&window, &state);
+    state.borrow_mut().selection = Some(selection.clone());
+    watch_window(&window, selection.clone());
+    wire(&window, &state, &commands, &selection);
 
     // The state is UI-thread only; the hop below always lands on that thread.
     thread_local!(static UI: RefCell<Option<(slint::Weak<AppWindow>, Rc<RefCell<State>>)>> = const { RefCell::new(None) });
@@ -117,7 +116,7 @@ pub fn run() -> Result<(), String> {
 }
 
 /// Raw window events: which way the wheel turned, and dropped files.
-fn watch_window(window: &AppWindow) {
+fn watch_window(window: &AppWindow, selection: Selection) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
         winit::{
@@ -127,10 +126,20 @@ fn watch_window(window: &AppWindow) {
     };
     let weak = window.as_weak();
     let mut control = false;
+    let mut pointer = slint::LogicalPosition::default();
     window.window().on_winit_window_event(move |handle, event| {
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
+            pointer = slint::LogicalPosition::new(at.x, at.y);
+            selection.moved(pointer);
+        }
         if let Some(window) = weak.upgrade() {
             match event {
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
+                WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                    ElementState::Pressed => selection.press(pointer),
+                    ElementState::Released => selection.release(),
+                },
                 WindowEvent::CursorMoved { position, .. } if window.get_context_items().row_count() == 0 => {
                     let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
                     window.set_context_x(at.x);
@@ -144,8 +153,14 @@ fn watch_window(window: &AppWindow) {
                 WindowEvent::KeyboardInput { event: key, .. }
                     if control && key.state.is_pressed() && !key.repeat =>
                 {
-                    if matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l")) {
+                    let Key::Character(letter) = &key.logical_key else { return EventResult::Propagate };
+                    if letter.eq_ignore_ascii_case("l") {
                         window.invoke_ask(true);
+                    } else if letter.eq_ignore_ascii_case("c")
+                        && let Some((_, text)) = selection.text()
+                    {
+                        window.invoke_copy(text.into());
+                        return EventResult::PreventDefault;
                     }
                 }
                 _ => {}
@@ -227,7 +242,12 @@ fn decode_background(path: &Path) -> Result<slint::SharedPixelBuffer<slint::Rgb8
     Ok(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height()))
 }
 
-fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::UnboundedSender<Command>) {
+fn wire(
+    window: &AppWindow,
+    state: &Rc<RefCell<State>>,
+    commands: &mpsc::UnboundedSender<Command>,
+    selection: &Selection,
+) {
     let simple = |command: fn() -> Command| {
         let commands = commands.clone();
         move || {
@@ -291,7 +311,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
     composer::wire(window, state, commands);
     media::wire(window, state, commands);
     connection::wire(window, state, commands);
-    context::wire(window, state, commands);
+    context::wire(window, state, commands, selection);
 
     let weak = window.as_weak();
     window.on_copy(move |text| {
@@ -301,8 +321,11 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         }
     });
 
-    let tx = commands.clone();
+    let (tx, selecting) = (commands.clone(), selection.clone());
     window.on_open_link(move |link| {
+        if selecting.is_dragging() {
+            return;
+        }
         if let Some((profile, id)) = link.strip_prefix(CHAT_LINK).and_then(|l| l.split_once('/')) {
             // Does nothing when that profile is already the open one.
             let _ = tx.send(Command::SelectProfile(profile.into()));
@@ -519,7 +542,12 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         state.selected.clear();
         paint_prompt(window, &state);
     }
+    let selection = state.selection.clone().filter(|_| opened || added > 0);
     drop(state);
+    if let Some(selection) = selection {
+        // Its row numbers no longer fit.
+        selection.clear();
+    }
     if opened {
         window.invoke_jump_to_end();
     } else if added > 0 {

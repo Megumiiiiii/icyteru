@@ -61,6 +61,35 @@ export global Pointer {
     callback target(string, string);
 }
 
+// Text selected across several rows; see src/select.rs.
+export global Span {
+    in property <bool> active;
+    // Bumped after any change of the fields below.
+    in property <int> version;
+    in property <int> first-row;
+    in property <int> first-offset;
+    in property <int> last-row;
+    in property <int> last-offset;
+    // Row that follows the pointer on its own, or -1.
+    in property <int> live-row: -1;
+
+    // Bumped to have every row and text say where it is.
+    in property <int> probes;
+    callback block(int, length, length, bool);
+    callback area(int, bool, length, length, length, length);
+
+    // Bumped to read the selected, then the whole text of `read-row`.
+    in property <int> reads;
+    in property <int> read-row;
+    callback catch();
+    callback part();
+    callback whole();
+
+    public pure function holds(row: int) -> bool { return active && row >= first-row && row <= last-row; }
+    public pure function from(row: int, cell: bool) -> int { return row == first-row && !cell ? first-offset : 0; }
+    public pure function to(row: int, cell: bool) -> int { return row == last-row && !cell ? last-offset : 1000000000; }
+}
+
 export global Theme {
     in-out property <bool> dark: true;
     in-out property <bool> has-background: false;
@@ -179,7 +208,41 @@ component Rich inherits StyledText {
     default-font-size: 14.5px;
     link-color: Theme.accent;
     selectable: true;
+    selection-background-color: Theme.accent;
+    selection-foreground-color: Theme.accent-ink;
     in property <string> owner;
+    in property <int> line: -1;
+    // Part of a table row, which is only ever marked whole.
+    in property <bool> cell;
+    private property <int> version: Span.version;
+    private property <int> probes: Span.probes;
+    private property <int> reads: Span.reads;
+    private property <bool> marked;
+    function mark() {
+        if self.line == Span.live-row && Span.active {
+            self.marked = false;
+        } else if Span.holds(self.line) {
+            self.set-selection-offsets(Span.from(self.line, self.cell), Span.to(self.line, self.cell));
+            self.marked = true;
+        } else if self.marked {
+            self.clear-selection();
+            self.marked = false;
+        }
+    }
+    init => { if Span.active { self.mark(); } }
+    changed version => { self.mark(); }
+    changed probes => { Span.area(self.line, self.cell, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    changed reads => {
+        if self.line == Span.read-row && !self.cell {
+            Span.catch();
+            self.copy();
+            Span.part();
+            self.select-all();
+            Span.catch();
+            self.copy();
+            Span.whole();
+        }
+    }
     private property <int> asks: Pointer.asks;
     changed asks => {
         if self.has-selection {
@@ -202,6 +265,9 @@ component Badge inherits Rectangle {
 
 component MessageRow inherits TouchArea {
     in property <Row> entry;
+    in property <int> index;
+    private property <int> probes: Span.probes;
+    changed probes => { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); }
     private property <int> asks: Pointer.asks;
     changed asks => {
         if self.has-hover && root.entry.id != "" {
@@ -241,7 +307,8 @@ component MessageRow inherits TouchArea {
                     padding-left: 14px;
                     padding-right: 14px;
                     bubble-text := Rich {
- owner: root.entry.id; text: root.entry.styled; }
+ owner: root.entry.id;
+ line: root.index; text: root.entry.styled; }
                 }
             }
         }
@@ -313,11 +380,13 @@ component MessageRow inherits TouchArea {
         }
         if root.entry.kind == RowKind.text: Rich {
  owner: root.entry.id;
+ line: root.index;
             text: root.entry.styled;
             link-clicked(link) => { root.open-link(link); }
         }
         if root.entry.kind == RowKind.heading: Rich {
  owner: root.entry.id;
+ line: root.index;
             text: root.entry.styled;
             default-font-size: root.entry.depth == 1 ? 21px : root.entry.depth == 2 ? 18px : 16px;
             link-clicked(link) => { root.open-link(link); }
@@ -335,6 +404,7 @@ component MessageRow inherits TouchArea {
             }
             Rich {
  owner: root.entry.id;
+ line: root.index;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
                 link-clicked(link) => { root.open-link(link); }
@@ -345,6 +415,7 @@ component MessageRow inherits TouchArea {
             Rectangle { width: 3px; border-radius: 1.5px; background: Theme.accent; }
             Rich {
  owner: root.entry.id;
+ line: root.index;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
                 default-color: Theme.muted;
@@ -362,7 +433,36 @@ component MessageRow inherits TouchArea {
                     Text { text: root.entry.label; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
                     Chip { text: "Copy"; height: 24px; clicked => { root.copy(root.entry.text); } }
                 }
-                TextInput {
+                code-text := TextInput {
+    private property <int> version: Span.version;
+    private property <int> probes: Span.probes;
+    private property <int> reads: Span.reads;
+    private property <bool> marked;
+    function mark() {
+        if root.index == Span.live-row && Span.active {
+            self.marked = false;
+        } else if Span.holds(root.index) {
+            self.set-selection-offsets(Span.from(root.index, false), Span.to(root.index, false));
+            self.marked = true;
+        } else if self.marked {
+            self.clear-selection();
+            self.marked = false;
+        }
+    }
+    init => { if Span.active { self.mark(); } }
+    changed version => { self.mark(); }
+    changed probes => { Span.area(root.index, false, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    changed reads => {
+        if root.index == Span.read-row && !false {
+            Span.catch();
+            self.copy();
+            Span.part();
+            self.select-all();
+            Span.catch();
+            self.copy();
+            Span.whole();
+        }
+    }
                     private property <int> asks: Pointer.asks;
                     changed asks => {
                         if self.has-focus && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
@@ -412,6 +512,8 @@ component MessageRow inherits TouchArea {
                         padding-right: 12px;
                         Rich {
  owner: root.entry.id;
+ line: root.index;
+                            cell: true;
                             text: cell.text;
                             default-font-size: 13.5px;
                             default-color: root.entry.flag ? Theme.accent : Theme.ink;
@@ -610,6 +712,9 @@ export component AppWindow inherits Window {
     out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && root.menu == ""
         && root.context-y > composer-area.absolute-position.y && root.context-x > 270px;
 
+    out property <length> chat-top: transcript.absolute-position.y;
+    out property <length> chat-bottom: transcript.absolute-position.y + transcript.height;
+
     in property <bool> connection-visible;
     in property <bool> connection-settled;
     in property <bool> connection-ready;
@@ -721,6 +826,14 @@ export component AppWindow inherits Window {
     public function jump-to-end() {
         root.resume();
         composer.focus();
+    }
+    // False when it was already at that end.
+    public function scroll-chat(by: length) -> bool {
+        let next = max(min(0px, transcript.visible-height - transcript.content-height), min(0px, transcript.content-y - by));
+        if next == transcript.content-y { return false; }
+        if by < 0px { root.follow = false; }
+        transcript.content-y = next;
+        return true;
     }
     public function rows-changed() {
         if root.follow { root.pin(); }
@@ -903,8 +1016,9 @@ export component AppWindow inherits Window {
                         }
                         changed content-height => { if root.follow { root.pin(); } }
                         changed visible-height => { if root.follow { root.pin(); } }
-                        for row in root.rows: MessageRow {
+                        for row[index] in root.rows: MessageRow {
                             entry: row;
+                            index: index;
                             copy(text) => { root.copy(text); }
                             open-link(link) => { root.open-link(link); }
                             open-artifact(kind, text) => { root.open-artifact(kind, text); }
@@ -1257,7 +1371,9 @@ export component AppWindow inherits Window {
                                         selection-foreground-color: Theme.accent-ink;
                                         accessible-role: text-input;
                                         accessible-label: "Message";
+                                        private property <length> caret-y;
                                         cursor-position-changed(position) => {
+                                            self.caret-y = position.y - (self.height - self.preferred-height) / 2;
                                             if position.y + field.content-y < 0px {
                                                 field.content-y = -position.y;
                                             } else if position.y + 22px + field.content-y > field.height {
@@ -1288,6 +1404,17 @@ export component AppWindow inherits Window {
                                             if event.modifiers.shift && !event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
                                                 root.history(event.text == Key.UpArrow);
                                                 return accept;
+                                            }
+                                            // On the first and last line there is no line to go to: go to the end of the text.
+                                            if !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt {
+                                                if event.text == Key.DownArrow && self.caret-y + 30px > self.preferred-height {
+                                                    self.set-selection-offsets(100000000, 100000000);
+                                                    return accept;
+                                                }
+                                                if event.text == Key.UpArrow && self.caret-y < 10px {
+                                                    self.set-selection-offsets(0, 0);
+                                                    return accept;
+                                                }
                                             }
                                             // Files and pictures on the clipboard become attachments.
                                             if event.modifiers.control && (event.text == "v" || event.text == "V") && root.paste() {

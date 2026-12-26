@@ -1,48 +1,26 @@
 //! The right-click menu, and quoting a selection with Ctrl+L.
 //!
-//! Slint shows a selection but does not hand out its text, only `copy()`. So the
-//! text is taken through the clipboard, whose content is put back right after.
+//! The selected text is caught from a copy that never reaches the clipboard.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use slint::{ComponentHandle, Global, SharedString, Timer, VecModel};
+use slint::{ComponentHandle, Global, Model, SharedString, Timer, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
     app::Shared,
     client::Command,
-    composer,
+    composer, platform,
+    select::Selection,
     ui::{AppWindow, MenuItem, Pointer},
 };
 
-enum Saved {
-    Text(String),
-    Picture(arboard::ImageData<'static>),
-}
-
 #[derive(Default)]
 struct Ask {
-    saved: Option<Saved>,
     /// Message and text of the selection.
     selection: Option<(String, String)>,
     /// What is under the pointer: its kind and id.
     target: Option<(String, String)>,
-}
-
-fn save_clipboard() -> Option<Saved> {
-    let mut clipboard = arboard::Clipboard::new().ok()?;
-    clipboard.get_text().map(Saved::Text).or_else(|_| clipboard.get_image().map(Saved::Picture)).ok()
-}
-
-fn take_copy(saved: Option<Saved>) -> Option<String> {
-    let mut clipboard = arboard::Clipboard::new().ok()?;
-    let text = clipboard.get_text().ok();
-    let _ = match saved {
-        Some(Saved::Text(text)) => clipboard.set_text(text),
-        Some(Saved::Picture(picture)) => clipboard.set_image(picture),
-        None => clipboard.clear(),
-    };
-    text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 fn show(window: &AppWindow, items: &[(&str, &str)]) {
@@ -58,35 +36,44 @@ fn quote(window: &AppWindow, text: &str) {
     window.invoke_focus_composer();
 }
 
-pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender<Command>) {
+pub fn wire(
+    window: &AppWindow,
+    state: &Shared,
+    commands: &mpsc::UnboundedSender<Command>,
+    selection: &Selection,
+) {
     let ask = Rc::new(RefCell::new(Ask::default()));
     let pointer = Pointer::get(window);
 
-    let shared = ask.clone();
-    pointer.on_before_copy(move || shared.borrow_mut().saved = save_clipboard());
+    pointer.on_before_copy(platform::catch_copy);
     let shared = ask.clone();
     pointer.on_selected(move |id| {
-        let mut ask = shared.borrow_mut();
-        let saved = ask.saved.take();
-        ask.selection = take_copy(saved).map(|text| (id.into(), text));
+        let text = platform::caught().trim().to_string();
+        shared.borrow_mut().selection = (!text.is_empty()).then(|| (id.into(), text));
     });
     let shared = ask.clone();
     pointer.on_target(move |kind, id| shared.borrow_mut().target = Some((kind.into(), id.into())));
 
     let (weak, shared) = (window.as_weak(), ask.clone());
+    let (spans, rows) = (selection.clone(), state.clone());
     window.on_ask(move |quoting| {
         let window = weak.unwrap();
         *shared.borrow_mut() = Ask::default();
         let pointer = Pointer::get(&window);
         pointer.set_asks(pointer.get_asks().wrapping_add(1));
-        let (weak, shared) = (weak.clone(), shared.clone());
+        let (weak, shared, spans, rows) = (weak.clone(), shared.clone(), spans.clone(), rows.clone());
         // The answers arrive while the window handles this change.
         Timer::single_shot(Duration::from_millis(20), move || {
             let window = weak.unwrap();
-            let ask = shared.borrow();
+            let mut ask = shared.borrow_mut();
+            if let Some((row, text)) = spans.text() {
+                let id = rows.borrow().rows.model.row_data(row as usize).map(|row| row.id.to_string());
+                ask.selection = Some((id.unwrap_or_default(), text));
+            }
             if quoting {
                 if let Some((_, text)) = &ask.selection {
                     quote(&window, text);
+                    spans.clear();
                 }
                 return;
             }
@@ -120,6 +107,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     });
 
     let (weak, state, tx) = (window.as_weak(), state.clone(), commands.clone());
+    let spans = selection.clone();
     window.on_context_pick(move |action| {
         let window = weak.unwrap();
         let Ask { selection, target, .. } = std::mem::take(&mut *ask.borrow_mut());
@@ -147,8 +135,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
                         window.invoke_focus_composer();
                     }
                     "quote" => quote(&window, &text),
-                    _ => window.invoke_copy(text.into()),
+                    _ => return window.invoke_copy(text.into()),
                 }
+                spans.clear();
             }
         }
     });

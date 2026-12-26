@@ -106,14 +106,25 @@ fn styled(markdown: &str) -> StyledText {
 
 fn block_row(block: Block) -> Row {
     match block {
-        Block::Text(text) => Row { styled: styled(&text), ..row(RowKind::Text) },
-        Block::Heading(level, text) => {
-            Row { styled: styled(&format!("**{text}**")), depth: level.into(), ..row(RowKind::Heading) }
+        Block::Text(text) => {
+            Row { styled: styled(&text), text: markdown::plain(&text).into(), ..row(RowKind::Text) }
         }
-        Block::Item { depth, marker, text } => {
-            Row { styled: styled(&text), label: marker.into(), depth: depth.into(), ..row(RowKind::Item) }
+        Block::Heading(level, text) => Row {
+            text: markdown::plain(&text).into(),
+            styled: styled(&format!("**{text}**")),
+            depth: level.into(),
+            ..row(RowKind::Heading)
+        },
+        Block::Item { depth, marker, text } => Row {
+            text: markdown::plain(&text).into(),
+            styled: styled(&text),
+            label: marker.into(),
+            depth: depth.into(),
+            ..row(RowKind::Item)
+        },
+        Block::Quote(text) => {
+            Row { styled: styled(&text), text: markdown::plain(&text).into(), ..row(RowKind::Quote) }
         }
-        Block::Quote(text) => Row { styled: styled(&text), ..row(RowKind::Quote) },
         Block::Code { lang, text } => Row { text: text.into(), label: lang.into(), ..row(RowKind::Code) },
         Block::Artifact { lang, text } => {
             let title = text
@@ -125,9 +136,15 @@ fn block_row(block: Block) -> Row {
             Row { label: title.into(), text: text.into(), ..row(RowKind::Artifact) }
         }
         Block::TableRow { header, cells } => {
+            let text = cells.iter().map(|(text, _)| markdown::plain(text)).collect::<Vec<_>>().join("\t");
             let cells: Vec<Cell> =
                 cells.into_iter().map(|(text, weight)| Cell { text: styled(&text), weight }).collect();
-            Row { flag: header, cells: Rc::new(VecModel::from(cells)).into(), ..row(RowKind::Table) }
+            Row {
+                flag: header,
+                text: text.into(),
+                cells: Rc::new(VecModel::from(cells)).into(),
+                ..row(RowKind::Table)
+            }
         }
         Block::Rule => row(RowKind::Rule),
     }
@@ -147,7 +164,11 @@ fn message_rows(message: &Message, sessions: &[Session]) -> Vec<Row> {
             text = after.trim_start();
         }
         if !text.is_empty() {
-            rows.push(Row { styled: StyledText::from_plain_text(text), ..row(RowKind::User) });
+            rows.push(Row {
+                styled: StyledText::from_plain_text(text),
+                text: text.into(),
+                ..row(RowKind::User)
+            });
         }
         rows.extend(mentions);
         rows.extend(message.media.iter().map(|media| media_row(media, true)));

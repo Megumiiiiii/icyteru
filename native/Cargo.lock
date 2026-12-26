@@ -2577,6 +2577,8 @@ dependencies = [
  "chrono",
  "dirs",
  "futures-util",
+ "i-slint-backend-winit",
+ "i-slint-core",
  "image",
  "keyring",
  "open",

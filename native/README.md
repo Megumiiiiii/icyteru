@@ -12,6 +12,7 @@ It installs beside the main app: own installer id, folder, settings
 - `src/ops.rs` holds one-shot gateway calls: submit, steer, compress, models.
 - `src/composer.rs` runs the draft, attachments, queue and model menu.
 - `src/media.rs` loads, previews and saves files.
+- `src/select.rs` selects text across blocks; `src/platform.rs` catches copies for it.
 - `src/connection.rs` is the connections card, `src/context.rs` the right-click menu and quoting.
 - `src/transcript.rs` ports the event rules of `shared/protocol.ts`.
 - `src/markdown.rs`, `src/rows.rs` turn replies into recyclable list rows.

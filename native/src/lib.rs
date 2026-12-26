@@ -7,7 +7,9 @@ pub mod gateway;
 pub mod markdown;
 pub mod media;
 pub mod ops;
+pub mod platform;
 pub mod rows;
+pub mod select;
 pub mod settings;
 pub mod transcript;
 

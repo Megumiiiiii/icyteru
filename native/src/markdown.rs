@@ -256,6 +256,22 @@ fn push_table(blocks: &mut Vec<Block>, rows: Vec<(bool, Vec<String>)>) {
     }
 }
 
+/// The text a reader sees for a block's inline Markdown.
+pub fn plain(markdown: &str) -> String {
+    use pulldown_cmark::{Event, Parser};
+    let mut out = String::new();
+    for event in Parser::new(markdown) {
+        match event {
+            Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) | Event::Html(text) => {
+                out.push_str(&text)
+            }
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +329,13 @@ mod tests {
             assert_renderable(&parse(source));
         }
         assert!(matches!(&parse("```js\nlet x")[0], Block::Code { text, .. } if text == "let x"));
+    }
+
+    #[test]
+    fn plain_text_drops_the_markup() {
+        assert_eq!(
+            plain("**tebal** `kode` dan [tautan](https://a.id) &amp; 1 < 2"),
+            "tebal kode dan tautan & 1 < 2"
+        );
     }
 }

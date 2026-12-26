@@ -20,6 +20,9 @@ path = "src/main.rs"
 
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "image-default-formats", "unstable-winit-030"] }
+# Both come with slint itself; named here to wrap its backend (src/platform.rs).
+i-slint-backend-winit = "=1.19.1"
+i-slint-core = "=1.19.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "charset", "http2", "system-proxy"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "url"] }
