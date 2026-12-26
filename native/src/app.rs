@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -18,9 +18,10 @@ use crate::{
     connection, context,
     gateway::Credentials,
     media, platform,
-    rows::{CHAT_LINK, Rows},
+    rows::{CHAT_LINK, Rows, Source},
     select::Selection,
     settings::{self, Settings},
+    transcript::tool_family,
     ui::{AppWindow, Choice, SessionItem, Theme},
 };
 
@@ -32,6 +33,7 @@ pub struct State {
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
+    turn_started: Option<Instant>,
     notice_timer: slint::Timer,
     pub rows: Rows,
     selection: Option<Selection>,
@@ -66,6 +68,7 @@ pub fn run() -> Result<(), String> {
         connection: Default::default(),
         preview: None,
         player: None,
+        turn_started: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
         selection: None,
@@ -103,11 +106,19 @@ pub fn run() -> Result<(), String> {
     let (weak, shared) = (window.as_weak(), state.clone());
     let clock = slint::Timer::default();
     clock.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-        if let Some(window) = weak.upgrade().filter(|w| w.get_compress_running()) {
+        let Some(window) = weak.upgrade() else { return };
+        if window.get_compress_running() {
             window.set_compress_text(composer::compress_text(&shared.borrow().view).into());
+        }
+        // Running times go on while nothing else changes.
+        if window.get_streaming() {
+            let mut state = shared.borrow_mut();
+            window.set_status(status_line(&state.view, state.turn_started).into());
+            state.rows.refresh();
         }
     });
 
+    let _ = commands.send(Command::ShowThoughts(state.borrow().settings.thoughts));
     if let Some(creds) = settings::load_credentials() {
         window.set_url(creds.url.as_str().into());
         window.set_username(creds.username.as_str().into());
@@ -214,6 +225,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     theme.set_mono("monospace".into());
     window.invoke_apply_scheme();
     window.set_software_renderer(state.settings.software_renderer);
+    window.set_show_thoughts(state.settings.thoughts);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
@@ -318,6 +330,13 @@ fn wire(
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_search_changed(move || paint_sessions(&weak.unwrap(), &shared.borrow()));
+
+    let (shared, selecting) = (state.clone(), selection.clone());
+    window.on_toggle_row(move |key, open| {
+        // Rows move, and the selection counts them.
+        selecting.clear();
+        shared.borrow_mut().rows.toggle(&key, open);
+    });
 
     composer::wire(window, state, commands);
     media::wire(window, state, commands);
@@ -438,13 +457,18 @@ fn wire(
         let _ = state.settings.save();
     });
 
-    let (weak, shared) = (window.as_weak(), state.clone());
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_settings_changed(move || {
         let window = weak.unwrap();
         let mut state = shared.borrow_mut();
         state.settings.dark = window.global::<Theme>().get_dark();
         state.settings.glass = window.global::<Theme>().get_glass();
         state.settings.software_renderer = window.get_software_renderer();
+        if state.settings.thoughts != window.get_show_thoughts() {
+            state.settings.thoughts = window.get_show_thoughts();
+            let _ = tx.send(Command::ShowThoughts(state.settings.thoughts));
+            state.rows.show_thoughts(window.get_show_thoughts());
+        }
         if let Err(error) = state.settings.save() {
             window.set_notice(format!("Could not save settings: {error}").into());
         }
@@ -522,8 +546,13 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     window.set_chat_title(view.title.as_str().into());
     window.set_model(view.model.rsplit('/').next().unwrap_or("").into());
     window.set_streaming(view.streaming);
-    window.set_status(view.status.as_str().into());
     window.set_loading(view.loading);
+    let started = match (view.streaming, previous.streaming && view.active == previous.active) {
+        (true, true) => state.turn_started,
+        (true, false) => Some(Instant::now()),
+        _ => None,
+    };
+    window.set_status(status_line(view, started).into());
     if view.version != previous.version {
         window.set_version(format!("{}, Hermes {}", env!("CARGO_PKG_VERSION"), view.version).into());
     }
@@ -537,11 +566,13 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         paint_sessions(window, &state);
     }
 
+    state.turn_started = started;
     composer::paint(window, &mut state, &previous);
     let (messages, has_more, epoch) = (state.view.messages.clone(), state.view.has_more, state.view.epoch);
     let sessions = state.view.sessions.clone();
-    let added = state.rows.update(&messages, has_more, &sessions);
-    let opened = epoch != previous.epoch || (previous.messages.is_empty() && !messages.is_empty());
+    let (streaming, thoughts) = (state.view.streaming, state.settings.thoughts);
+    let added = state.rows.update(Source { messages, has_more, sessions, streaming, thoughts });
+    let opened = epoch != previous.epoch || (previous.messages.is_empty() && !state.view.messages.is_empty());
     if state.view.connection != previous.connection {
         let card = state.view.connection.clone();
         connection::paint(window, &mut state.connection, card.as_deref());
@@ -566,6 +597,21 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     } else {
         window.invoke_rows_changed();
     }
+}
+
+/// What Hermes is doing, and for how long.
+fn status_line(view: &View, started: Option<Instant>) -> String {
+    let last = view.messages.last().filter(|m| m.pending);
+    let running = last.and_then(|m| m.tools.iter().rev().find(|t| t.running));
+    let doing = match (view.status.as_str(), running, last) {
+        (status, _, _) if !status.is_empty() => status,
+        (_, Some(tool), _) if tool_family(&tool.name) == "edit" => "Writing file",
+        (_, Some(_), _) => "Working",
+        (_, _, Some(message)) if !message.text.is_empty() => "Typing",
+        _ => "Thinking",
+    };
+    let seconds = started.map(|at| at.elapsed().as_secs()).unwrap_or(0);
+    format!("{doing}… {seconds}s")
 }
 
 fn session_item(session: &Session, active: &str) -> SessionItem {

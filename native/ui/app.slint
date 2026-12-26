@@ -2,7 +2,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought }
 
 export enum MediaState { idle, ready, failed }
 
@@ -21,6 +21,12 @@ export struct Row {
     badge: string,
     // Message this row belongs to.
     id: string,
+    // Work that can be folded: its key, whether it is open, and what it took.
+    key: string,
+    open: bool,
+    note: string,
+    added: int,
+    removed: int,
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool }
@@ -103,6 +109,7 @@ export global Theme {
     out property <color> accent-ink: dark ? #1c1130 : #ffffff;
     out property <color> user: dark ? #4a3372 : #e6d8fb;
     out property <color> code: dark ? #0d0a16d9 : #ece7f5e6;
+    out property <color> added: dark ? #8fe0a8 : #1d7a3e;
     out property <color> danger: dark ? #ff9aa8 : #b3243c;
     out property <color> solid: dark ? #1f1830 : #ffffff;
     out property <color> sidebar: (dark ? #1b1529 : #efeaf7).with-alpha(has-background ? 1 - glass * 0.7 : 1);
@@ -282,6 +289,36 @@ component Rich inherits StyledText {
     }
 }
 
+// What kind of work a call did.
+component ToolGlyph inherits Path {
+    in property <string> family;
+    width: 14px;
+    height: 14px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: Theme.muted;
+    stroke-width: 1.2px;
+    commands: family == "terminal" ? "M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M7 9 L10 12 L7 15 M12 15 H17"
+        : family == "edit" ? "M5 4 H14 L18 8 V20 H5 Z M14 4 V9 H19 M8 13 H15 M8 17 H13"
+        : family == "file" ? "M6 3 H14 L18 7 V21 H6 Z M14 3 V8 H19"
+        : family == "files" ? "M4 6 H14 L17 9 V19 H4 Z M8 3 H16 L19 6 M7 12 H14 M7 16 H12"
+        : family == "search" ? "M5 10.5 A5.5 5.5 0 1 0 16 10.5 A5.5 5.5 0 1 0 5 10.5 M15 15 L20 20"
+        : family == "globe" ? "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M3 12 H21 M12 3 C15 6.2 15 17.8 12 21 M12 3 C9 6.2 9 17.8 12 21"
+        : family == "eye" ? "M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12"
+        : family == "clock" ? "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M12 7 V12 L15.5 14"
+        : family == "question" ? "M4 5 H20 V15 H9 L4 19 Z M9.5 8.5 A2.5 2.5 0 1 1 13 10.8 C12.3 11.2 12 11.6 12 12.5"
+        : family == "image" ? "M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M4 17 L9 12 L13 16 L16 13 L20 17"
+        : "M14.5 4.5 L19.5 9.5 L10 19 H5 V14 Z M12.5 6.5 L17.5 11.5";
+}
+
+component Caret inherits Text {
+    in property <bool> open;
+    text: open ? "⌃" : "⌄";
+    color: Theme.muted;
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
 // The kind of a file, as a small tile.
 component Badge inherits Rectangle {
     in property <string> text;
@@ -312,6 +349,7 @@ component MessageRow inherits TouchArea {
     callback load-media(string);
     callback open-media(string);
     callback save-media(string, string);
+    callback toggle(string, bool);
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> column: min(root.width - 40px, 820px);
@@ -320,7 +358,7 @@ component MessageRow inherits TouchArea {
     VerticalLayout {
         padding-left: root.inset;
         padding-right: root.inset;
-        private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
+        private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.thought || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
         private property <bool> attached: root.entry.kind == RowKind.media || root.entry.kind == RowKind.time || root.entry.kind == RowKind.mention;
         padding-top: root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
         padding-bottom: root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px;
@@ -455,7 +493,10 @@ component MessageRow inherits TouchArea {
                 link-clicked(link) => { root.open-link(link); }
             }
         }
-        if root.entry.kind == RowKind.code: Rectangle {
+        if root.entry.kind == RowKind.code: HorizontalLayout {
+            // The input and output of a call sit under it.
+            padding-left: root.entry.depth * 33px;
+            Rectangle {
             background: Theme.code;
             border-radius: 10px;
             VerticalLayout {
@@ -516,6 +557,7 @@ component MessageRow inherits TouchArea {
                 }
             }
         }
+        }
         if root.entry.kind == RowKind.artifact: Rectangle {
             background: Theme.solid;
             border-radius: 14px;
@@ -558,28 +600,101 @@ component MessageRow inherits TouchArea {
             Rectangle { height: 1px; background: Theme.line; }
         }
         if root.entry.kind == RowKind.rule: Rectangle { height: 1px; background: Theme.line; }
-        if root.entry.kind == RowKind.tool: HorizontalLayout {
-            spacing: 8px;
-            padding: 3px;
+        if root.entry.kind == RowKind.group: HorizontalLayout {
+            alignment: start;
             Rectangle {
-                width: 7px;
-                Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 3.5px;
-                    background: root.entry.flag ? Theme.accent : Theme.muted.with-alpha(0.5);
+                height: 28px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: group-touch.has-hover ? Theme.line : transparent;
+                accessible-role: button;
+                accessible-label: root.entry.label;
+                accessible-expandable: true;
+                accessible-expanded: root.entry.open;
+                accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
+                HorizontalLayout {
+                    padding-left: 11px;
+                    padding-right: 11px;
+                    spacing: 7px;
+                    if root.entry.flag: VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.accent; }
+                    }
+                    if !root.entry.flag: Text { text: "✓"; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
+                    Text { text: root.entry.label; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    Caret { open: root.entry.open; }
                 }
+                group-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(root.entry.key, root.entry.open); } }
             }
-            Text { text: root.entry.label; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-            Text {
+        }
+        if root.entry.kind == RowKind.tool: Rectangle {
+            height: 28px;
+            border-radius: 8px;
+            background: tool-touch.has-hover ? Theme.line : transparent;
+            accessible-role: button;
+            accessible-label: root.entry.label + " " + root.entry.text;
+            accessible-expandable: true;
+            accessible-expanded: root.entry.open;
+            accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
+            HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 8px;
+                spacing: 8px;
+                VerticalLayout { alignment: center; ToolGlyph { family: root.entry.badge; stroke: root.entry.flag ? Theme.accent : Theme.muted; } }
+                Text { text: root.entry.label; color: Theme.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.entry.text;
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: 12.5px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.entry.added > 0: Text { text: "+" + root.entry.added; color: Theme.added; font-size: 12px; vertical-alignment: center; }
+                if root.entry.removed > 0: Text { text: "−" + root.entry.removed; color: Theme.danger; font-size: 12px; vertical-alignment: center; }
+                if root.entry.note != "": Text { text: root.entry.note; color: root.entry.flag ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; }
+                Caret { open: root.entry.open; }
+            }
+            tool-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(root.entry.key, root.entry.open); } }
+        }
+        if root.entry.kind == RowKind.thought: HorizontalLayout {
+            padding-left: 11px;
+            spacing: 10px;
+            Rectangle { width: 2px; border-radius: 1px; background: Theme.line; }
+            VerticalLayout {
                 horizontal-stretch: 1;
-                min-width: 0px;
-                text: root.entry.text;
-                color: Theme.muted;
-                font-family: Theme.mono;
-                font-size: 12.5px;
-                overflow: elide;
-                vertical-alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    alignment: start;
+                    thought-touch := TouchArea {
+                        width: thought-label.preferred-width + 8px;
+                        height: 20px;
+                        mouse-cursor: pointer;
+                        accessible-role: button;
+                        accessible-label: root.entry.label;
+                        accessible-expandable: true;
+                        accessible-expanded: root.entry.open;
+                        accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
+                        clicked => { root.toggle(root.entry.key, root.entry.open); }
+                        thought-label := Text { x: 0; height: 100%; text: root.entry.label + (root.entry.open ? " ⌄" : " ›"); color: thought-touch.has-hover ? Theme.ink : Theme.muted; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                    }
+                }
+                if root.entry.open: Rich {
+                    text: root.entry.styled;
+                    default-color: Theme.muted;
+                    default-font-size: 13px;
+                }
+                if !root.entry.open: Text {
+                    height: min(self.preferred-height, 36px);
+                    text: root.entry.note;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
             }
         }
         if root.entry.kind == RowKind.error: Text { text: root.entry.text; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
@@ -833,6 +948,9 @@ export component AppWindow inherits Window {
     callback open-file(int);
     callback remove-ref(int);
     callback test-approval;
+    // Fold or unfold work; the second value is whether it is open now.
+    callback toggle-row(string, bool);
+    in-out property <bool> show-thoughts;
     callback player-toggle;
     callback player-seek(float);
     // The volume, and whether it was let go of.
@@ -1077,6 +1195,13 @@ export component AppWindow inherits Window {
                             load-media(path) => { root.load-media(path); }
                             open-media(path) => { root.open-media(path); }
                             save-media(path, name) => { root.save-media(path, name); }
+                            toggle(key, open) => {
+                                // What was clicked stays where it is, even at the end of the chat.
+                                root.follow = false;
+                                root.toggle-row(key, open);
+                                root.resting-y = 1px;
+                                settle.running = true;
+                            }
                         }
                     }
                     if root.rows.length == 0 && !root.loading: VerticalLayout {
@@ -1120,7 +1245,7 @@ export component AppWindow inherits Window {
                 if root.streaming && !root.answering: HorizontalLayout {
                     padding-left: 24px;
                     padding-top: 4px;
-                    Text { text: root.status != "" ? root.status + "…" : "Working…"; color: Theme.muted; font-size: 13px; overflow: elide; }
+                    Text { text: root.status; color: Theme.muted; font-size: 13px; overflow: elide; }
                 }
 
                 if root.connection-visible: HorizontalLayout {
@@ -1666,6 +1791,11 @@ export component AppWindow inherits Window {
                 CheckBox {
                     text: "Low memory: draw without the GPU (after restart)";
                     checked <=> root.software-renderer;
+                    toggled => { root.settings-changed(); }
+                }
+                CheckBox {
+                    text: "Show what the model thinks";
+                    checked <=> root.show-thoughts;
                     toggled => { root.settings-changed(); }
                 }
                 HorizontalLayout {

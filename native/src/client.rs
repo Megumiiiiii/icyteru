@@ -227,6 +227,8 @@ pub enum Command {
         target: Option<(String, bool, serde_json::Map<String, Value>)>,
     },
     HideConnection,
+    /// Whether Hermes should send the model's reasoning.
+    ShowThoughts(bool),
     /// Ask the gateway for a harmless approval card.
     TestApproval,
     ClearNotice,
@@ -353,6 +355,7 @@ struct Client {
     /// Prompt whose socket died before the gateway confirmed it.
     resend: Option<Sent>,
     polling: bool,
+    thoughts: bool,
     /// Hermes passed a point where it reads the shown steer.
     steer_read: bool,
     restores: u64,
@@ -386,6 +389,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         admission: String::new(),
         resend: None,
         polling: false,
+        thoughts: false,
         steer_read: false,
         restores: 0,
         model_pick: None,
@@ -919,6 +923,10 @@ impl Client {
                     })
                 });
             }
+            Command::ShowThoughts(show) => {
+                self.thoughts = show;
+                self.ask_thoughts();
+            }
             Command::HideConnection => self.view.connection = None,
             Command::ClearNotice => self.view.notice.clear(),
         }
@@ -1447,6 +1455,19 @@ impl Client {
         });
     }
 
+    /// Every chat has its own switch on the gateway; without it nothing is sent.
+    fn ask_thoughts(&self) {
+        let Some(chat) = self.chat() else { return };
+        let value = if self.thoughts { "1" } else { "0" };
+        tokio::spawn(async move {
+            let params = json!({
+                "session_id": chat.live, "key": "show_reasoning", "value": value, "profile": chat.profile
+            });
+            // Older gateways do not know it; then stored reasoning still shows.
+            let _ = chat.conn.rpc("config.set", params).await;
+        });
+    }
+
     fn poll_remote(&self) {
         let Some(conn) = self.conn.clone() else { return };
         let epoch = self.conn_epoch;
@@ -1664,6 +1685,9 @@ impl Client {
                         None => {}
                     }
                     self.load_reasoning();
+                    if self.thoughts {
+                        self.ask_thoughts();
+                    }
                     if let Some(sent) = self.resend.take() {
                         self.submit(sent, false);
                     }
@@ -1680,6 +1704,9 @@ impl Client {
             },
             Input::Created(epoch, body) if epoch == self.chat_epoch => {
                 self.attach(&body);
+                if self.thoughts {
+                    self.ask_thoughts();
+                }
                 self.refresh_sessions();
             }
             Input::Submitted(epoch, sent, result) if epoch == self.chat_epoch => match result {

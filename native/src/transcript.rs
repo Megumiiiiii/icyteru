@@ -20,6 +20,18 @@ pub struct Tool {
     pub running: bool,
     /// Byte offset of the message text at which this call happened.
     pub at: usize,
+    /// Seconds since the epoch; 0 when unknown.
+    pub started: f64,
+    pub finished: f64,
+}
+
+/// A stretch of the model's reasoning.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thought {
+    pub text: String,
+    /// How many of the message's calls came before it.
+    pub after: usize,
+    pub at: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +84,7 @@ pub struct Message {
     pub role: Role,
     pub text: String,
     pub tools: Vec<Tool>,
+    pub thoughts: Vec<Thought>,
     pub pending: bool,
     pub error: String,
     pub media: Vec<Media>,
@@ -87,6 +100,7 @@ impl Message {
             role,
             text,
             tools: vec![],
+            thoughts: vec![],
             pending: false,
             error: String::new(),
             media: vec![],
@@ -268,6 +282,7 @@ impl Transcript {
         }
 
         let mut messages: Vec<Message> = Vec::new();
+        let mut called = 0.0;
         for row in rows {
             if row["display_kind"] == "hidden" {
                 continue;
@@ -276,6 +291,7 @@ impl Transcript {
             let call_id = row["tool_call_id"].as_str().unwrap_or("");
             let name = first_present(row, &["name", "tool_name"]).as_str().unwrap_or("");
             let text = text_of(row);
+            let timestamp = seconds(first_present(row, &["timestamp", "created_at", "createdAt"]));
             let speaker = matches!(role, "user" | "assistant");
             if matches!(role, "tool" | "function") || !call_id.is_empty() || (!name.is_empty() && !speaker) {
                 if messages.last().is_none_or(|m| m.role != Role::Assistant) {
@@ -303,6 +319,8 @@ impl Transcript {
                     result: clip(&text, 4000),
                     running: false,
                     at: host.text.len(),
+                    started: called,
+                    finished: timestamp,
                 });
                 continue;
             }
@@ -314,15 +332,24 @@ impl Transcript {
                 "assistant" => (Role::Assistant, text, vec![]),
                 _ => continue,
             };
-            if text.trim().is_empty() && media.is_empty() {
+            // Most steps of a turn carry only reasoning and calls, no text.
+            let mut thoughts = Vec::new();
+            if role == Role::Assistant {
+                called = timestamp;
+                let reasoning =
+                    ["reasoning_content", "reasoning"].iter().filter_map(|key| row[*key].as_str());
+                if let Some(text) = reasoning.map(str::trim).find(|text| !text.is_empty()) {
+                    thoughts.push(Thought { text: text.to_string(), after: 0, at: 0 });
+                }
+            }
+            if text.trim().is_empty() && media.is_empty() && thoughts.is_empty() {
                 continue;
             }
             let id = match &row["row_id"] {
                 Value::Null => format!("h-{}", messages.len()),
                 id => format!("row-{id}"),
             };
-            let timestamp = seconds(first_present(row, &["timestamp", "created_at", "createdAt"]));
-            messages.push(Message { media, timestamp, ..Message::new(id, role, text) });
+            messages.push(Message { media, timestamp, thoughts, ..Message::new(id, role, text) });
         }
         Self { messages: messages.into_iter().map(Arc::new).collect(), ..Default::default() }
     }
@@ -352,7 +379,10 @@ impl Transcript {
             if message.pending || message.tools.iter().any(|t| t.running) {
                 let message = Arc::make_mut(message);
                 message.pending = false;
-                message.tools.iter_mut().for_each(|t| t.running = false);
+                for tool in message.tools.iter_mut().filter(|t| t.running) {
+                    tool.running = false;
+                    tool.finished = now();
+                }
             }
         }
     }
@@ -387,7 +417,7 @@ impl Transcript {
                 self.streaming = true;
             }
             "thinking.complete" => self.status.clear(),
-            "reasoning.delta" | "reasoning.complete" => self.streaming = true,
+            "reasoning.delta" | "reasoning.complete" => self.think(kind == "reasoning.complete", payload),
             "tool.generating" | "tool.start" => self.tool_start(kind == "tool.start", payload),
             "tool.complete" | "tool.progress" => self.tool_update(kind == "tool.complete", payload),
             "message.complete" => self.complete(payload),
@@ -454,6 +484,24 @@ impl Transcript {
         self.status.clear();
     }
 
+    fn think(&mut self, whole: bool, payload: &Value) {
+        self.streaming = true;
+        let Some(text) = first_present(payload, &["text", "delta", "reasoning", "thinking"]).as_str() else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let offset = payload["offset"].as_u64().map(|n| n as usize);
+        let message = self.assistant();
+        let (after, at) = (message.tools.len(), message.text.len());
+        match message.thoughts.last_mut().filter(|thought| thought.after == after) {
+            Some(last) if whole => last.text = text.to_string(),
+            Some(last) => last.text = apply_delta(&last.text, text, offset),
+            None => message.thoughts.push(Thought { text: text.to_string(), after, at }),
+        }
+    }
+
     fn tool_start(&mut self, started: bool, payload: &Value) {
         let name = first_present(payload, &["name", "tool"]).as_str().unwrap_or("tool").to_string();
         let message = self.assistant();
@@ -469,6 +517,8 @@ impl Transcript {
                     result: String::new(),
                     running: true,
                     at,
+                    started: now(),
+                    finished: 0.0,
                 });
             }
             return;
@@ -489,7 +539,17 @@ impl Transcript {
             }
             None => {
                 let at = message.text.len();
-                message.tools.push(Tool { id, name, args, result: String::new(), running: true, at });
+                let (started, finished) = (now(), 0.0);
+                message.tools.push(Tool {
+                    id,
+                    name,
+                    args,
+                    result: String::new(),
+                    running: true,
+                    at,
+                    started,
+                    finished,
+                });
             }
         }
     }
@@ -520,12 +580,15 @@ impl Transcript {
                     result: String::new(),
                     running: true,
                     at,
+                    started: now(),
+                    finished: 0.0,
                 });
                 message.tools.len() - 1
             });
         let tool = &mut message.tools[index];
         if done {
             tool.running = false;
+            tool.finished = now();
             tool.result = preview(first_present(payload, &["summary", "result_text", "result", "preview"]));
             if !payload["args"].is_null() {
                 tool.args = preview(&payload["args"]);
@@ -555,6 +618,7 @@ impl Transcript {
             // Offsets only stay meaningful when the answer continues the stream.
             if message.text.is_empty() || !text.starts_with(message.text.as_str()) {
                 message.tools.iter_mut().for_each(|t| t.at = 0);
+                message.thoughts.iter_mut().for_each(|t| t.at = 0);
             }
             message.text = text;
         }
@@ -570,32 +634,116 @@ impl Transcript {
     }
 }
 
+fn key(name: &str) -> String {
+    name.to_lowercase().replace(['_', '-'], "")
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// One line saying what a call did: its real argument, never its output.
 pub fn tool_summary(tool: &Tool) -> String {
     let args: Value = serde_json::from_str(&tool.args).unwrap_or(Value::Null);
-    let first = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| args[*k].as_str())
-            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-    };
+    let first =
+        |keys: &[&str]| keys.iter().filter_map(|k| args[*k].as_str()).map(one_line).find(|s| !s.is_empty());
     let base = |path: String| path.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or("").to_string();
-    let name = tool.name.to_lowercase().replace(['_', '-'], "");
-    let line = match name.as_str() {
-        "readfile" | "patch" | "writefile" | "editfile" => first(&["path", "file", "filepath"]).map(base),
+    let path = || first(&["path", "file", "filepath"]).map(base);
+    let line = match key(&tool.name).as_str() {
+        "readfile" => path().map(|path| match args["offset"].as_u64() {
+            Some(offset) if offset > 0 => format!("{path}:{offset}"),
+            _ => path,
+        }),
+        "patch" | "writefile" | "editfile" => path(),
         "visionanalyze" => first(&["image_url", "image", "url"]).map(base),
-        _ => first(&[
-            "command", "code", "query", "pattern", "question", "path", "url", "prompt", "text", "content",
-            "name",
-        ]),
-    };
-    let line = line.unwrap_or_else(|| {
-        if args.is_null() {
-            tool.args.split_whitespace().collect::<Vec<_>>().join(" ")
-        } else {
-            String::new()
+        "websearch" | "searchfiles" | "sessionsearchrecall" => first(&["query", "pattern"]),
+        "clarify" => first(&["question", "prompt"]),
+        "memory" => {
+            let parts = [first(&["action"]), first(&["content", "query", "target"])];
+            Some(parts.into_iter().flatten().collect::<Vec<_>>().join(": "))
         }
-    });
+        _ => first(&["command", "code", "query", "path", "url", "prompt", "text", "content", "name"]),
+    };
+    let line = line.unwrap_or_else(|| if args.is_null() { one_line(&tool.args) } else { String::new() });
     clip(&line, 160)
+}
+
+/// What a call is, in words; the same as in the main app.
+pub fn tool_label(name: &str) -> String {
+    let label = match key(name).as_str() {
+        "terminal" | "bash" | "shell" | "runcommand" => "Ran command",
+        "executecode" => "Ran code",
+        "patch" => "Patch",
+        "writefile" => "Write file",
+        "editfile" => "Edit file",
+        "readfile" => "Read file",
+        "searchfiles" => "Searched files",
+        "websearch" => "Web search",
+        "webextract" => "Read web page",
+        "visionanalyze" => "Looked at image",
+        "memory" => "Memory",
+        "cronjobmanage" => "Scheduled job",
+        "todolist" => "Todo list",
+        "processmanage" => "Process",
+        "delegatetask" => "Subagent",
+        "imagegenerate" => "Image",
+        "skillslist" | "skillview" | "skillmanage" => "Skills",
+        "clarify" => "Clarify",
+        _ => return name.replace(['_', '-'], " "),
+    };
+    label.into()
+}
+
+/// The family a call belongs to, which decides its icon.
+pub fn tool_family(name: &str) -> &'static str {
+    match key(name).as_str() {
+        "terminal" | "bash" | "shell" | "runcommand" | "executecode" | "processmanage" => "terminal",
+        "patch" | "writefile" | "editfile" => "edit",
+        "readfile" => "file",
+        "listfiles" | "searchfiles" => "files",
+        "websearch" | "sessionsearchrecall" | "skillview" | "skillslist" | "skillmanage" => "search",
+        "webextract" | "browserexec" | "browsercdp" | "browsernavigate" | "browserclick" => "globe",
+        "visionanalyze" | "museedit" => "eye",
+        "cronjobmanage" | "todo" | "todolist" => "clock",
+        "clarify" | "askuser" => "question",
+        "imagegenerate" | "imggenerate" => "image",
+        _ => "tools",
+    }
+}
+
+/// Lines added and removed by a call that edited a file.
+pub fn tool_diff(tool: &Tool) -> (i32, i32) {
+    if tool.running || !matches!(key(&tool.name).as_str(), "patch" | "writefile" | "editfile" | "applypatch")
+    {
+        return (0, 0);
+    }
+    let parsed: Value = serde_json::from_str(&tool.result).unwrap_or(Value::Null);
+    // A long result is cut off and no longer parses, but its diff still counts.
+    let raw = parsed["diff"].as_str().map(str::to_string).unwrap_or_else(|| tool.result.replace("\\n", "\n"));
+    if !raw.lines().any(|line| line.starts_with("@@")) {
+        return (0, 0);
+    }
+    let count = |mark: char, header: &str| {
+        raw.lines().filter(|line| line.starts_with(mark) && !line.starts_with(header)).count() as i32
+    };
+    (count('+', "+++"), count('-', "---"))
+}
+
+/// Arguments and result as a reader wants them: the bare command or output
+/// where there is one, indented JSON otherwise.
+pub fn tool_details(tool: &Tool) -> (String, String) {
+    let pretty = |raw: &str, bare: &[&str]| {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else { return raw.trim().to_string() };
+        let lone = bare.iter().find_map(|k| value[*k].as_str()).filter(|text| !text.trim().is_empty());
+        match (lone, value.as_str()) {
+            (Some(text), _) | (None, Some(text)) => text.trim_end().to_string(),
+            _ => serde_json::to_string_pretty(&value).unwrap_or_default(),
+        }
+    };
+    let family = tool_family(&tool.name);
+    let input: &[&str] = if family == "terminal" { &["command", "code"] } else { &[] };
+    let output: &[&str] = if family == "edit" { &["diff"] } else { &["output", "content", "error"] };
+    (pretty(&tool.args, input), pretty(&tool.result, output))
 }
 
 #[cfg(test)]
@@ -693,5 +841,52 @@ mod tests {
             "aku nulis --- Attached Context --- di tengah"
         );
         assert_eq!(seconds(&json!(1_766_750_040_000i64)), 1_766_750_040.0);
+    }
+
+    #[test]
+    fn reasoning_keeps_its_place_between_calls() {
+        let mut t = Transcript::default();
+        t.apply("reasoning.delta", &json!({"text": "Cek ", "offset": 0}));
+        t.apply("reasoning.delta", &json!({"text": "dulu", "offset": 4}));
+        t.apply("reasoning.delta", &json!({"text": ""}));
+        t.apply("tool.start", &json!({"tool_id": "1", "name": "terminal", "args": {"command": "ls"}}));
+        t.apply("tool.complete", &json!({"tool_id": "1", "name": "terminal", "result": "ok"}));
+        t.apply("reasoning.delta", &json!({"text": "Beres"}));
+        let thoughts: Vec<_> = t.messages[0].thoughts.iter().map(|x| (x.text.as_str(), x.after)).collect();
+        assert_eq!(thoughts, [("Cek dulu", 0), ("Beres", 1)]);
+
+        let rows = [
+            json!({"role": "assistant", "content": "", "reasoning_content": " Pikir ", "timestamp": 10, "tool_calls": [{"id": "c", "function": {"name": "terminal", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c", "content": "x", "timestamp": 14}),
+            json!({"role": "assistant", "content": "Jadi", "reasoning_content": "Akhir", "timestamp": 15}),
+        ];
+        let t = Transcript::from_rows(&rows);
+        assert_eq!(t.messages.len(), 2);
+        assert_eq!((t.messages[0].thoughts[0].text.as_str(), t.messages[0].tools.len()), ("Pikir", 1));
+        assert_eq!((t.messages[0].tools[0].started, t.messages[0].tools[0].finished), (10.0, 14.0));
+        assert_eq!(t.messages[1].thoughts[0].text, "Akhir");
+    }
+
+    #[test]
+    fn calls_are_described_for_people() {
+        let tool = |name: &str, args: Value, result: &str| Tool {
+            id: "1".into(),
+            name: name.into(),
+            args: args.to_string(),
+            result: result.into(),
+            running: false,
+            at: 0,
+            started: 0.0,
+            finished: 0.0,
+        };
+        let read = tool("read_file", json!({"path": "/a/b.rs", "offset": 40}), "");
+        assert_eq!((tool_label(&read.name).as_str(), tool_summary(&read).as_str()), ("Read file", "b.rs:40"));
+        let patch =
+            tool("patch", json!({"path": "x"}), r#"{"diff": "--- a\n+++ b\n@@ -1 +1,2 @@\n-a\n+b\n+c"}"#);
+        assert_eq!(tool_diff(&patch), (2, 1));
+        let run =
+            tool("terminal", json!({"command": "ls\npwd"}), r#"{"output": "satu\ndua\n", "exit_code": 0}"#);
+        assert_eq!(tool_details(&run), ("ls\npwd".into(), "satu\ndua".into()));
+        assert_eq!(tool_diff(&run), (0, 0));
     }
 }

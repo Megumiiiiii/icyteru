@@ -13,6 +13,7 @@ GET /log returns every RPC method received.
 import asyncio
 import hashlib
 import json
+import os
 import pathlib
 import struct
 import sys
@@ -87,6 +88,9 @@ MEDIA = [
     {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya, lanjutan dari @session:default/long.\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nMEDIA:/w/clip.mp4\n\nMEDIA:/w/tone.mp3\n\nSelesai."},
 ]
 STORE = {"long": history(150), "short": history(1) + MEDIA}
+if os.environ.get("MOCK_ROWS"):
+    # Rows of a real chat, to look at.
+    STORE["short"] = json.loads(pathlib.Path(os.environ["MOCK_ROWS"]).read_text())
 
 
 def signed_in(request):
@@ -174,6 +178,24 @@ async def socket(request):
             APPROVALS.append({"session_key": "agent:main:telegram:dm:1", "request_id": "r1", "command": "rm -rf /tmp/♡", "description": "Hapus folder", "allow_session": True, "allow_permanent": False, "smart_denied": False})
             CLARIFIES.append({"clarify_id": "c1", "session_key": "agent:main:discord:1", "question": "Warna apa?", "choices": ["Merah", "Biru"], "multi_select": False})
             answer = "Ada yang menunggu"
+        elif text == "think":
+            for step in range(3):
+                thought = f"Langkah {step + 1}: aku cek dulu berkasnya, baru aku putuskan. " * 6
+                for start in range(0, len(thought), 24):
+                    await event("reasoning.delta", {"text": thought[start:start + 24], "offset": start}, session)
+                    await asyncio.sleep(0.03)
+                name, args, result = [
+                    ("terminal", {"command": "ls -la ~/icyteru/native/src"}, {"output": "app.rs\nrows.rs", "exit_code": 0}),
+                    ("read_file", {"path": "/w/native/src/rows.rs", "offset": 40}, {"content": "40|fn main() {}"}),
+                    ("patch", {"path": "/w/native/src/rows.rs"}, {"success": True, "diff": "--- a\n+++ b\n@@ -1 +1,2 @@\n-lama\n+baru\n+lagi"}),
+                ][step]
+                await event("tool.start", {"tool_id": f"h{step}", "name": name, "args": args}, session)
+                await asyncio.sleep(1.5)
+                await event("tool.complete", {"tool_id": f"h{step}", "name": name, "result": json.dumps(result)}, session)
+                rows.append({"role": "assistant", "content": "", "reasoning_content": thought.strip(), "timestamp": time.time() - 1.5,
+                             "tool_calls": [{"id": f"h{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
+                rows.append({"role": "tool", "tool_call_id": f"h{step}", "content": json.dumps(result), "timestamp": time.time()})
+            answer = "Sudah selesai, semuanya aman."
         elif text == "slow":
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()
