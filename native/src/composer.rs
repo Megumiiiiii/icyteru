@@ -51,7 +51,7 @@ fn paint_files(window: &AppWindow, files: &[Attachment]) {
             picture.map(|image| slint::Image::from_rgba8(media::pixels(media::cover(image, side, side))));
         FileChip {
             name: file.name.as_str().into(),
-            badge: rows::badge(&file.name),
+            badge: if media::is_playable(&file.name) { "▶".into() } else { rows::badge(&file.name) },
             has_picture: picture.is_some(),
             picture: picture.unwrap_or_default(),
         }

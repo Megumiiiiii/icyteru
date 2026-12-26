@@ -26,6 +26,9 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// GPU drivers keep tens of megabytes per process, so the CPU is the default.
     pub software_renderer: bool,
+    pub window: Option<crate::window::Place>,
+    /// Of the audio and video player, 0 to 1.
+    pub volume: f32,
 }
 
 impl Default for Settings {
@@ -38,6 +41,8 @@ impl Default for Settings {
             history: vec![],
             favorites: vec![],
             software_renderer: true,
+            window: None,
+            volume: 1.0,
         }
     }
 }

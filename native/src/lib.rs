@@ -3,15 +3,18 @@ pub mod client;
 pub mod composer;
 pub mod connection;
 pub mod context;
+pub mod decode;
 pub mod gateway;
 pub mod markdown;
 pub mod media;
 pub mod ops;
 pub mod platform;
+pub mod player;
 pub mod rows;
 pub mod select;
 pub mod settings;
 pub mod transcript;
+pub mod window;
 
 pub mod ui {
     slint::include_modules!();

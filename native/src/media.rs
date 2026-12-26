@@ -1,6 +1,6 @@
 //! Files inside messages: thumbnails, opening and saving.
 
-use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use slint::ComponentHandle;
 use tokio::sync::mpsc;
@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::State,
     client::{Command, Fetched},
+    player::{Player, Update},
     ui::AppWindow,
 };
 
@@ -18,7 +19,25 @@ type Pixels = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
 /// The file in the preview, kept until it closes.
 pub struct Preview {
     name: String,
+    /// Empty for a file that is played: its player holds it on disk.
     bytes: Arc<Vec<u8>>,
+}
+
+/// Counts previews, so a slow download cannot open over a later one.
+fn turn() -> u64 {
+    thread_local!(static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    TURN.with(|turn| {
+        turn.set(turn.get() + 1);
+        turn.get()
+    })
+}
+
+/// Formats handed to the system's decoders, by the endings they are known under.
+pub fn is_playable(name: &str) -> bool {
+    const ENDINGS: [&str; 13] =
+        ["mp4", "m4v", "mov", "webm", "mkv", "avi", "mp3", "m4a", "aac", "wav", "ogg", "opus", "flac"];
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase());
+    ending.is_some_and(|ending| ENDINGS.contains(&ending.as_str()))
 }
 
 // Results arrive on other threads; the state they update lives on this one.
@@ -83,8 +102,111 @@ fn excerpt(bytes: &[u8]) -> Option<String> {
     (!valid.contains('\0') && !valid.trim().is_empty()).then(|| format!("{valid}{more}"))
 }
 
+fn clock(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    let hours = if hours > 0 { format!("{hours}:{minutes:02}") } else { minutes.to_string() };
+    format!("{hours}:{:02}", seconds % 60)
+}
+
+/// Clear the preview for the next file, which may still be on its way.
+fn begin(window: &AppWindow, name: &str) {
+    if let Some(state) = STATE.with(|slot| slot.borrow().clone()) {
+        let mut state = state.borrow_mut();
+        (state.preview, state.player) = (None, None);
+    }
+    window.set_preview_name(name.into());
+    window.set_preview_detail("Loading…".into());
+    window.set_preview_has_picture(false);
+    window.set_preview_picture(slint::Image::default());
+    window.set_preview_text("".into());
+    window.set_preview_can_open(false);
+    window.set_preview_can_save(false);
+    window.set_preview_playable(false);
+    window.set_preview_loading(true);
+    window.set_preview_visible(true);
+}
+
+fn play(
+    window: &AppWindow,
+    state: &Shared,
+    name: String,
+    bytes: &[u8],
+    can_save: bool,
+) -> Result<(), String> {
+    let folder = std::env::temp_dir().join("icyteru-native");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    // The decoder goes by the ending; the rest of the name is ours.
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default();
+    let path = folder.join(format!("play-{}.{ending}", uuid::Uuid::new_v4().simple()));
+    write(&path, bytes)?;
+
+    let size = size_label(bytes.len());
+    let volume = state.borrow().settings.volume;
+    window.set_preview_detail(size.as_str().into());
+    window.set_preview_playable(true);
+    window.set_preview_can_save(can_save);
+    window.set_player_note("".into());
+    window.set_player_video(false);
+    window.set_player_playing(false);
+    window.set_player_time("0:00".into());
+    window.set_player_progress(0.0);
+    window.set_player_volume(volume);
+
+    let scale = window.window().scale_factor();
+    let limit = ((720.0 * scale) as u32, (480.0 * scale) as u32);
+    let weak = window.as_weak();
+    let total = std::sync::Mutex::new(Duration::ZERO);
+    let id = window.get_player_id() + 1;
+    window.set_player_id(id);
+    let player = Player::start(path, limit, volume, move |update| {
+        if let Update::Ready { duration, .. } = &update {
+            *total.lock().unwrap() = *duration;
+        }
+        let (total, size) = (*total.lock().unwrap(), size.clone());
+        let _ = weak.upgrade_in_event_loop(move |window| {
+            // Late news of a player that was closed.
+            if window.get_player_id() != id {
+                return;
+            }
+            match update {
+                Update::Ready { duration, video } => {
+                    window.set_player_video(video);
+                    window.set_preview_detail(format!("{}, {size}", clock(duration)).into());
+                    window.set_player_total(clock(duration).into());
+                    window.set_player_seconds(duration.as_secs_f32());
+                }
+                Update::Failed(error) => window.set_player_note(error.into()),
+                Update::Frame(frame) => {
+                    window.set_preview_picture(slint::Image::from_rgb8(frame));
+                }
+                Update::Position(at) => {
+                    window.set_player_time(clock(at).into());
+                    window.set_player_progress(at.as_secs_f32() / total.as_secs_f32().max(0.001));
+                }
+                Update::Playing(playing) => window.set_player_playing(playing),
+            }
+        });
+    });
+    let mut state = state.borrow_mut();
+    state.player = Some(player);
+    state.preview = Some(Preview { name, bytes: Arc::default() });
+    Ok(())
+}
+
 /// Show a file over the chat, decoded off the UI thread.
 pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: bool) {
+    begin(window, &name);
+    let turn = turn();
+    window.set_preview_turn(turn as i32);
+    if is_playable(&name) {
+        window.set_preview_loading(false);
+        let Some(state) = STATE.with(|slot| slot.borrow().clone()) else { return };
+        if let Err(error) = play(window, &state, name, &bytes, can_save) {
+            window.set_preview_detail(error.into());
+        }
+        return;
+    }
     let weak = window.as_weak();
     let size = window.window().size();
     std::thread::spawn(move || {
@@ -101,7 +223,10 @@ pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: 
         let viewable = image::guess_format(&bytes).is_ok();
         let _ = weak.upgrade_in_event_loop(move |window| {
             let Some(state) = STATE.with(|slot| slot.borrow().clone()) else { return };
-            window.set_preview_name(name.as_str().into());
+            if window.get_preview_turn() != turn as i32 {
+                return;
+            }
+            window.set_preview_loading(false);
             window.set_preview_detail(detail.into());
             window.set_preview_has_picture(picture.is_some());
             window.set_preview_picture(picture.map(slint::Image::from_rgba8).unwrap_or_default());
@@ -109,7 +234,6 @@ pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: 
             window.set_preview_can_open(viewable);
             window.set_preview_can_save(can_save);
             state.borrow_mut().preview = Some(Preview { name, bytes });
-            window.set_preview_visible(true);
         });
     });
 }
@@ -149,6 +273,13 @@ fn open_picture(bytes: &[u8]) -> Result<(), String> {
 
 pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    // Left behind when the app was killed while playing.
+    let folder = std::env::temp_dir().join("icyteru-native");
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with("play-") {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
     let loading = Rc::new(RefCell::new(HashSet::<String>::new()));
     thread_local!(static LOADING: RefCell<Option<Rc<RefCell<HashSet<String>>>>> = const { RefCell::new(None) });
     LOADING.with(|slot| *slot.borrow_mut() = Some(loading.clone()));
@@ -184,14 +315,26 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
 
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_open_media(move |path| {
-        let weak = weak.clone();
+        let window = weak.unwrap();
         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-        let done: Fetched = Box::new(move |result| match result {
-            Ok(bytes) => {
-                let show = move |window: AppWindow| preview(&window, name, Arc::new(bytes), true);
-                let _ = weak.upgrade_in_event_loop(show);
-            }
-            Err(error) => notify(&weak, format!("Could not open that file: {error}")),
+        begin(&window, &name);
+        let turn = turn();
+        window.set_preview_turn(turn as i32);
+        let weak = weak.clone();
+        let done: Fetched = Box::new(move |result| {
+            let _ = weak.upgrade_in_event_loop(move |window| {
+                // Closed, or another file was opened, while this one was loading.
+                if window.get_preview_turn() != turn as i32 {
+                    return;
+                }
+                match result {
+                    Ok(bytes) => preview(&window, name, Arc::new(bytes), true),
+                    Err(error) => {
+                        window.set_preview_loading(false);
+                        window.set_preview_detail(format!("Could not open that file: {error}").into());
+                    }
+                }
+            });
         });
         fetch(&shared, &tx, &path, done);
     });
@@ -203,7 +346,11 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
         // Nothing decoded outlives the preview.
         window.set_preview_picture(slint::Image::default());
         window.set_preview_text("".into());
-        shared.borrow_mut().preview = None;
+        window.set_preview_turn(turn() as i32);
+        window.set_player_id(window.get_player_id() + 1);
+        let mut state = shared.borrow_mut();
+        (state.preview, state.player) = (None, None);
+        drop(state);
         window.invoke_focus_composer();
     });
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -218,8 +365,37 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     window.on_preview_save(move || {
         let file = shared.borrow().preview.as_ref().map(|file| (file.name.clone(), file.bytes.clone()));
         let Some((name, bytes)) = file else { return };
-        if let Some(target) = pick_target(&name) {
-            weak.unwrap().set_notice(saved_note(&target, write(&target, &bytes)).into());
+        let Some(target) = pick_target(&name) else { return };
+        let saved = match &shared.borrow().player {
+            Some(player) => std::fs::copy(player.path(), &target).map(drop).map_err(|e| e.to_string()),
+            None => write(&target, &bytes),
+        };
+        weak.unwrap().set_notice(saved_note(&target, saved).into());
+    });
+
+    let shared = state.clone();
+    window.on_player_toggle(move || {
+        if let Some(player) = &shared.borrow().player {
+            player.toggle();
+        }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_player_seek(move |fraction| {
+        if let Some(player) = &shared.borrow().player {
+            let total = weak.unwrap().get_player_seconds();
+            player.seek(Duration::from_secs_f32(total * fraction.clamp(0.0, 1.0)));
+        }
+    });
+    let shared = state.clone();
+    window.on_player_set_volume(move |volume, done| {
+        let mut state = shared.borrow_mut();
+        let volume = volume.clamp(0.0, 1.0);
+        if let Some(player) = &state.player {
+            player.volume(volume);
+        }
+        state.settings.volume = volume;
+        if done {
+            let _ = state.settings.save();
         }
     });
 
@@ -251,6 +427,13 @@ mod tests {
         assert_eq!(size(cover(picture(1920, 1080), 64, 64)), (64, 64));
         assert_eq!(size(cover(picture(32, 32), 64, 64)), (32, 32));
         assert_eq!(size(cover(picture(4000, 10), 320, 180)), (17, 10));
+    }
+
+    #[test]
+    fn players_are_chosen_by_ending() {
+        assert!(is_playable("Rekaman.MP4") && is_playable("a.b.ogg"));
+        assert!(!is_playable("mp4") && !is_playable("a.mp4.exe"));
+        assert_eq!([5, 65, 3725].map(|s| clock(Duration::from_secs(s))), ["0:05", "1:05", "1:02:05"]);
     }
 
     #[test]

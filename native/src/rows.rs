@@ -11,6 +11,7 @@ use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 use crate::{
     client::Session,
     markdown::{self, Block},
+    media,
     transcript::{Media, Message, Role, split_media, tool_summary},
     ui::{Cell, MediaState, Row, RowKind},
 };
@@ -80,13 +81,13 @@ fn link_mentions(text: &str, sessions: &[Session]) -> String {
 /// Thumbnails kept decoded; older ones load again when scrolled back to.
 const PICTURES: usize = 30;
 
-fn media_row(media: &Media, own: bool) -> Row {
+fn media_row(file: &Media, own: bool) -> Row {
     Row {
-        text: media.path.as_str().into(),
-        label: media.name.as_str().into(),
-        flag: media.image,
+        text: file.path.as_str().into(),
+        label: file.name.as_str().into(),
+        flag: file.image,
         depth: own.into(),
-        badge: badge(&media.name),
+        badge: if media::is_playable(&file.name) { "▶".into() } else { badge(&file.name) },
         ..row(RowKind::Media)
     }
 }

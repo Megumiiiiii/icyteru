@@ -31,6 +31,7 @@ pub struct State {
     pub composer: Composer,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
+    pub player: Option<crate::player::Player>,
     notice_timer: slint::Timer,
     pub rows: Rows,
     selection: Option<Selection>,
@@ -64,6 +65,7 @@ pub fn run() -> Result<(), String> {
         composer: Composer::default(),
         connection: Default::default(),
         preview: None,
+        player: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
         selection: None,
@@ -75,9 +77,12 @@ pub fn run() -> Result<(), String> {
         unsaved: None,
     }));
     prepare(&window, &state);
+    let place = state.borrow().settings.window;
+    crate::window::restore(&window, place);
     let selection = Selection::new(&window, &state);
     state.borrow_mut().selection = Some(selection.clone());
-    watch_window(&window, selection.clone());
+    let keeper = crate::window::Keeper::new(&window, &state);
+    watch_window(&window, selection.clone(), keeper);
     wire(&window, &state, &commands, &selection);
 
     // The state is UI-thread only; the hop below always lands on that thread.
@@ -110,13 +115,14 @@ pub fn run() -> Result<(), String> {
         let _ = commands.send(Command::Connect { creds, profile });
     }
     let result = window.run().map_err(|e| e.to_string());
+    state.borrow_mut().player = None;
     drop(commands);
     runtime.shutdown_timeout(Duration::from_millis(300));
     result
 }
 
 /// Raw window events: which way the wheel turned, and dropped files.
-fn watch_window(window: &AppWindow, selection: Selection) {
+fn watch_window(window: &AppWindow, selection: Selection, keeper: crate::window::Keeper) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
         winit::{
@@ -128,6 +134,11 @@ fn watch_window(window: &AppWindow, selection: Selection) {
     let mut control = false;
     let mut pointer = slint::LogicalPosition::default();
     window.window().on_winit_window_event(move |handle, event| {
+        match event {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => keeper.changed(),
+            WindowEvent::CloseRequested => keeper.save(),
+            _ => {}
+        }
         if let WindowEvent::CursorMoved { position, .. } = event {
             let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
             pointer = slint::LogicalPosition::new(at.x, at.y);

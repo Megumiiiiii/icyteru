@@ -13,6 +13,7 @@ GET /log returns every RPC method received.
 import asyncio
 import hashlib
 import json
+import pathlib
 import struct
 import sys
 import time
@@ -83,7 +84,7 @@ def history(count):
 
 MEDIA = [
     {"row_id": 9001, "role": "user", "timestamp": 1766750040, "content": "@file:/w/memory.txt\n\n@image:/w/kotak.png\n\n- itu file hasil seret\n\n--- Attached Context ---\n\n@file:/w/memory.txt (42 tokens)\n```\ncpu: 8.1 MB\n```"},
-    {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya, lanjutan dari @session:default/long.\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nSelesai."},
+    {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya, lanjutan dari @session:default/long.\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nMEDIA:/w/clip.mp4\n\nMEDIA:/w/tone.mp3\n\nSelesai."},
 ]
 STORE = {"long": history(150), "short": history(1) + MEDIA}
 
@@ -351,6 +352,9 @@ async def media(request):
     path = request.query["path"]
     if "hilang" in path:
         return web.json_response({}, status=404)
+    sample = pathlib.Path(__file__).parent / "media" / path.rsplit("/", 1)[-1]
+    if sample.is_file():
+        return web.Response(body=sample.read_bytes())
     return web.Response(body=png(640, 360) if path.endswith(".png") else b"isi berkas")
 
 

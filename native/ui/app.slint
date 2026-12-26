@@ -157,6 +157,35 @@ component IconButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// A thin bar that is clicked or dragged to a place between 0 and 1.
+component Track inherits Rectangle {
+    in property <float> value;
+    in property <string> label;
+    callback moved(float, bool);
+    private property <float> aim: max(0, min(1, touch.mouse-x / root.width));
+    private property <float> shown: touch.pressed ? aim : value;
+    height: 20px;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: round(value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.line;
+        Rectangle { x: 0; width: parent.width * root.shown; border-radius: 2px; background: Theme.accent; }
+    }
+    Rectangle { x: (root.width - self.width) * root.shown; width: 12px; height: 12px; border-radius: 6px; background: Theme.accent; }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        moved => { if self.pressed { root.moved(root.aim, false); } }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up { root.moved(root.aim, true); }
+        }
+    }
+}
+
 // Sits in the corner of an attachment.
 component RemoveButton inherits Rectangle {
     in property <string> name;
@@ -359,7 +388,11 @@ component MessageRow inherits TouchArea {
                 background: Theme.solid;
                 border-radius: 14px;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: card-touch.has-hover ? Theme.accent : Theme.line;
+                accessible-role: button;
+                accessible-label: "Open " + root.entry.label;
+                accessible-action-default => { root.open-media(root.entry.text); }
+                card-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-media(root.entry.text); } }
                 HorizontalLayout {
                     padding: 8px;
                     padding-right: 10px;
@@ -704,6 +737,18 @@ export component AppWindow inherits Window {
     in property <bool> preview-has-picture;
     in property <bool> preview-can-open;
     in property <bool> preview-can-save;
+    in property <bool> preview-loading;
+    in-out property <int> preview-turn;
+    in property <bool> preview-playable;
+    in-out property <int> player-id;
+    in property <bool> player-video;
+    in property <bool> player-playing;
+    in property <string> player-time;
+    in-out property <string> player-total;
+    in-out property <float> player-seconds;
+    in property <float> player-progress;
+    in-out property <float> player-volume;
+    in property <string> player-note;
 
     // Where the right click was, and the menu it opened.
     in property <length> context-x;
@@ -788,6 +833,10 @@ export component AppWindow inherits Window {
     callback open-file(int);
     callback remove-ref(int);
     callback test-approval;
+    callback player-toggle;
+    callback player-seek(float);
+    // The volume, and whether it was let go of.
+    callback player-set-volume(float, bool);
     callback preview-close;
     callback preview-open;
     callback preview-save;
@@ -1640,8 +1689,9 @@ export component AppWindow inherits Window {
         background: #000000b8;
         TouchArea { clicked => { root.preview-close(); } }
         Rectangle {
-            width: root.preview-has-picture ? min(root.width - 48px, max(420px, 1px * root.preview-picture.width)) : min(root.width - 48px, 640px);
-            height: root.preview-has-picture ? min(root.height - 48px, max(220px, 1px * root.preview-picture.height) + 60px)
+            width: root.preview-playable ? min(root.width - 48px, root.player-video ? 720px : 560px) : root.preview-has-picture ? min(root.width - 48px, max(420px, 1px * root.preview-picture.width)) : min(root.width - 48px, 640px);
+            height: root.preview-playable ? min(root.height - 48px, 60px + 64px + (root.player-video ? max(120px, min(480px, 720px * root.preview-picture.height / max(1, root.preview-picture.width))) : 0px))
+                : root.preview-has-picture ? min(root.height - 48px, max(220px, 1px * root.preview-picture.height) + 60px)
                 : root.preview-text != "" ? min(root.height - 48px, 520px) : 150px;
             background: Theme.solid;
             border-radius: 18px;
@@ -1651,6 +1701,13 @@ export component AppWindow inherits Window {
                 init => { self.focus(); }
                 key-pressed(event) => {
                     if event.text == Key.Escape { root.preview-close(); return accept; }
+                    if root.preview-playable {
+                        if event.text == " " { root.player-toggle(); return accept; }
+                        if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                            root.player-seek(root.player-progress + (event.text == Key.LeftArrow ? -5 : 5) / max(1, root.player-seconds));
+                            return accept;
+                        }
+                    }
                     return reject;
                 }
             }
@@ -1676,7 +1733,52 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                if root.preview-has-picture: Rectangle {
+                if root.preview-playable && root.player-video: Rectangle {
+                    vertical-stretch: 1;
+                    background: #000000;
+                    Image { width: 100%; height: 100%; source: root.preview-picture; image-fit: contain; }
+                    TouchArea { clicked => { root.player-toggle(); } }
+                }
+                if root.preview-playable: HorizontalLayout {
+                    height: 64px;
+                    padding-left: 14px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    if root.player-note != "": Text { horizontal-stretch: 1; min-width: 0px; text: root.player-note + " Save it to open it with another program."; color: Theme.danger; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
+                    if root.player-note == "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 20px;
+                            background: Theme.accent;
+                            accessible-role: button;
+                            accessible-label: root.player-playing ? "Pause" : "Play";
+                            accessible-action-default => { root.player-toggle(); }
+                            Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 14;
+                                viewbox-height: 14;
+                                fill: Theme.accent-ink;
+                                commands: root.player-playing ? "M2 1 H5.5 V13 H2 Z M8.5 1 H12 V13 H8.5 Z" : "M3 1 L13 7 L3 13 Z";
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.player-toggle(); } }
+                        }
+                    }
+                    if root.player-note == "": Text { text: root.player-time + " / " + root.player-total; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    if root.player-note == "": VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Track { label: "Position"; value: root.player-progress; moved(to, done) => { if done { root.player-seek(to); } } }
+                    }
+                    if root.player-note == "": Text { text: "Volume"; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    if root.player-note == "": VerticalLayout {
+                        alignment: center;
+                        Track { width: 80px; label: "Volume"; value: root.player-volume; moved(to, done) => { root.player-volume = to; root.player-set-volume(to, done); } }
+                    }
+                }
+                if !root.preview-playable && root.preview-has-picture: Rectangle {
                     vertical-stretch: 1;
                     background: Theme.code;
                     Image {
@@ -1695,9 +1797,9 @@ export component AppWindow inherits Window {
                         Text { width: parent.visible-width - 14px; text: root.preview-text; color: Theme.ink; font-family: Theme.mono; font-size: 12.5px; wrap: char-wrap; }
                     }
                 }
-                if !root.preview-has-picture && root.preview-text == "": Text {
+                if !root.preview-playable && !root.preview-has-picture && root.preview-text == "": Text {
                     vertical-stretch: 1;
-                    text: "There is no preview for this kind of file.";
+                    text: root.preview-loading ? "Loading…" : "There is no preview for this kind of file.";
                     color: Theme.muted;
                     font-size: 13px;
                     horizontal-alignment: center;
