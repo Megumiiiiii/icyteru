@@ -367,7 +367,13 @@ export component AppWindow inherits Window {
     in property <string> renderer;
     private property <bool> settings-open;
     private property <bool> follow: true;
-    private property <length> last-y;
+    // Where the list was at the last check; content-y is never positive.
+    private property <length> resting-y;
+    // Direction of the last wheel step, set from the window's raw events.
+    in property <bool> wheel-down;
+    // A streaming reply outgrows the scroll towards it, so getting close counts.
+    private property <bool> arriving: root.wheel-down && root.below < (root.streaming ? 160px : 2px);
+    private property <length> below: transcript.content-y + transcript.content-height - transcript.visible-height;
 
     callback connect;
     callback disconnect;
@@ -394,8 +400,7 @@ export component AppWindow inherits Window {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
     }
     public function jump-to-end() {
-        root.follow = true;
-        root.pin();
+        root.resume();
         composer.focus();
     }
     public function rows-changed() {
@@ -405,16 +410,33 @@ export component AppWindow inherits Window {
         root.follow = false;
         transcript.ensure-row-visible(row, ScrollBehavior.instant);
     }
+    function resume() {
+        settle.running = false;
+        root.follow = true;
+        root.pin();
+    }
     function pin() {
         if root.rows.length > 0 {
             transcript.ensure-row-visible(root.rows.length - 1, ScrollBehavior.instant);
             transcript.content-y = min(0px, transcript.visible-height - transcript.content-height);
-            root.last-y = transcript.content-y;
         }
     }
     function submit() {
         if root.online && !root.streaming && composer.text != "" {
             root.send(composer.text);
+        }
+    }
+
+    settle := Timer {
+        interval: 120ms;
+        running: false;
+        triggered => {
+            if transcript.content-y == root.resting-y {
+                self.running = false;
+                // Smaller than one wheel step, larger than a line streamed in meanwhile.
+                if root.below < 24px { root.resume(); }
+            }
+            root.resting-y = transcript.content-y;
         }
     }
 
@@ -505,14 +527,19 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         scrolled => {
-                            // Any step up lets go at once: row heights settle while scrolling, and
-                            // pinning on that change would pull the reader back down.
-                            if self.content-y > root.last-y + 0.5px {
+                            // Fired when a scroll animation starts, before anything moved: let go
+                            // now and decide once the list is at rest. Wheeling on at the end is no
+                            // reason to let go.
+                            if root.arriving {
+                                root.resume();
+                            } else {
                                 root.follow = false;
-                            } else if self.content-y <= self.visible-height - self.content-height + 8px {
-                                root.follow = true;
+                                root.resting-y = 1px;
+                                settle.running = true;
                             }
-                            root.last-y = self.content-y;
+                        }
+                        changed content-y => {
+                            if settle.running && root.arriving { root.resume(); }
                         }
                         changed content-height => { if root.follow { root.pin(); } }
                         changed visible-height => { if root.follow { root.pin(); } }
@@ -536,7 +563,7 @@ export component AppWindow inherits Window {
                         y: parent.height - self.height - 10px;
                         text: "Jump to latest";
                         primary: true;
-                        clicked => { root.follow = true; root.pin(); }
+                        clicked => { root.resume(); }
                     }
                 }
 

@@ -64,6 +64,7 @@ pub fn run() -> Result<(), String> {
         unsaved: None,
     }));
     prepare(&window, &state);
+    watch_wheel(&window);
     wire(&window, &state, &commands);
 
     // The state is UI-thread only; the hop below always lands on that thread.
@@ -90,6 +91,31 @@ pub fn run() -> Result<(), String> {
     drop(commands);
     runtime.shutdown_timeout(std::time::Duration::from_millis(300));
     result
+}
+
+/// The list reports that it scrolled but not which way.
+fn watch_wheel(window: &AppWindow) {
+    use slint::winit_030::{
+        EventResult, WinitWindowAccessor,
+        winit::event::{MouseScrollDelta, WindowEvent},
+    };
+    let weak = window.as_weak();
+    window.window().on_winit_window_event(move |_, event| {
+        // A press may start dragging the scroll bar, which has its own direction.
+        if let (WindowEvent::MouseInput { .. }, Some(window)) = (event, weak.upgrade()) {
+            window.set_wheel_down(false);
+        }
+        if let (WindowEvent::MouseWheel { delta, .. }, Some(window)) = (event, weak.upgrade()) {
+            let y = match delta {
+                MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
+                MouseScrollDelta::PixelDelta(position) => position.y,
+            };
+            if y != 0.0 {
+                window.set_wheel_down(y < 0.0);
+            }
+        }
+        EventResult::Propagate
+    });
 }
 
 fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
