@@ -1,13 +1,17 @@
 //! Turn messages into list rows, one per block, so the list can recycle them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+    sync::Arc,
+};
 
 use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
     markdown::{self, Block},
-    transcript::{Message, Role, tool_summary},
-    ui::{Cell, Row, RowKind},
+    transcript::{Media, Message, Role, split_media, tool_summary},
+    ui::{Cell, MediaState, Row, RowKind},
 };
 
 fn row(kind: RowKind) -> Row {
@@ -19,7 +23,31 @@ fn row(kind: RowKind) -> Row {
         depth: 0,
         flag: false,
         cells: ModelRc::default(),
+        picture: slint::Image::default(),
+        state: MediaState::Idle,
     }
+}
+
+/// Thumbnails kept decoded; older ones load again when scrolled back to.
+const PICTURES: usize = 30;
+
+fn media_row(media: &Media, own: bool) -> Row {
+    Row {
+        text: media.path.as_str().into(),
+        label: media.name.as_str().into(),
+        flag: media.image,
+        depth: own.into(),
+        ..row(RowKind::Media)
+    }
+}
+
+fn time_label(seconds: f64) -> SharedString {
+    use chrono::{Datelike, Local, TimeZone};
+    let Some(at) = Local.timestamp_opt(seconds as i64, 0).single().filter(|_| seconds > 0.0) else {
+        return SharedString::default();
+    };
+    let year = if at.year() == Local::now().year() { "" } else { " %Y" };
+    at.format(&format!("%-d %b{year} at %H:%M")).to_string().into()
 }
 
 fn styled(markdown: &str) -> StyledText {
@@ -58,13 +86,25 @@ fn block_row(block: Block) -> Row {
 fn message_rows(message: &Message) -> Vec<Row> {
     let mut rows = Vec::new();
     if message.role == Role::User {
-        rows.push(Row { styled: StyledText::from_plain_text(&message.text), ..row(RowKind::User) });
+        if !message.text.is_empty() {
+            rows.push(Row { styled: StyledText::from_plain_text(&message.text), ..row(RowKind::User) });
+        }
+        rows.extend(message.media.iter().map(|media| media_row(media, true)));
+        let label = time_label(message.timestamp);
+        if !label.is_empty() {
+            rows.push(Row { label, ..row(RowKind::Time) });
+        }
     } else {
         // Calls sit at the point of the text where they happened.
         let mut from = 0;
+        let prose = |part: &str, last: bool| {
+            let (text, media) = split_media(part, last && message.pending);
+            let blocks = markdown::parse(&text).into_iter().map(block_row);
+            blocks.chain(media.iter().map(|media| media_row(media, false))).collect::<Vec<_>>()
+        };
         for tool in &message.tools {
             let at = message.text.floor_char_boundary(tool.at).max(from);
-            rows.extend(markdown::parse(&message.text[from..at]).into_iter().map(block_row));
+            rows.extend(prose(&message.text[from..at], false));
             from = at;
             rows.push(Row {
                 label: tool.name.replace('_', " ").into(),
@@ -73,11 +113,12 @@ fn message_rows(message: &Message) -> Vec<Row> {
                 ..row(RowKind::Tool)
             });
         }
-        rows.extend(markdown::parse(&message.text[from..]).into_iter().map(block_row));
+        rows.extend(prose(&message.text[from..], true));
         if !message.pending && !message.text.trim().is_empty() {
             rows.push(Row {
                 text: message.text.as_str().into(),
                 label: message.id.as_str().into(),
+                styled: StyledText::from_plain_text(&time_label(message.timestamp)),
                 ..row(RowKind::Copy)
             });
         }
@@ -93,15 +134,44 @@ fn message_rows(message: &Message) -> Vec<Row> {
 pub struct Rows {
     pub model: Rc<VecModel<Row>>,
     cache: HashMap<*const Message, (Arc<Message>, Vec<Row>)>,
+    pictures: VecDeque<(SharedString, slint::Image)>,
 }
 
 impl Default for Rows {
     fn default() -> Self {
-        Self { model: Rc::new(VecModel::default()), cache: HashMap::new() }
+        Self { model: Rc::new(VecModel::default()), cache: HashMap::new(), pictures: VecDeque::new() }
     }
 }
 
 impl Rows {
+    fn set_media(&mut self, path: &str, state: MediaState, picture: slint::Image) {
+        let wanted = |row: &Row| row.kind == RowKind::Media && row.text == path;
+        for row in self.cache.values_mut().flat_map(|entry| entry.1.iter_mut()).filter(|row| wanted(row)) {
+            row.state = state;
+            row.picture = picture.clone();
+        }
+        for (index, mut row) in self.model.iter().enumerate().filter(|(_, row)| wanted(row)) {
+            row.state = state;
+            row.picture = picture.clone();
+            self.model.set_row_data(index, row);
+        }
+    }
+
+    /// Store a loaded thumbnail, or that there is none to show.
+    pub fn show_picture(&mut self, path: &str, picture: Option<slint::Image>) {
+        let Some(picture) = picture else {
+            return self.set_media(path, MediaState::Failed, slint::Image::default());
+        };
+        self.set_media(path, MediaState::Ready, picture.clone());
+        self.pictures.retain(|(old, _)| old != path);
+        self.pictures.push_back((path.into(), picture));
+        while self.pictures.len() > PICTURES {
+            if let Some((old, _)) = self.pictures.pop_front() {
+                self.set_media(&old, MediaState::Idle, slint::Image::default());
+            }
+        }
+    }
+
     /// Returns how many rows appeared above the ones that stayed.
     pub fn update(&mut self, messages: &[Arc<Message>], has_more: bool) -> usize {
         let mut cache = HashMap::with_capacity(messages.len());
@@ -112,7 +182,16 @@ impl Rows {
         for message in messages {
             let key = Arc::as_ptr(message);
             // Holding the Arc keeps the address from being reused by another message.
-            let entry = self.cache.remove(&key).unwrap_or_else(|| (message.clone(), message_rows(message)));
+            let entry = self.cache.remove(&key).unwrap_or_else(|| {
+                let mut rows = message_rows(message);
+                for row in rows.iter_mut().filter(|row| row.kind == RowKind::Media) {
+                    if let Some((_, picture)) = self.pictures.iter().find(|(path, _)| *path == row.text) {
+                        row.picture = picture.clone();
+                        row.state = MediaState::Ready;
+                    }
+                }
+                (message.clone(), rows)
+            });
             next.extend(entry.1.iter().cloned());
             cache.insert(key, entry);
         }
@@ -157,22 +236,22 @@ mod tests {
     fn the_model_follows_streaming_and_prepending() {
         let mut t = Transcript::default();
         let mut rows = Rows::default();
-        t.push_user("local-1".into(), "hai");
+        t.push_user("local-1".into(), "hai", vec![]);
         t.apply("message.delta", &json!({"text": "Satu"}));
         rows.update(&t.messages, false);
-        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Text]);
+        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Text]);
         t.apply("tool.start", &json!({"tool_id": "1", "name": "terminal", "args": {"command": "ls"}}));
         t.apply("message.delta", &json!({"text": "Satu\n\n- dua", "offset": 0}));
         rows.update(&t.messages, false);
-        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Text, RowKind::Tool, RowKind::Item]);
+        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Text, RowKind::Tool, RowKind::Item]);
         t.apply("message.complete", &json!({"text": "Beda"}));
         rows.update(&t.messages, false);
-        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Tool, RowKind::Text, RowKind::Copy]);
+        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Tool, RowKind::Text, RowKind::Copy]);
 
         let mut older = Transcript::from_rows(&[json!({"role": "user", "content": "lama"})]).messages;
         older.extend(t.messages.iter().cloned());
         assert_eq!(rows.update(&older, false), 1);
-        assert_eq!(rows.model.row_count(), 5);
+        assert_eq!(rows.model.row_count(), 6);
         rows.update(&[], false);
         assert_eq!(rows.model.row_count(), 0);
     }

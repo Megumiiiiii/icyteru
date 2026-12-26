@@ -11,8 +11,10 @@ GET /log returns every RPC method received.
 """
 import asyncio
 import json
+import struct
 import sys
 import time
+import zlib
 
 from aiohttp import web
 
@@ -66,7 +68,11 @@ def history(count):
     return rows
 
 
-STORE = {"long": history(150), "short": history(1)}
+MEDIA = [
+    {"row_id": 9001, "role": "user", "timestamp": 1766750040, "content": "@file:/w/memory.txt\n\n@image:/w/kotak.png\n\n- itu file hasil seret\n\n--- Attached Context ---\n\n@file:/w/memory.txt (42 tokens)\n```\ncpu: 8.1 MB\n```"},
+    {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nSelesai."},
+]
+STORE = {"long": history(150), "short": history(1) + MEDIA}
 
 
 def signed_in(request):
@@ -287,6 +293,23 @@ async def inventory(_):
     return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"]}]})
 
 
+def png(width, height):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    line = b"\0" + bytes(v for x in range(width) for v in (200, x * 255 // width, 160))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) \
+        + chunk(b"IDAT", zlib.compress(line * height)) + chunk(b"IEND", b"")
+
+
+async def media(request):
+    if not signed_in(request):
+        return web.json_response({}, status=401)
+    path = request.query["path"]
+    if "hilang" in path:
+        return web.json_response({}, status=404)
+    return web.Response(body=png(640, 360) if path.endswith(".png") else b"isi berkas")
+
+
 async def log(_):
     return web.json_response(LOG)
 
@@ -298,5 +321,6 @@ app.router.add_post("/api/auth/ws-ticket", ticket)
 app.router.add_get("/api/sessions/{id}/messages", messages)
 app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)
+app.router.add_get("/api/plugins/icyteru-push/media", media)
 app.router.add_get("/log", log)
 web.run_app(app, host="127.0.0.1", port=PORT, print=None)

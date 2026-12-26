@@ -22,6 +22,50 @@ pub struct Tool {
     pub at: usize,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub path: String,
+    pub name: String,
+    pub image: bool,
+    /// Contents of a file that was just sent and has no path on the host yet.
+    pub bytes: Option<Arc<Vec<u8>>>,
+}
+
+impl Media {
+    pub fn at(path: &str) -> Self {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+        let lower = name.to_lowercase();
+        let image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].iter().any(|e| lower.ends_with(e));
+        Self { path: path.to_string(), name, image, bytes: None }
+    }
+}
+
+/// Take the `MEDIA:/path` tags out of a reply. While it streams, a tag at the
+/// very end may still be growing, so it is hidden rather than loaded.
+pub fn split_media(text: &str, streaming: bool) -> (String, Vec<Media>) {
+    const TAG: &str = "MEDIA:";
+    let (mut out, mut media, mut rest) = (String::new(), Vec::<Media>::new(), text);
+    while let Some(start) = rest.find(TAG) {
+        let after = &rest[start + TAG.len()..];
+        let raw = after.trim_start_matches(' ');
+        let length = raw.find(char::is_whitespace).unwrap_or(raw.len());
+        let path = raw[..length].trim_end_matches([')', ']', '}', ';', '.', ',']);
+        let alone = rest[..start].chars().next_back().is_none_or(char::is_whitespace);
+        if !alone || !path.starts_with(['/', '~']) {
+            out.push_str(&rest[..start + TAG.len()]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..start]);
+        rest = &raw[length..];
+        if !(streaming && rest.is_empty()) && !media.iter().any(|m| m.path == path) {
+            media.push(Media::at(path));
+        }
+    }
+    out.push_str(rest);
+    (out, media)
+}
+
 #[derive(Clone, Debug)]
 pub struct Message {
     pub id: String,
@@ -30,12 +74,25 @@ pub struct Message {
     pub tools: Vec<Tool>,
     pub pending: bool,
     pub error: String,
+    pub media: Vec<Media>,
+    /// Seconds since the epoch; 0 when unknown.
+    pub timestamp: f64,
     segments: Vec<(String, String)>,
 }
 
 impl Message {
     fn new(id: String, role: Role, text: String) -> Self {
-        Self { id, role, text, tools: vec![], pending: false, error: String::new(), segments: vec![] }
+        Self {
+            id,
+            role,
+            text,
+            tools: vec![],
+            pending: false,
+            error: String::new(),
+            media: vec![],
+            timestamp: 0.0,
+            segments: vec![],
+        }
     }
 }
 
@@ -85,26 +142,49 @@ fn strip_steer(text: &str) -> String {
     value
 }
 
-/// `@image:` / `@file:` lines become one readable attachment line each.
-pub fn user_text(text: &str) -> String {
+/// The gateway appends the raw contents of referenced files for the model;
+/// the reader already sees the file itself.
+fn strip_context(text: &str) -> &str {
+    let mut end = text.len();
+    for marker in ["--- Attached Context ---", "--- Context Warnings ---"] {
+        let found = text.match_indices(marker).map(|(i, _)| i).find(|&i| i == 0 || text[..i].ends_with('\n'));
+        end = end.min(found.unwrap_or(end));
+    }
+    &text[..end]
+}
+
+/// What the user typed, and the files that came with it.
+pub fn split_user(text: &str) -> (String, Vec<Media>) {
     let text = strip_steer(text).replace("<konteks>", "").replace("</konteks>", "");
-    let mut seen: Vec<String> = Vec::new();
-    let mut out: Vec<String> = Vec::new();
-    for line in text.lines() {
+    let mut media: Vec<Media> = Vec::new();
+    let mut out: Vec<&str> = Vec::new();
+    for line in strip_context(&text).lines() {
         let trimmed = line.trim();
-        let path = trimmed.strip_prefix("@image:").or_else(|| trimmed.strip_prefix("@file:"));
-        match path.map(str::trim).filter(|p| !p.is_empty() && !p.contains(char::is_whitespace)) {
-            Some(path) => {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
-                if !seen.contains(&name) {
-                    out.push(format!("[attachment: {name}]"));
-                    seen.push(name);
+        let reference = trimmed
+            .strip_prefix("@image:")
+            .map(|p| (p, true))
+            .or_else(|| trimmed.strip_prefix("@file:").map(|p| (p, false)));
+        match reference.map(|(p, image)| (p.trim().trim_matches('`'), image)) {
+            Some((path, image)) if !path.is_empty() && !path.contains(char::is_whitespace) => {
+                let file = Media::at(path);
+                if !media.iter().any(|m| m.name == file.name) {
+                    media.push(Media { image: image || file.image, ..file });
                 }
             }
-            None => out.push(line.to_string()),
+            _ => out.push(line),
         }
     }
-    out.join("\n").trim().to_string()
+    (out.join("\n").trim().to_string(), media)
+}
+
+/// Seconds since the epoch, whatever unit or format the row carries.
+fn seconds(value: &Value) -> f64 {
+    let number = value.as_f64().or_else(|| value.as_str().and_then(|t| t.parse().ok())).unwrap_or(0.0);
+    if number > 1e11 { number / 1000.0 } else { number }
+}
+
+pub fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -226,25 +306,34 @@ impl Transcript {
                 });
                 continue;
             }
-            let (role, text) = match role {
-                "user" => (Role::User, user_text(&text)),
-                "assistant" => (Role::Assistant, text),
+            let (role, text, media) = match role {
+                "user" => {
+                    let (text, media) = split_user(&text);
+                    (Role::User, text, media)
+                }
+                "assistant" => (Role::Assistant, text, vec![]),
                 _ => continue,
             };
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && media.is_empty() {
                 continue;
             }
             let id = match &row["row_id"] {
                 Value::Null => format!("h-{}", messages.len()),
                 id => format!("row-{id}"),
             };
-            messages.push(Message::new(id, role, text));
+            let timestamp = seconds(first_present(row, &["timestamp", "created_at", "createdAt"]));
+            messages.push(Message { media, timestamp, ..Message::new(id, role, text) });
         }
         Self { messages: messages.into_iter().map(Arc::new).collect(), ..Default::default() }
     }
 
-    pub fn push_user(&mut self, id: String, text: &str) {
-        self.messages.push(Arc::new(Message::new(id, Role::User, user_text(text))));
+    pub fn push_user(&mut self, id: String, text: &str, media: Vec<Media>) {
+        let (text, _) = split_user(text);
+        self.messages.push(Arc::new(Message {
+            media,
+            timestamp: now(),
+            ..Message::new(id, Role::User, text)
+        }));
         self.streaming = true;
     }
 
@@ -273,6 +362,7 @@ impl Transcript {
             self.counter += 1;
             let mut message = Message::new(format!("live-{}", self.counter), Role::Assistant, String::new());
             message.pending = true;
+            message.timestamp = now();
             self.messages.push(Arc::new(message));
         }
         self.streaming = true;
@@ -573,9 +663,35 @@ mod tests {
             json!({"role": "assistant", "content": "Selesai", "row_id": 9}),
         ];
         let t = Transcript::from_rows(&rows);
-        assert_eq!(text(&t), ["hai \n[attachment: a.png]", "", "Selesai"]);
+        assert_eq!(text(&t), ["hai", "", "Selesai"]);
+        assert_eq!(t.messages[0].media, [Media::at("/tmp/a.png")]);
         assert_eq!(t.messages[1].tools[0].name, "terminal");
         assert_eq!(tool_summary(&t.messages[1].tools[0]), "pwd");
         assert_eq!(t.messages[2].id, "row-9");
+    }
+
+    #[test]
+    fn media_tags_become_files() {
+        let (text, media) =
+            split_media("Ini:\n\nMEDIA:/x/setup.exe\n\nlalu `MEDIA:/y` dan MEDIA:/z/a.png", false);
+        assert_eq!(text, "Ini:\n\n\n\nlalu `MEDIA:/y` dan ");
+        assert_eq!(media, [Media::at("/x/setup.exe"), Media::at("/z/a.png")]);
+        assert_eq!(split_media("ya MEDIA:/x/se", true), ("ya ".into(), vec![]));
+    }
+
+    #[test]
+    fn injected_file_contents_are_hidden() {
+        let raw = "@file:/a/memory.txt\n\n@image:/b/x.png\n\n- seret\n\n--- Attached Context ---\n\n📄 @file:/a/memory.txt (42 tokens)\n```\ncpu\n```";
+        let (text, media) = split_user(raw);
+        assert_eq!(text, "- seret");
+        assert_eq!(
+            media.iter().map(|m| (m.name.as_str(), m.image)).collect::<Vec<_>>(),
+            [("memory.txt", false), ("x.png", true)]
+        );
+        assert_eq!(
+            split_user("aku nulis --- Attached Context --- di tengah").0,
+            "aku nulis --- Attached Context --- di tengah"
+        );
+        assert_eq!(seconds(&json!(1_766_750_040_000i64)), 1_766_750_040.0);
     }
 }

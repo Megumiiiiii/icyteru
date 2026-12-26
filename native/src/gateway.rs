@@ -261,7 +261,7 @@ impl Conn {
         request
     }
 
-    pub async fn get_json(&self, path: &str) -> Result<Value, String> {
+    async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
         let mut response = self.request(Method::GET, path).send().await.map_err(network_error)?;
         if response.status() == StatusCode::UNAUTHORIZED && !self.creds.password.is_empty() {
             let cookie = password_login(&self.http, &self.base, &self.provider, &self.creds).await?;
@@ -271,7 +271,19 @@ impl Conn {
         if !response.status().is_success() {
             return Err(format!("Hermes returned {}.", response.status().as_u16()));
         }
+        Ok(response)
+    }
+
+    pub async fn get_json(&self, path: &str) -> Result<Value, String> {
+        let response = self.get(path).await?;
         response.json().await.map_err(|_| "Hermes sent an unreadable answer.".to_string())
+    }
+
+    /// A file on the Hermes host, through the same route as the main app.
+    pub async fn media(&self, path: &str) -> Result<Vec<u8>, String> {
+        let path: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
+        let response = self.get(&format!("/api/plugins/icyteru-push/media?path={path}")).await?;
+        response.bytes().await.map(|bytes| bytes.to_vec()).map_err(network_error)
     }
 
     pub async fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {

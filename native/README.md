@@ -11,6 +11,7 @@ It installs beside the main app: own installer id, folder, settings
 - `src/client.rs` owns all state; late answers are dropped by epoch.
 - `src/ops.rs` holds one-shot gateway calls: submit, steer, compress, models.
 - `src/composer.rs` runs the draft, attachments, queue and model menu.
+- `src/media.rs` loads, opens and saves files inside messages.
 - `src/transcript.rs` ports the event rules of `shared/protocol.ts`.
 - `src/markdown.rs`, `src/rows.rs` turn replies into recyclable list rows.
 - `ui/app.slint` is the interface.

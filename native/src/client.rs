@@ -12,7 +12,7 @@ use tokio::{
 use crate::{
     gateway::{Conn, Credentials, LOST, SocketEvent},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Submit},
-    transcript::{Message, Role, Transcript},
+    transcript::{Media, Message, Role, Transcript},
 };
 
 const PAGE: usize = 120;
@@ -147,7 +147,11 @@ pub struct View {
     pub restore: Option<(u64, Arc<Draft>)>,
 }
 
+/// Receives a file's contents, off the UI thread.
+pub type Fetched = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
+
 pub enum Command {
+    Fetch(String, Fetched),
     Connect {
         creds: Credentials,
         profile: String,
@@ -294,6 +298,8 @@ struct Client {
     /// Prompt whose socket died before the gateway confirmed it.
     resend: Option<Sent>,
     polling: bool,
+    /// Hermes passed a point where it reads the shown steer.
+    steer_read: bool,
     restores: u64,
     model_pick: Option<ModelPick>,
     view: View,
@@ -322,6 +328,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         admission: String::new(),
         resend: None,
         polling: false,
+        steer_read: false,
         restores: 0,
         model_pick: None,
         view: View::default(),
@@ -348,6 +355,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
 }
 
 const OFFLINE: &str = "Not connected to Hermes yet.";
+const LATE_STEER: &str = "The task ended before your steer arrived, so it goes in as a new message.";
 const PAUSED: &str = "Connection lost. Hermes keeps compressing; checking again after reconnecting…";
 
 impl Queued {
@@ -713,6 +721,11 @@ impl Client {
                 self.retries = 0;
                 self.connect(Duration::ZERO);
             }
+            Command::Fetch(path, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                tokio::spawn(async move { done(conn.media(&path).await) });
+                return;
+            }
             Command::Disconnect => {
                 self.reset();
                 self.creds = None;
@@ -978,9 +991,14 @@ impl Client {
         }
         let id = sent.message_id();
         if !self.transcript.messages.iter().any(|m| m.id == id) {
-            let names = sent.draft.files.iter().map(|f| format!("[attachment: {}]", f.name));
-            let shown: Vec<String> = names.chain([sent.draft.text.trim().to_string()]).collect();
-            self.transcript.push_user(id, shown.join("\n").trim());
+            let media = sent.draft.files.iter().map(|file| Media {
+                path: format!("{id}/{}", file.name),
+                name: file.name.clone(),
+                image: file.is_image(),
+                bytes: Some(file.bytes.clone()),
+            });
+            let media = media.collect();
+            self.transcript.push_user(id, &sent.draft.text, media);
         }
         self.transcript.streaming = true;
         let epoch = self.chat_epoch;
@@ -1135,6 +1153,7 @@ impl Client {
     fn show_steer(&mut self, note: String) {
         let started = Instant::now();
         self.view.steer = Some((note, started));
+        self.steer_read = false;
         self.spawn(async move {
             sleep(Duration::from_secs(60)).await;
             Input::SteerExpired(started)
@@ -1514,6 +1533,7 @@ impl Client {
                 Ok(Some(note)) => self.show_steer(note),
                 Ok(None) => {
                     // The turn ended first: the text becomes the next one.
+                    self.view.notice = LATE_STEER.into();
                     self.transcript.settle();
                     self.generation = 0;
                     self.send(draft, false);
@@ -1801,6 +1821,14 @@ impl Client {
             }
             // Another chat's turn must never be painted into this one.
             _ if active => {
+                if matches!(kind, "tool.start" | "tool.complete") {
+                    self.steer_read = true;
+                }
+                // A reply without another tool call never reads the steer.
+                if kind == "message.complete" && self.view.steer.is_some() && !self.steer_read {
+                    self.view.notice = LATE_STEER.into();
+                    self.view.steer = None;
+                }
                 // The next tool call is where a steer is read. Keep the note readable first.
                 let read = kind == "tool.start" || kind == "message.complete";
                 if read && self.view.steer.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() >= 3) {

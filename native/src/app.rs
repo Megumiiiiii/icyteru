@@ -16,6 +16,7 @@ use crate::{
     client::{self, Command, Phase, Profile, Prompt, PromptKind, Session, View},
     composer::{self, Composer},
     gateway::Credentials,
+    media,
     rows::Rows,
     settings::{self, Settings},
     ui::{AppWindow, Choice, SessionItem, Theme},
@@ -25,7 +26,7 @@ pub struct State {
     pub settings: Settings,
     pub composer: Composer,
     notice_timer: slint::Timer,
-    rows: Rows,
+    pub rows: Rows,
     sessions: Rc<VecModel<SessionItem>>,
     pub view: View,
     prompt: Option<Arc<Prompt>>,
@@ -253,6 +254,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
     window.on_search_changed(move || paint_sessions(&weak.unwrap(), &shared.borrow()));
 
     composer::wire(window, state, commands);
+    media::wire(window, state, commands);
 
     let weak = window.as_weak();
     window.on_copy(move |text| {

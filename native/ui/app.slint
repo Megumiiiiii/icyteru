@@ -2,7 +2,9 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time }
+
+export enum MediaState { idle, ready, failed }
 
 export struct Row {
     kind: RowKind,
@@ -13,6 +15,8 @@ export struct Row {
     depth: int,
     flag: bool,
     cells: [Cell],
+    picture: image,
+    state: MediaState,
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool }
@@ -139,6 +143,9 @@ component MessageRow inherits Rectangle {
     callback load-earlier;
     callback reply(string, string);
     callback retry(string);
+    callback load-media(string);
+    callback open-media(string);
+    callback save-media(string, string);
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> column: min(root.width - 40px, 820px);
@@ -163,6 +170,50 @@ component MessageRow inherits Rectangle {
                     padding-left: 14px;
                     padding-right: 14px;
                     bubble-text := Rich { text: root.entry.styled; }
+                }
+            }
+        }
+        if root.entry.kind == RowKind.time: Text {
+            text: root.entry.label;
+            color: Theme.muted;
+            font-size: 11.5px;
+            horizontal-alignment: right;
+        }
+        if root.entry.kind == RowKind.media: HorizontalLayout {
+            alignment: root.entry.depth == 1 ? end : start;
+            Rectangle {
+                private property <bool> pictured: root.entry.flag && root.entry.state != MediaState.failed;
+                private property <length> shown: root.entry.state == MediaState.ready
+                    ? min(root.column * 0.78, 360px, 260px * root.entry.picture.width / max(1, root.entry.picture.height)) : 260px;
+                width: max(260px, shown);
+                background: Theme.solid;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.line;
+                clip: true;
+                // Rows exist only while they are on screen, so this loads on demand.
+                init => { if root.entry.flag && root.entry.state == MediaState.idle { root.load-media(root.entry.text); } }
+                VerticalLayout {
+                    if pictured: Rectangle {
+                        // A fixed height: a late picture must not move the text being read.
+                        height: 200px;
+                        background: Theme.code;
+                        if root.entry.state == MediaState.ready: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: root.entry.picture;
+                            image-fit: contain;
+                        }
+                        if root.entry.state != MediaState.ready: Text { text: "Loading…"; color: Theme.muted; font-size: 12.5px; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.open-media(root.entry.text); } }
+                    }
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-left: 12px;
+                        spacing: 8px;
+                        Text { horizontal-stretch: 1; min-width: 0px; text: root.entry.label; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+                        Chip { text: "Save"; height: 24px; clicked => { root.save-media(root.entry.text, root.entry.label); } }
+                    }
                 }
             }
         }
@@ -296,6 +347,7 @@ component MessageRow inherits Rectangle {
             Chip { text: "Copy reply"; height: 24px; clicked => { root.copy(root.entry.text); } }
             Chip { text: "Reply"; height: 24px; clicked => { root.reply(root.entry.label, root.entry.text); } }
             Chip { text: "Regenerate"; height: 24px; clicked => { root.retry(root.entry.label); } }
+            StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
         }
         if root.entry.kind == RowKind.earlier: HorizontalLayout {
             alignment: center;
@@ -485,6 +537,9 @@ export component AppWindow inherits Window {
     callback clear-reply;
     callback reply(string, string);
     callback retry(string);
+    callback load-media(string);
+    callback open-media(string);
+    callback save-media(string, string);
     callback draft-changed;
     callback history(bool);
     callback slash-pick(int);
@@ -685,6 +740,9 @@ export component AppWindow inherits Window {
                             load-earlier => { root.load-earlier(); }
                             reply(id, text) => { root.reply(id, text); composer.focus(); }
                             retry(id) => { root.retry(id); }
+                            load-media(path) => { root.load-media(path); }
+                            open-media(path) => { root.open-media(path); }
+                            save-media(path, name) => { root.save-media(path, name); }
                         }
                     }
                     if root.rows.length == 0 && !root.loading: VerticalLayout {

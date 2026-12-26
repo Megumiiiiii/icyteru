@@ -159,7 +159,13 @@ async fn composing_never_loses_or_repeats_a_message() {
     let files = vec![file("a.png", "image/png"), file("b.txt", "text/plain")];
     app.send(Command::Send(Draft { text: "lihat ini".into(), files, reply: None }));
     let view = app.until("reply", |v| !v.streaming && last(v).contains("Kartu demo")).await;
-    assert_eq!(view.messages[0].text, "[attachment: a.png]\n[attachment: b.txt]\nlihat ini");
+    assert_eq!(view.messages[0].text, "lihat ini");
+    let names: Vec<_> = view.messages[0].media.iter().map(|m| (m.name.as_str(), m.image)).collect();
+    assert_eq!(names, [("a.png", true), ("b.txt", false)]);
+    let (done, fetched) = std::sync::mpsc::channel();
+    app.send(Command::Fetch("/w/kotak.png".into(), Box::new(move |result| done.send(result).unwrap())));
+    let bytes = tokio::task::spawn_blocking(move || fetched.recv().unwrap()).await.unwrap().unwrap();
+    assert!(bytes.starts_with(b"\x89PNG"));
 
     // Queue, edit, remove, then steer a queued one into the running turn.
     app.send(Command::Send("slow".into()));
