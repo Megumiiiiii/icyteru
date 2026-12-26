@@ -149,6 +149,8 @@ async def socket(request):
         if text == "approve":
             await event("approval.request", {"prompt_id": "p1", "command": "rm -rf /tmp/demo", "choices": ["once", "session", "deny"]}, session)
             ANSWERS["p1"] = asyncio.get_running_loop().create_future()
+            # The gateway lists a chat's own prompt here as well.
+            APPROVALS.append({"session_key": "agent:main:local:dm:x", "request_id": "p1", "command": "rm -rf /tmp/demo"})
             answer = "Pilihan: " + await ANSWERS["p1"]
         elif text == "clarify":
             await ws.send_json({"jsonrpc": "2.0", "id": "srv-1", "method": "clarify", "params": {
@@ -228,7 +230,8 @@ async def socket(request):
             result = {"session_id": params["session_id"], "subscription_id": "s", "running": params["session_id"] in RUNNING, "messages_omitted": True,
                       "execution_generation": 3, "revision": 1}
         elif method == "approval.respond":
-            assert params["execution_generation"] == 3
+            assert params["execution_generation"] == 3 and "reason" not in params
+            APPROVALS[:] = [a for a in APPROVALS if a["request_id"] != params["prompt_id"]]
             ANSWERS[params["prompt_id"]].set_result(params["choice"])
             await event("approval.settled", {"prompt_id": params["prompt_id"]}, params["session_id"])
         elif method == "connection.respond":
@@ -363,6 +366,8 @@ async def answer_approval(request):
     if body["choice"] != "deny" and body.get("command_digest") != hashlib.sha256(entry["command"].encode()).hexdigest():
         return web.json_response({"detail": "The command was not shown in full."}, status=409)
     APPROVALS.remove(entry)
+    if entry["request_id"] in ANSWERS:
+        ANSWERS[entry["request_id"]].set_result(f"{body['choice']} ({body.get('reason')})")
     LOG.append(f"approval {body['choice']}")
     return web.json_response({"ok": True})
 

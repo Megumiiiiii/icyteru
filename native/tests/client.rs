@@ -121,6 +121,17 @@ async fn a_whole_session_works() {
     app.send(Command::Answer(prompt, vec!["session".into()]));
     app.until("approved", |v| !v.streaming && v.prompt.is_none() && last(v) == "Pilihan: session").await;
 
+    for (reason, answer) in
+        [("terlalu berbahaya", "Pilihan: deny (terlalu berbahaya)"), ("", "Pilihan: deny")]
+    {
+        app.send(Command::Send("approve".into()));
+        let view = app.until("approval again", |v| v.prompt.is_some()).await;
+        let prompt = view.prompt.unwrap();
+        assert!(prompt.takes_reason() && !prompt.is_remote());
+        app.send(Command::Answer(prompt, vec!["deny".into(), reason.into()]));
+        app.until("denied", |v| !v.streaming && v.prompt.is_none() && last(v) == answer).await;
+    }
+
     app.send(Command::Send("clarify".into()));
     let asked = |v: &View| v.prompt.as_ref().is_some_and(|p| p.questions[0].choices.len() == 2);
     let view = app.until("question", asked).await;

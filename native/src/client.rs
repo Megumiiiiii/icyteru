@@ -105,6 +105,11 @@ impl Prompt {
         matches!(self.reply, Reply::RemoteApproval { .. } | Reply::RemoteClarify(_))
     }
 
+    /// Whether a refusal can carry a reason to Hermes.
+    pub fn takes_reason(&self) -> bool {
+        self.kind == PromptKind::Approval && !matches!(self.reply, Reply::Frame(_))
+    }
+
     fn key(&self) -> &str {
         match &self.reply {
             Reply::Control { prompt: id, .. }
@@ -715,6 +720,21 @@ fn remote_source(key: &str) -> String {
         Some((_, name)) => format!("a {name} chat"),
         None => "another chat".into(),
     }
+}
+
+/// The socket refuses a reason, so an explained denial goes over REST. False
+/// when it did not land; the caller must then still deny without the reason.
+async fn deny_with_reason(conn: &Conn, id: &str, reason: &str) -> bool {
+    let Ok(pending) = conn.get_json("/api/plugins/icyteru-push/pending-approvals").await else {
+        return false;
+    };
+    let Some(row) = rows_of(&pending, &["pending"]).iter().find(|row| row["request_id"] == id) else {
+        return false;
+    };
+    let body =
+        json!({ "session_key": row["session_key"], "request_id": id, "choice": "deny", "reason": reason });
+    let answer = conn.post_json("/api/plugins/icyteru-push/answer-approval", &body).await;
+    answer.is_ok_and(|answer| answer["ok"] == true)
 }
 
 /// Prompts of every chat on the gateway that still wait for an answer.
@@ -1552,7 +1572,12 @@ impl Client {
                 });
                 params[if approval { "choice" } else { "answer" }] = first.into();
                 let method = if approval { "approval.respond" } else { "clarify.respond" };
+                let reason = answers.get(1).map(|r| r.trim().to_string()).unwrap_or_default();
+                let explained = approval && params["choice"] == "deny" && !reason.is_empty();
                 self.spawn(async move {
+                    if explained && deny_with_reason(&conn, &id, &reason).await {
+                        return Input::Notice(String::new());
+                    }
                     match conn.rpc(method, params).await {
                         // Another device can settle the same prompt first.
                         Err(error) if !error.contains("not_found") => {

@@ -347,6 +347,14 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         }
     });
 
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_prompt_deny(move || {
+        let prompt = shared.borrow().prompt.clone();
+        if let Some(index) = prompt.and_then(|p| p.choices.iter().position(|c| c == "deny")) {
+            weak.unwrap().invoke_prompt_choose(index as i32);
+        }
+    });
+
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_prompt_submit(move |text| {
         let mut state = shared.borrow_mut();
@@ -583,6 +591,7 @@ fn paint_prompt(window: &AppWindow, state: &State) {
         .collect();
     window.set_prompt_approval(prompt.kind == PromptKind::Approval);
     window.set_prompt_remote(prompt.is_remote());
+    window.set_prompt_reason(prompt.takes_reason());
     window.set_prompt_title(title.into());
     window.set_prompt_body(prompt.body.as_str().into());
     window.set_prompt_multi(multi);

@@ -590,6 +590,7 @@ export component AppWindow inherits Window {
     in property <[FileChip]> files;
     in property <[string]> refs;
     in property <bool> prompt-remote;
+    in property <bool> prompt-reason;
     // Whether the composer currently answers the open question.
     private property <bool> answering: root.prompt-visible && !root.prompt-remote;
 
@@ -667,6 +668,7 @@ export component AppWindow inherits Window {
     callback open-link(string);
     callback open-artifact(string, string);
     callback prompt-choose(int);
+    callback prompt-deny;
     callback prompt-submit(string);
     callback clear-notice;
     callback attach;
@@ -1048,7 +1050,7 @@ export component AppWindow inherits Window {
                                     font-size: 13px;
                                 }
                             }
-                            if root.prompt-approval && root.prompt-remote: LineEdit { placeholder-text: "Optional reason for deny"; text <=> root.prompt-text; }
+                            if root.prompt-approval && root.prompt-reason: LineEdit { placeholder-text: "Optional reason for deny (Enter denies)"; text <=> root.prompt-text; accepted(text) => { if text != "" { root.prompt-deny(); } } }
                             if root.prompt-approval: HorizontalLayout {
                                 alignment: start;
                                 spacing: 8px;
