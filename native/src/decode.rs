@@ -51,8 +51,6 @@ mod system {
         width: u32,
         height: u32,
         bottom_up: bool,
-        /// Quarter turns clockwise, as phones store them.
-        turns: u32,
     }
 
     /// Lives on the thread that opened it.
@@ -108,9 +106,10 @@ mod system {
             unsafe {
                 let native = reader.GetNativeMediaType(VIDEO, 0)?;
                 let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
-                let turns = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0) / 90 % 4;
-                let limit = if turns % 2 == 1 { (limit.1, limit.0) } else { limit };
-                let (width, height) = fit(((size >> 32) as u32, size as u32), limit);
+                // The reader turns a phone's sideways picture upright, into the size asked for.
+                let sideways = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0) % 180 != 0;
+                let size = ((size >> 32) as u32, size as u32);
+                let (width, height) = fit(if sideways { (size.1, size.0) } else { size }, limit);
                 let wanted = MFCreateMediaType()?;
                 wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
@@ -120,7 +119,7 @@ mod system {
                 let size = real.GetUINT64(&MF_MT_FRAME_SIZE)?;
                 let stride = real.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(0) as i32;
                 reader.SetStreamSelection(VIDEO, true)?;
-                Ok(Picture { width: (size >> 32) as u32, height: size as u32, bottom_up: stride < 0, turns })
+                Ok(Picture { width: (size >> 32) as u32, height: size as u32, bottom_up: stride < 0 })
             }
         }
 
@@ -172,26 +171,18 @@ mod system {
         }
 
         pub fn video(&mut self) -> Option<VideoFrame> {
-            let Picture { width, height, bottom_up, turns } = *self.video.as_ref()?;
+            let Picture { width, height, bottom_up } = *self.video.as_ref()?;
             let (w, h) = (width as usize, height as usize);
             self.read(VIDEO, |at, data| {
                 let stride = data.len() / h;
                 if stride < w * 4 {
                     return None;
                 }
-                let (out_w, out_h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
-                let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(out_w as u32, out_h as u32);
-                let out = picture.make_mut_slice();
-                for y in 0..h {
+                let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+                for (y, out) in picture.make_mut_slice().chunks_exact_mut(w).enumerate() {
                     let line = if bottom_up { h - 1 - y } else { y } * stride;
-                    for (x, pixel) in data[line..line + w * 4].chunks_exact(4).enumerate() {
-                        let (to_x, to_y) = match turns {
-                            0 => (x, y),
-                            1 => (h - 1 - y, x),
-                            2 => (w - 1 - x, h - 1 - y),
-                            _ => (y, w - 1 - x),
-                        };
-                        out[to_y * out_w + to_x] = Rgb8Pixel { r: pixel[2], g: pixel[1], b: pixel[0] };
+                    for (out, pixel) in out.iter_mut().zip(data[line..line + w * 4].chunks_exact(4)) {
+                        *out = Rgb8Pixel { r: pixel[2], g: pixel[1], b: pixel[0] };
                     }
                 }
                 Some(VideoFrame { at, picture })
