@@ -2,7 +2,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention }
 
 export enum MediaState { idle, ready, failed }
 
@@ -17,19 +17,49 @@ export struct Row {
     cells: [Cell],
     picture: image,
     state: MediaState,
+    // File kind shown on a card.
+    badge: string,
+    // Message this row belongs to.
+    id: string,
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool }
 
 export struct Choice { label: string, selected: bool }
 
-export struct FileChip { name: string, picture: image, has-picture: bool }
+export struct FileChip { name: string, badge: string, picture: image, has-picture: bool }
+
+export struct MenuItem { action: string, label: string }
+
+export struct ConnectionField { name: string, label: string, value: string, secret: bool }
+
+export struct ConnectionRow {
+    name: string,
+    title: string,
+    status: string,
+    detail: string,
+    url: string,
+    open-label: string,
+    open: bool,
+    done: bool,
+    failed: bool,
+    fields: [ConnectionField],
+}
 
 export struct QueueItem { id: string, text: string, note: string, failed: bool, busy: bool }
 
 export struct ModelRow { index: int, label: string, provider: string, current: bool, favorite: bool }
 
 export struct SlashItem { command: string, detail: string }
+
+// Finds what a right click or Ctrl+L is about: `asks` is bumped, then whatever
+// holds a selection and whatever is under the pointer report back.
+export global Pointer {
+    in property <int> asks;
+    callback before-copy();
+    callback selected(string);
+    callback target(string, string);
+}
 
 export global Theme {
     in-out property <bool> dark: true;
@@ -54,6 +84,7 @@ export global Theme {
 component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    in property <bool> danger;
     in property <bool> enabled: true;
     callback clicked;
     height: 30px;
@@ -69,7 +100,7 @@ component Chip inherits Rectangle {
     accessible-action-default => { touch.clicked(); }
     label := Text {
         text: root.text;
-        color: root.primary ? Theme.accent-ink : Theme.ink;
+        color: root.primary ? Theme.accent-ink : root.danger ? Theme.danger : Theme.ink;
         font-size: 13px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -94,6 +125,21 @@ component IconButton inherits Rectangle {
     accessible-label: label;
     accessible-action-default => { touch.clicked(); }
     Text { text: root.text; color: root.ink; font-size: 15px; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Sits in the corner of an attachment.
+component RemoveButton inherits Rectangle {
+    in property <string> name;
+    callback clicked;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    background: touch.has-hover ? Theme.danger : #000000b0;
+    accessible-role: button;
+    accessible-label: "Remove " + name;
+    accessible-action-default => { touch.clicked(); }
+    Text { text: "×"; color: #ffffff; font-size: 13px; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -133,10 +179,35 @@ component Rich inherits StyledText {
     default-font-size: 14.5px;
     link-color: Theme.accent;
     selectable: true;
+    in property <string> owner;
+    private property <int> asks: Pointer.asks;
+    changed asks => {
+        if self.has-selection {
+            Pointer.before-copy();
+            self.copy();
+            Pointer.selected(self.owner);
+        }
+    }
 }
 
-component MessageRow inherits Rectangle {
+// The kind of a file, as a small tile.
+component Badge inherits Rectangle {
+    in property <string> text;
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: Theme.accent.with-alpha(0.2);
+    Text { width: 100%; text: root.text; color: Theme.accent; font-size: root.text.character-count > 3 ? 9.5px : 11px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+}
+
+component MessageRow inherits TouchArea {
     in property <Row> entry;
+    private property <int> asks: Pointer.asks;
+    changed asks => {
+        if self.has-hover && root.entry.id != "" {
+            if root.entry.kind == RowKind.media { Pointer.target("media", root.entry.text); } else { Pointer.target("message", root.entry.id); }
+        }
+    }
     callback copy(string);
     callback open-link(string);
     callback open-artifact(string, string);
@@ -154,10 +225,10 @@ component MessageRow inherits Rectangle {
     VerticalLayout {
         padding-left: root.inset;
         padding-right: root.inset;
-        padding-top: root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px
-            : root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item ? 2px : 5px;
-        padding-bottom: root.entry.kind == RowKind.user ? 8px
-            : root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item ? 1px : 5px;
+        private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
+        private property <bool> attached: root.entry.kind == RowKind.media || root.entry.kind == RowKind.time || root.entry.kind == RowKind.mention;
+        padding-top: root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
+        padding-bottom: root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px;
 
         if root.entry.kind == RowKind.user: HorizontalLayout {
             alignment: end;
@@ -169,7 +240,8 @@ component MessageRow inherits Rectangle {
                     padding: 10px;
                     padding-left: 14px;
                     padding-right: 14px;
-                    bubble-text := Rich { text: root.entry.styled; }
+                    bubble-text := Rich {
+ owner: root.entry.id; text: root.entry.styled; }
                 }
             }
         }
@@ -179,49 +251,73 @@ component MessageRow inherits Rectangle {
             font-size: 11.5px;
             horizontal-alignment: right;
         }
+        if root.entry.kind == RowKind.mention: HorizontalLayout {
+            alignment: end;
+            Chip { text: root.entry.label; height: 28px; clicked => { root.open-link(root.entry.text); } }
+        }
         if root.entry.kind == RowKind.media: HorizontalLayout {
             alignment: root.entry.depth == 1 ? end : start;
-            Rectangle {
-                private property <bool> pictured: root.entry.flag && root.entry.state != MediaState.failed;
-                private property <length> shown: root.entry.state == MediaState.ready
-                    ? min(root.column * 0.78, 360px, 260px * root.entry.picture.width / max(1, root.entry.picture.height)) : 260px;
-                width: max(260px, shown);
+            // Rows exist only while they are on screen, so this loads on demand.
+            init => { if root.entry.flag && root.entry.state == MediaState.idle { root.load-media(root.entry.text); } }
+            if root.entry.flag && root.entry.state != MediaState.failed: Rectangle {
+                // Only the width follows the picture: a late one must not move the text being read.
+                height: 180px;
+                width: root.entry.state == MediaState.ready ? max(120px, min(320px, 180px * root.entry.picture.width / max(1, root.entry.picture.height))) : 240px;
+                background: Theme.solid;
+                border-radius: 14px;
+                clip: true;
+                accessible-role: button;
+                accessible-label: "Open " + root.entry.label;
+                accessible-action-default => { root.open-media(root.entry.text); }
+                if root.entry.state == MediaState.ready: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.entry.picture;
+                    image-fit: root.entry.picture.height < 100 ? ImageFit.preserve : ImageFit.cover;
+                }
+                if root.entry.state != MediaState.ready: Text { text: "Loading…"; color: Theme.muted; font-size: 12.5px; }
+                touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-media(root.entry.text); } }
+                if root.has-hover: Rectangle {
+                    x: parent.width - self.width - 8px;
+                    y: 8px;
+                    width: 58px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: Theme.solid;
+                    Chip { width: 100%; height: 100%; text: "Save"; clicked => { root.save-media(root.entry.text, root.entry.label); } }
+                }
+            }
+            if !root.entry.flag || root.entry.state == MediaState.failed: Rectangle {
+                width: 280px;
                 background: Theme.solid;
                 border-radius: 14px;
                 border-width: 1px;
                 border-color: Theme.line;
-                clip: true;
-                // Rows exist only while they are on screen, so this loads on demand.
-                init => { if root.entry.flag && root.entry.state == MediaState.idle { root.load-media(root.entry.text); } }
-                VerticalLayout {
-                    if pictured: Rectangle {
-                        // A fixed height: a late picture must not move the text being read.
-                        height: 200px;
-                        background: Theme.code;
-                        if root.entry.state == MediaState.ready: Image {
-                            width: 100%;
-                            height: 100%;
-                            source: root.entry.picture;
-                            image-fit: contain;
-                        }
-                        if root.entry.state != MediaState.ready: Text { text: "Loading…"; color: Theme.muted; font-size: 12.5px; }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.open-media(root.entry.text); } }
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Badge { text: root.entry.badge; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { min-width: 0px; text: root.entry.label; color: Theme.ink; font-size: 13px; overflow: elide; }
+                        if root.entry.state == MediaState.failed: Text { text: "Preview not available"; color: Theme.muted; font-size: 11.5px; }
                     }
-                    HorizontalLayout {
-                        padding: 8px;
-                        padding-left: 12px;
-                        spacing: 8px;
-                        Text { horizontal-stretch: 1; min-width: 0px; text: root.entry.label; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
-                        Chip { text: "Save"; height: 24px; clicked => { root.save-media(root.entry.text, root.entry.label); } }
+                    VerticalLayout {
+                        alignment: center;
+                        Chip { text: "Save"; height: 26px; clicked => { root.save-media(root.entry.text, root.entry.label); } }
                     }
                 }
             }
         }
         if root.entry.kind == RowKind.text: Rich {
+ owner: root.entry.id;
             text: root.entry.styled;
             link-clicked(link) => { root.open-link(link); }
         }
         if root.entry.kind == RowKind.heading: Rich {
+ owner: root.entry.id;
             text: root.entry.styled;
             default-font-size: root.entry.depth == 1 ? 21px : root.entry.depth == 2 ? 18px : 16px;
             link-clicked(link) => { root.open-link(link); }
@@ -238,6 +334,7 @@ component MessageRow inherits Rectangle {
                 vertical-alignment: top;
             }
             Rich {
+ owner: root.entry.id;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
                 link-clicked(link) => { root.open-link(link); }
@@ -247,6 +344,7 @@ component MessageRow inherits Rectangle {
             spacing: 12px;
             Rectangle { width: 3px; border-radius: 1.5px; background: Theme.accent; }
             Rich {
+ owner: root.entry.id;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
                 default-color: Theme.muted;
@@ -265,6 +363,14 @@ component MessageRow inherits Rectangle {
                     Chip { text: "Copy"; height: 24px; clicked => { root.copy(root.entry.text); } }
                 }
                 TextInput {
+                    private property <int> asks: Pointer.asks;
+                    changed asks => {
+                        if self.has-focus && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
+                            Pointer.before-copy();
+                            self.copy();
+                            Pointer.selected(root.entry.id);
+                        }
+                    }
                     text: root.entry.text;
                     read-only: true;
                     single-line: false;
@@ -305,6 +411,7 @@ component MessageRow inherits Rectangle {
                         padding: 6px;
                         padding-right: 12px;
                         Rich {
+ owner: root.entry.id;
                             text: cell.text;
                             default-font-size: 13.5px;
                             default-color: root.entry.flag ? Theme.accent : Theme.ink;
@@ -359,6 +466,8 @@ component MessageRow inherits Rectangle {
 component SessionRow inherits Rectangle {
     in property <SessionItem> item;
     callback clicked;
+    private property <int> asks: Pointer.asks;
+    changed asks => { if touch.has-hover { Pointer.target("session", root.item.id); } }
     height: 50px;
     accessible-role: button;
     accessible-label: item.title;
@@ -479,6 +588,35 @@ export component AppWindow inherits Window {
     in-out property <string> prompt-secret-text;
 
     in property <[FileChip]> files;
+    in property <[string]> refs;
+    in property <bool> prompt-remote;
+    // Whether the composer currently answers the open question.
+    private property <bool> answering: root.prompt-visible && !root.prompt-remote;
+
+    in property <bool> preview-visible;
+    in property <string> preview-name;
+    in property <string> preview-detail;
+    in property <string> preview-text;
+    in property <image> preview-picture;
+    in property <bool> preview-has-picture;
+    in property <bool> preview-can-open;
+    in property <bool> preview-can-save;
+
+    // Where the right click was, and the menu it opened.
+    in property <length> context-x;
+    in property <length> context-y;
+    in-out property <[MenuItem]> context-items;
+    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && root.menu == ""
+        && root.context-y > composer-area.absolute-position.y && root.context-x > 270px;
+
+    in property <bool> connection-visible;
+    in property <bool> connection-settled;
+    in property <bool> connection-ready;
+    in property <string> connection-note;
+    in property <[ConnectionRow]> connections;
+
+    in property <string> quota-text;
+    in property <float> quota-left;
     in property <bool> drop-active;
     in property <[QueueItem]> queue;
     private property <bool> queue-open;
@@ -502,7 +640,7 @@ export component AppWindow inherits Window {
     in property <string> model-confirm;
     in property <string> reasoning;
     in property <string> reasoning-label;
-    private property <bool> has-draft: composer.text != "" || root.files.length > 0;
+    private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
 
     in-out property <bool> software-renderer;
     in property <string> renderer;
@@ -540,6 +678,19 @@ export component AppWindow inherits Window {
     callback load-media(string);
     callback open-media(string);
     callback save-media(string, string);
+    callback open-file(int);
+    callback remove-ref(int);
+    callback preview-close;
+    callback preview-open;
+    callback preview-save;
+    // A right click (false) or Ctrl+L (true) anywhere in the window.
+    callback ask(bool);
+    callback context-pick(string);
+    callback connection-open(string);
+    callback connection-typed(string, string, string);
+    callback connection-answer(string, bool);
+    callback connection-continue;
+    callback connection-close;
     callback draft-changed;
     callback history(bool);
     callback slash-pick(int);
@@ -589,7 +740,7 @@ export component AppWindow inherits Window {
     function submit() {
         if root.online && root.has-draft {
             // While Hermes works, only commands and answers go straight out.
-            if root.streaming && !composer.text.starts-with("/") && !root.prompt-visible {
+            if root.streaming && !composer.text.starts-with("/") && !root.answering {
                 root.menu = root.menu == "send" ? "" : "send";
             } else {
                 root.send(composer.text);
@@ -599,6 +750,23 @@ export component AppWindow inherits Window {
     function send-with(how: string) {
         root.menu = "";
         root.send-as(how);
+    }
+    function pick-context(action: string) {
+        root.context-items = [];
+        if action == "paste" {
+            composer.focus();
+            if !root.paste() { composer.paste(); root.draft-changed(); }
+        } else if action == "cut" {
+            composer.cut();
+            root.draft-changed();
+        } else if action == "copy-draft" {
+            composer.copy();
+        } else if action == "select-all" {
+            composer.focus();
+            composer.select-all();
+        } else {
+            root.context-pick(action);
+        }
     }
     public function focus-composer() {
         composer.focus();
@@ -783,10 +951,72 @@ export component AppWindow inherits Window {
                     padding-top: 6px;
                     Text { text: root.steer-note; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
                 }
-                if root.streaming && !root.prompt-visible: HorizontalLayout {
+                if root.streaming && !root.answering: HorizontalLayout {
                     padding-left: 24px;
                     padding-top: 4px;
                     Text { text: root.status != "" ? root.status + "…" : "Working…"; color: Theme.muted; font-size: 13px; overflow: elide; }
+                }
+
+                if root.connection-visible: HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding: 14px;
+                    padding-bottom: 0px;
+                    Rectangle {
+                        background: Theme.solid;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: root.connection-settled ? Theme.line : Theme.accent;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "Connections"; color: Theme.ink; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                                IconButton { text: "×"; label: "Hide connections"; clicked => { root.connection-close(); } }
+                            }
+                            connection-scroll := Flickable {
+                                height: min(240px, connection-list.preferred-height);
+                                content-height: connection-list.preferred-height;
+                                connection-list := VerticalLayout {
+                                    width: connection-scroll.width;
+                                    spacing: 10px;
+                                    for target in root.connections: VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                Text { text: target.title; min-width: 0px; color: Theme.ink; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                                                Text { text: target.status; color: target.failed ? Theme.danger : target.done ? Theme.accent : Theme.muted; font-size: 12px; }
+                                                if target.detail != "": Text { text: target.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    if target.open: Chip { text: "Skip"; height: 28px; clicked => { root.connection-answer(target.name, false); } }
+                                                    if target.url != "": Chip { text: target.open-label; height: 28px; primary: true; clicked => { root.connection-open(target.url); } }
+                                                    if target.fields.length > 0: Chip { text: "Save"; height: 28px; primary: true; clicked => { root.connection-answer(target.name, true); } }
+                                                }
+                                            }
+                                        }
+                                        for entry in target.fields: LineEdit {
+                                            placeholder-text: entry.label;
+                                            text: entry.value;
+                                            input-type: entry.secret ? InputType.password : InputType.text;
+                                            edited(text) => { root.connection-typed(target.name, entry.name, text); }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { horizontal-stretch: 1; min-width: 0px; text: root.connection-note; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; vertical-alignment: center; }
+                                if !root.connection-settled && root.connection-ready: Chip { text: "Continue"; primary: true; clicked => { root.connection-continue(); } }
+                                if root.connection-settled: Chip { text: "Close"; clicked => { root.connection-close(); } }
+                            }
+                        }
+                    }
                 }
 
                 if root.prompt-visible: HorizontalLayout {
@@ -817,7 +1047,17 @@ export component AppWindow inherits Window {
                                     font-size: 13px;
                                 }
                             }
-                            for choice[index] in root.prompt-choices: Chip {
+                            if root.prompt-approval && root.prompt-remote: LineEdit { placeholder-text: "Optional reason for deny"; text <=> root.prompt-text; }
+                            if root.prompt-approval: HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                for choice[index] in root.prompt-choices: Chip {
+                                    text: choice.label;
+                                    danger: choice.label == "Deny";
+                                    clicked => { root.prompt-choose(index); }
+                                }
+                            }
+                            for choice[index] in root.prompt-approval ? [] : root.prompt-choices: Chip {
                                 text: choice.label;
                                 primary: choice.selected;
                                 clicked => { root.prompt-choose(index); }
@@ -899,44 +1139,61 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.files.length > 0 || root.reply-label != "": VerticalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
+                if root.files.length > 0 || root.refs.length > 0 || root.reply-label != "": VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
                     padding-top: 10px;
                     spacing: 6px;
                     if root.reply-label != "": HorizontalLayout {
+                        padding-left: 6px;
                         spacing: 6px;
                         Text { horizontal-stretch: 1; min-width: 0px; text: "↳ " + root.reply-label; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; }
                         IconButton { text: "×"; label: "Clear quoted reply"; clicked => { root.clear-reply(); } }
                     }
-                    if root.files.length > 0: files-strip := Flickable {
-                        height: 56px;
+                    if root.files.length > 0 || root.refs.length > 0: files-strip := Flickable {
+                        height: 64px;
                         content-width: max(self.width, files-row.preferred-width);
                         files-row := HorizontalLayout {
                             alignment: start;
                             spacing: 8px;
-                            for file[index] in root.files: Rectangle {
-                                height: 56px;
+                            for title[index] in root.refs: Rectangle {
                                 background: Theme.solid;
-                                border-radius: 12px;
+                                border-radius: 14px;
                                 border-width: 1px;
                                 border-color: Theme.line;
-                                clip: true;
                                 HorizontalLayout {
-                                    padding: 4px;
-                                    spacing: 6px;
-                                    if file.has-picture: Rectangle {
-                                        width: 48px;
-                                        border-radius: 9px;
-                                        clip: true;
-                                        Image { width: 100%; height: 100%; source: file.picture; image-fit: cover; }
-                                    }
-                                    Text { max-width: 180px; text: file.name; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+                                    padding: 14px;
+                                    padding-right: 32px;
                                     VerticalLayout {
                                         alignment: center;
-                                        IconButton { text: "×"; label: "Remove " + file.name; clicked => { root.remove-file(index); } }
+                                        Text { text: "Chat"; color: Theme.accent; font-size: 11.5px; }
+                                        Text { max-width: 180px; text: title; color: Theme.ink; font-size: 13px; overflow: elide; }
                                     }
                                 }
+                                RemoveButton { x: parent.width - 24px; y: 4px; name: title; clicked => { root.remove-ref(index); } }
+                            }
+                            for file[index] in root.files: Rectangle {
+                                width: file.has-picture ? 64px : 220px;
+                                background: Theme.solid;
+                                border-radius: 14px;
+                                accessible-role: button;
+                                accessible-label: "Preview " + file.name;
+                                accessible-action-default => { root.open-file(index); }
+                                if file.has-picture: Rectangle {
+                                    border-radius: 14px;
+                                    clip: true;
+                                    Image { width: 100%; height: 100%; source: file.picture; image-fit: cover; }
+                                }
+                                if !file.has-picture: HorizontalLayout {
+                                    padding: 14px;
+                                    padding-right: 32px;
+                                    spacing: 10px;
+                                    Badge { text: file.badge; }
+                                    Text { horizontal-stretch: 1; min-width: 0px; text: file.name; color: Theme.ink; font-size: 13px; overflow: elide; vertical-alignment: center; }
+                                }
+                                Rectangle { border-radius: 14px; border-width: 1px; border-color: Theme.line; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.open-file(index); } }
+                                RemoveButton { x: parent.width - 24px; y: 4px; name: file.name; clicked => { root.remove-file(index); } }
                             }
                         }
                     }
@@ -1034,7 +1291,7 @@ export component AppWindow inherits Window {
                                                 return accept;
                                             }
                                             if event.text == Key.Return && !event.modifiers.shift {
-                                                if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.prompt-visible {
+                                                if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.answering {
                                                     root.send-with(event.modifiers.control ? "steer" : "queue");
                                                 } else {
                                                     root.submit();
@@ -1150,6 +1407,19 @@ export component AppWindow inherits Window {
                 current-index <=> root.provider-index;
                 selected => { root.models-changed(); }
             }
+            if root.model-confirm == "" && root.quota-text != "": VerticalLayout {
+                height: 26px;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 5px;
+                Text { text: root.quota-text; color: root.quota-left <= 0.2 ? Theme.danger : Theme.muted; font-size: 12px; overflow: elide; }
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.line;
+                    Rectangle { x: 0; width: parent.width * root.quota-left; height: 100%; border-radius: 2px; background: root.quota-left <= 0.2 ? Theme.danger : Theme.accent; }
+                }
+            }
             if root.model-confirm == "" && root.models.length > 0: ListView {
                 vertical-stretch: 1;
                 for entry in root.models: Rectangle {
@@ -1228,6 +1498,99 @@ export component AppWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     Chip { text: "Done"; primary: true; clicked => { root.settings-open = false; } }
                 }
+            }
+        }
+    }
+
+    if root.preview-visible: Rectangle {
+        background: #000000b8;
+        TouchArea { clicked => { root.preview-close(); } }
+        Rectangle {
+            width: root.preview-has-picture ? min(root.width - 48px, max(420px, 1px * root.preview-picture.width)) : min(root.width - 48px, 640px);
+            height: root.preview-has-picture ? min(root.height - 48px, max(220px, 1px * root.preview-picture.height) + 60px)
+                : root.preview-text != "" ? min(root.height - 48px, 520px) : 150px;
+            background: Theme.solid;
+            border-radius: 18px;
+            clip: true;
+            TouchArea { }
+            preview-keys := FocusScope {
+                init => { self.focus(); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape { root.preview-close(); return accept; }
+                    return reject;
+                }
+            }
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 60px;
+                    padding: 12px;
+                    padding-left: 18px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { min-width: 0px; text: root.preview-name; color: Theme.ink; font-size: 14px; font-weight: 600; overflow: elide; }
+                        Text { min-width: 0px; text: root.preview-detail; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if root.preview-can-save: Chip { text: "Save"; clicked => { root.preview-save(); } }
+                            if root.preview-can-open: Chip { text: "Open in viewer"; clicked => { root.preview-open(); } }
+                            IconButton { text: "×"; label: "Close preview"; clicked => { root.preview-close(); } }
+                        }
+                    }
+                }
+                if root.preview-has-picture: Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.code;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.preview-picture;
+                        image-fit: root.preview-picture.width * 1px > self.width || root.preview-picture.height * 1px > self.height ? ImageFit.contain : ImageFit.preserve;
+                    }
+                }
+                if !root.preview-has-picture && root.preview-text != "": HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding: 4px;
+                    padding-left: 18px;
+                    padding-bottom: 14px;
+                    ScrollView {
+                        Text { width: parent.visible-width - 14px; text: root.preview-text; color: Theme.ink; font-family: Theme.mono; font-size: 12.5px; wrap: char-wrap; }
+                    }
+                }
+                if !root.preview-has-picture && root.preview-text == "": Text {
+                    vertical-stretch: 1;
+                    text: "There is no preview for this kind of file.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if root.context-items.length > 0: TouchArea {
+        pointer-event(event) => { if event.kind == PointerEventKind.down { root.context-items = []; } }
+    }
+    if root.context-items.length > 0: Rectangle {
+        x: max(8px, min(root.context-x, root.width - self.width - 8px));
+        y: max(8px, min(root.context-y, root.height - self.height - 8px));
+        width: 230px;
+        height: context-rows.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        context-rows := VerticalLayout {
+            padding: 6px;
+            for item in root.context-items: MenuRow {
+                text: item.label;
+                clicked => { root.pick-context(item.action); }
             }
         }
     }

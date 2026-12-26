@@ -15,16 +15,21 @@ use tokio::sync::mpsc;
 use crate::{
     client::{self, Command, Phase, Profile, Prompt, PromptKind, Session, View},
     composer::{self, Composer},
+    connection, context,
     gateway::Credentials,
     media,
-    rows::Rows,
+    rows::{CHAT_LINK, Rows},
     settings::{self, Settings},
     ui::{AppWindow, Choice, SessionItem, Theme},
 };
 
+pub type Shared = Rc<RefCell<State>>;
+
 pub struct State {
     pub settings: Settings,
     pub composer: Composer,
+    pub connection: connection::Progress,
+    pub preview: Option<media::Preview>,
     notice_timer: slint::Timer,
     pub rows: Rows,
     sessions: Rc<VecModel<SessionItem>>,
@@ -61,6 +66,8 @@ pub fn run() -> Result<(), String> {
     let state = Rc::new(RefCell::new(State {
         settings,
         composer: Composer::default(),
+        connection: Default::default(),
+        preview: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
         sessions: Rc::new(VecModel::default()),
@@ -113,10 +120,37 @@ pub fn run() -> Result<(), String> {
 fn watch_window(window: &AppWindow) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
-        winit::event::{MouseScrollDelta, WindowEvent},
+        winit::{
+            event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+            keyboard::Key,
+        },
     };
     let weak = window.as_weak();
-    window.window().on_winit_window_event(move |_, event| {
+    let mut control = false;
+    window.window().on_winit_window_event(move |handle, event| {
+        if let Some(window) = weak.upgrade() {
+            match event {
+                WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
+                WindowEvent::CursorMoved { position, .. } if window.get_context_items().row_count() == 0 => {
+                    let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
+                    window.set_context_x(at.x);
+                    window.set_context_y(at.y);
+                }
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed, button: MouseButton::Right, ..
+                } if window.get_context_items().row_count() == 0 => {
+                    window.invoke_ask(false);
+                }
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if control && key.state.is_pressed() && !key.repeat =>
+                {
+                    if matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l")) {
+                        window.invoke_ask(true);
+                    }
+                }
+                _ => {}
+            }
+        }
         // A press may start dragging the scroll bar, which has its own direction.
         if let (WindowEvent::MouseInput { .. }, Some(window)) = (event, weak.upgrade()) {
             window.set_wheel_down(false);
@@ -255,6 +289,8 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
 
     composer::wire(window, state, commands);
     media::wire(window, state, commands);
+    connection::wire(window, state, commands);
+    context::wire(window, state, commands);
 
     let weak = window.as_weak();
     window.on_copy(move |text| {
@@ -264,7 +300,14 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         }
     });
 
-    window.on_open_link(|link| {
+    let tx = commands.clone();
+    window.on_open_link(move |link| {
+        if let Some((profile, id)) = link.strip_prefix(CHAT_LINK).and_then(|l| l.split_once('/')) {
+            // Does nothing when that profile is already the open one.
+            let _ = tx.send(Command::SelectProfile(profile.into()));
+            let _ = tx.send(Command::Open(id.into()));
+            return;
+        }
         // Replies are untrusted: a link may open a page, never a program.
         if ["https://", "http://", "mailto:"].iter().any(|s| link.starts_with(s)) {
             let _ = open::that_detached(link.as_str());
@@ -286,7 +329,9 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         let index = index as usize;
         if prompt.kind == PromptKind::Approval {
             if let Some(choice) = prompt.choices.get(index) {
-                answer(&window, &mut state, &tx, choice.clone());
+                let reason = window.get_prompt_text().to_string();
+                state.answers = vec![choice.clone()];
+                answer(&window, &mut state, &tx, reason);
             }
             return;
         }
@@ -323,7 +368,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
             (true, PromptKind::Login) => vec![window.get_prompt_text().into(), secret],
             (true, _) => vec![secret],
         };
-        let _ = tx.send(Command::Answer(answers));
+        let _ = tx.send(Command::Answer(prompt, answers));
         window.set_prompt_text("".into());
         window.set_prompt_secret_text("".into());
         paint_prompt(&window, &state);
@@ -369,7 +414,7 @@ fn answer(window: &AppWindow, state: &mut State, tx: &mpsc::UnboundedSender<Comm
     state.selected.clear();
     window.set_prompt_text("".into());
     if prompt.kind == PromptKind::Approval || state.answers.len() >= prompt.questions.len() {
-        let _ = tx.send(Command::Answer(std::mem::take(&mut state.answers)));
+        let _ = tx.send(Command::Answer(prompt, std::mem::take(&mut state.answers)));
         state.prompt = None;
     }
     paint_prompt(window, state);
@@ -451,9 +496,15 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
 
     composer::paint(window, &mut state, &previous);
     let (messages, has_more, epoch) = (state.view.messages.clone(), state.view.has_more, state.view.epoch);
-    let added = state.rows.update(&messages, has_more);
+    let sessions = state.view.sessions.clone();
+    let added = state.rows.update(&messages, has_more, &sessions);
     let opened = epoch != previous.epoch || (previous.messages.is_empty() && !messages.is_empty());
+    if state.view.connection != previous.connection {
+        let card = state.view.connection.clone();
+        connection::paint(window, &mut state.connection, card.as_deref());
+    }
     if state.view.prompt != state.prompt && state.view.prompt != previous.prompt {
+        window.set_prompt_text("".into());
         state.prompt = state.view.prompt.clone();
         state.answers.clear();
         state.selected.clear();
@@ -521,7 +572,8 @@ fn paint_prompt(window: &AppWindow, state: &State) {
         (prompt.title.clone(), vec![], false)
     } else {
         let Some(question) = prompt.questions.get(state.answers.len()) else { return };
-        (question.text.clone(), question.choices.clone(), question.multi)
+        let source = if prompt.is_remote() { format!("{}: ", prompt.title) } else { String::new() };
+        (format!("{source}{}", question.text), question.choices.clone(), question.multi)
     };
     let choices: Vec<Choice> = choices
         .into_iter()
@@ -529,6 +581,7 @@ fn paint_prompt(window: &AppWindow, state: &State) {
         .map(|(index, label)| Choice { label: label.into(), selected: state.selected.contains(&index) })
         .collect();
     window.set_prompt_approval(prompt.kind == PromptKind::Approval);
+    window.set_prompt_remote(prompt.is_remote());
     window.set_prompt_title(title.into());
     window.set_prompt_body(prompt.body.as_str().into());
     window.set_prompt_multi(multi);

@@ -8,7 +8,9 @@ use tokio::sync::mpsc;
 use crate::{
     app::State,
     client::{Command, QueueState, View},
-    ops::{self, Attachment, Draft, ModelChoice, ReplyTo},
+    media,
+    ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
+    rows,
     transcript::Role,
     ui::{AppWindow, FileChip, ModelRow, QueueItem, SlashItem},
 };
@@ -26,6 +28,7 @@ const COMMANDS: [(&str, &str); 6] = [
 pub struct Composer {
     pub files: Vec<Attachment>,
     pub reply: Option<ReplyTo>,
+    pub refs: Vec<SessionRef>,
     /// Position in the prompt history, and the draft it was entered from.
     recalled: Option<usize>,
     stash: String,
@@ -41,16 +44,14 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> slint::ModelRc<T> {
 
 fn paint_files(window: &AppWindow, files: &[Attachment]) {
     let chips = files.iter().map(|file| {
-        // Chips show a 48 px thumbnail; the full picture is never kept decoded.
+        // Only a small square is kept decoded.
+        let side = (64.0 * window.window().scale_factor()) as u32;
+        let picture = file.is_image().then(|| image::load_from_memory(&file.bytes).ok()).flatten();
         let picture =
-            file.is_image().then(|| image::load_from_memory(&file.bytes).ok()).flatten().map(|image| {
-                let image = image.thumbnail(128, 128).into_rgba8();
-                let pixels =
-                    slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height());
-                slint::Image::from_rgba8(pixels)
-            });
+            picture.map(|image| slint::Image::from_rgba8(media::pixels(media::cover(image, side, side))));
         FileChip {
             name: file.name.as_str().into(),
+            badge: rows::badge(&file.name),
             has_picture: picture.is_some(),
             picture: picture.unwrap_or_default(),
         }
@@ -59,8 +60,27 @@ fn paint_files(window: &AppWindow, files: &[Attachment]) {
 }
 
 fn paint_reply(window: &AppWindow, reply: &Option<ReplyTo>) {
-    let label = reply.as_ref().map(|reply| format!("Replying to: {}", reply.excerpt)).unwrap_or_default();
-    window.set_reply_label(label.into());
+    let label = reply.as_ref().map(|reply| {
+        format!("Replying to{}: {}", if reply.from_user { " yourself" } else { "" }, reply.excerpt)
+    });
+    window.set_reply_label(label.unwrap_or_default().into());
+}
+
+fn paint_refs(window: &AppWindow, refs: &[SessionRef]) {
+    window.set_refs(model(refs.iter().map(|r| r.title.as_str().into()).collect()));
+}
+
+/// Attach another chat to the draft, for Hermes to read.
+pub fn mention(window: &AppWindow, state: &Shared, id: &str) {
+    let mut state = state.borrow_mut();
+    let Some(session) = state.view.sessions.iter().find(|s| s.id == id) else { return };
+    let (id, title) = (session.id.clone(), session.title.clone());
+    let chat = SessionRef { id, title, profile: state.view.profile.clone() };
+    if !state.composer.refs.contains(&chat) {
+        state.composer.refs.push(chat);
+    }
+    paint_refs(window, &state.composer.refs);
+    window.invoke_focus_composer();
 }
 
 /// Files read on another thread come back through a hook, because the state
@@ -149,6 +169,7 @@ fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
         text: text.to_string(),
         files: std::mem::take(&mut state.composer.files),
         reply: state.composer.reply.take(),
+        refs: std::mem::take(&mut state.composer.refs),
     };
     state.composer.recalled = None;
     state.settings.remember_prompt(text);
@@ -157,6 +178,7 @@ fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
     window.set_slash(model(vec![]));
     paint_files(window, &[]);
     paint_reply(window, &None);
+    paint_refs(window, &[]);
     draft
 }
 
@@ -213,6 +235,24 @@ fn paint_models(window: &AppWindow, state: &State) {
         })
     });
     window.set_models(model(rows.collect()));
+
+    let provider = match picked {
+        ..=1 => state.view.provider.to_lowercase(),
+        index => {
+            let name = providers.get(index as usize - 2);
+            let choice = models.iter().find(|c| Some(&c.provider.as_str()) == name);
+            choice.map(|c| c.provider_id.to_lowercase()).unwrap_or_default()
+        }
+    };
+    let quota = state.view.quotas.iter().find(|q| q.provider == provider);
+    let text = quota.map(|q| {
+        let resets = chrono::DateTime::parse_from_rfc3339(&q.resets).ok();
+        let resets =
+            resets.map(|at| at.with_timezone(&chrono::Local).format(", resets %-d %b at %H:%M").to_string());
+        format!("{}: {}% left{}", q.provider, q.remaining, resets.unwrap_or_default())
+    });
+    window.set_quota_text(text.unwrap_or_default().into());
+    window.set_quota_left(quota.map_or(0.0, |q| f32::from(q.remaining) / 100.0));
 }
 
 fn effort_label(level: &str) -> &str {
@@ -239,6 +279,10 @@ pub fn compress_text(view: &View) -> String {
 
 pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
     let view = state.view.clone();
+    // A quoted reply belongs to the chat it was picked in.
+    if view.epoch != previous.epoch && state.composer.reply.take().is_some() {
+        paint_reply(window, &None);
+    }
     if let Some((number, draft)) = &view.restore
         && *number > state.composer.restored
     {
@@ -252,6 +296,10 @@ pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
         state.composer.reply = state.composer.reply.take().or(draft.reply.clone());
         paint_files(window, &state.composer.files);
         paint_reply(window, &state.composer.reply);
+        let mut refs = draft.refs.clone();
+        refs.extend(state.composer.refs.drain(..).filter(|r| !draft.refs.contains(r)));
+        state.composer.refs = refs;
+        paint_refs(window, &state.composer.refs);
     }
     if view.queued != previous.queued {
         let items = view.queued.iter().map(|entry| {
@@ -291,7 +339,8 @@ pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
     }
     let changed = !Arc::ptr_eq(&view.models, &previous.models)
         || view.model != previous.model
-        || view.provider != previous.provider;
+        || view.provider != previous.provider
+        || !Arc::ptr_eq(&view.quotas, &previous.quotas);
     if changed {
         window.set_models_loaded(!view.models.is_empty());
         paint_models(window, state);
@@ -319,8 +368,8 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
         // Steering carries only text; files can still go through the queue.
         let _ = tx.send(match how.as_str() {
             "interrupt" => Command::InterruptAndSend(draft),
-            "steer" if draft.files.is_empty() => Command::Steer(draft.text),
-            "redirect" if draft.files.is_empty() => Command::Redirect(draft.text),
+            "steer" if draft.files.is_empty() => Command::Steer(draft.body()),
+            "redirect" if draft.files.is_empty() => Command::Redirect(draft.body()),
             _ => Command::Queue(draft),
         });
         window.invoke_focus_composer();
@@ -345,12 +394,29 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_remove_ref(move |index| {
+        let mut state = shared.borrow_mut();
+        if (index as usize) < state.composer.refs.len() {
+            state.composer.refs.remove(index as usize);
+        }
+        paint_refs(&weak.unwrap(), &state.composer.refs);
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_open_file(move |index| {
+        let file = shared.borrow().composer.files.get(index as usize).cloned();
+        if let Some(file) = file {
+            media::preview(&weak.unwrap(), file.name, file.bytes, false);
+        }
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
     window.on_reply(move |id, text| {
         let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let excerpt: String = line.chars().take(280).collect();
         let row_id = id.strip_prefix("row-").and_then(|id| id.parse().ok());
         let mut state = shared.borrow_mut();
-        state.composer.reply = Some(ReplyTo { from_user: false, excerpt, row_id });
+        let from_user = state.view.messages.iter().any(|m| m.id == id.as_str() && m.role == Role::User);
+        state.composer.reply = Some(ReplyTo { from_user, excerpt, row_id });
         paint_reply(&weak.unwrap(), &state.composer.reply);
     });
     let (weak, shared) = (window.as_weak(), state.clone());

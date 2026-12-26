@@ -1,6 +1,8 @@
 pub mod app;
 pub mod client;
 pub mod composer;
+pub mod connection;
+pub mod context;
 pub mod gateway;
 pub mod markdown;
 pub mod media;

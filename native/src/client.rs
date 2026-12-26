@@ -9,9 +9,12 @@ use tokio::{
     time::{Instant, sleep, sleep_until},
 };
 
+use sha2::{Digest, Sha256};
+
 use crate::{
+    connection::Card,
     gateway::{Conn, Credentials, LOST, SocketEvent},
-    ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Submit},
+    ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
     transcript::{Media, Message, Role, Transcript},
 };
 
@@ -69,9 +72,20 @@ enum Reply {
     /// A display test: nothing waits for the answer.
     Test(String),
     /// A control event, answered with an RPC.
-    Control { session: String, prompt: String, generation: i64 },
+    Control {
+        session: String,
+        prompt: String,
+        generation: i64,
+    },
     /// A server request, answered with its own frame id.
     Frame(Value),
+    /// Prompts of other chats, answered over REST.
+    RemoteApproval {
+        session: String,
+        id: String,
+        command: String,
+    },
+    RemoteClarify(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +97,23 @@ pub struct Prompt {
     pub choices: Vec<String>,
     pub questions: Vec<Question>,
     reply: Reply,
+}
+
+impl Prompt {
+    /// Whether it belongs to another chat than the open one.
+    pub fn is_remote(&self) -> bool {
+        matches!(self.reply, Reply::RemoteApproval { .. } | Reply::RemoteClarify(_))
+    }
+
+    fn key(&self) -> &str {
+        match &self.reply {
+            Reply::Control { prompt: id, .. }
+            | Reply::Test(id)
+            | Reply::RemoteApproval { id, .. }
+            | Reply::RemoteClarify(id) => id,
+            Reply::Frame(_) => "",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +176,8 @@ pub struct View {
     pub steer: Option<(String, Instant)>,
     /// A draft that could not be sent, numbered so it is put back only once.
     pub restore: Option<(u64, Arc<Draft>)>,
+    pub connection: Option<Arc<Card>>,
+    pub quotas: Arc<Vec<Quota>>,
 }
 
 /// Receives a file's contents, off the UI thread.
@@ -180,8 +213,15 @@ pub enum Command {
     Stop,
     LoadEarlier,
     /// One answer per question, the approval choice, or the secret values;
-    /// empty strings skip a secret.
-    Answer(Vec<String>),
+    /// empty strings skip a secret. Names the prompt that was on screen, so an
+    /// answer can never land on one that replaced it meanwhile.
+    Answer(Arc<Prompt>, Vec<String>),
+    /// Approve or skip one row of the connections card, or continue past it.
+    Connection {
+        id: String,
+        target: Option<(String, bool, serde_json::Map<String, Value>)>,
+    },
+    HideConnection,
     ClearNotice,
 }
 
@@ -224,6 +264,13 @@ enum Input {
     ReasoningSet(u64, Result<String, String>),
     RefreshRows(u64),
     Rows(u64, Result<History, String>),
+    Remote(u64, Option<Vec<Prompt>>),
+    PollRemote(u64),
+    RemoteAnswered(String, Result<(), String>),
+    Quotas(Vec<Quota>),
+    Connection(String, Result<Value, String>),
+    ConnectionAnswered(String, bool, Result<(), String>),
+    PollConnection(String),
     Notice(String),
 }
 
@@ -302,6 +349,9 @@ struct Client {
     steer_read: bool,
     restores: u64,
     model_pick: Option<ModelPick>,
+    /// Prompts waiting in other chats, and those answered since the last poll.
+    remote: Vec<Arc<Prompt>>,
+    answered: Vec<String>,
     view: View,
     dirty: bool,
 }
@@ -331,6 +381,8 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         steer_read: false,
         restores: 0,
         model_pick: None,
+        remote: vec![],
+        answered: vec![],
         view: View::default(),
         dirty: false,
     };
@@ -401,7 +453,7 @@ fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-fn sessions_from(payload: &Value) -> Vec<Session> {
+pub fn sessions_from(payload: &Value) -> Vec<Session> {
     let clean = |value: &Value| {
         let text = value.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
         text.chars().take(80).collect::<String>()
@@ -653,6 +705,62 @@ fn secret(method: &str, body: &Value, reply: Reply) -> Option<Prompt> {
     Some(Prompt { kind, title, body: text, choices: vec![], questions: vec![], reply })
 }
 
+fn remote_source(key: &str) -> String {
+    let named =
+        [(":telegram:", "Telegram"), (":discord:", "Discord"), (":slack:", "Slack"), (":local:", "desktop")];
+    match named.iter().find(|(part, _)| key.contains(part)) {
+        Some((_, name)) => format!("a {name} chat"),
+        None => "another chat".into(),
+    }
+}
+
+/// Prompts of every chat on the gateway that still wait for an answer.
+async fn remote_prompts(conn: &Conn) -> Option<Vec<Prompt>> {
+    let (approvals, clarifies) = tokio::join!(
+        conn.get_json("/api/plugins/icyteru-push/pending-approvals"),
+        conn.get_json("/api/plugins/icyteru-push/pending-clarify"),
+    );
+    // A failed read must not look like "nothing is waiting".
+    let (approvals, clarifies) = (approvals.ok()?, clarifies.ok()?);
+    let mut prompts = Vec::new();
+    for row in rows_of(&approvals, &["pending"]) {
+        let (session, id, command) =
+            (string(row, "session_key"), string(row, "request_id"), string(row, "command"));
+        if session.is_empty() || id.is_empty() {
+            continue;
+        }
+        let limited = row["smart_denied"] == true;
+        let mut choices = vec!["once".to_string()];
+        if row["allow_session"] == true && !limited {
+            choices.push("session".into());
+        }
+        if row["allow_permanent"] == true && !limited {
+            choices.push("always".into());
+        }
+        choices.push("deny".into());
+        // The gateway takes an approval only for a command that was shown in full.
+        let body = [string(row, "description"), command.clone()];
+        prompts.push(Prompt {
+            kind: PromptKind::Approval,
+            title: format!("Approval needed in {}", remote_source(&session)),
+            body: body.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n"),
+            choices,
+            questions: vec![],
+            reply: Reply::RemoteApproval { session, id, command },
+        });
+    }
+    for row in rows_of(&clarifies, &["pending"]) {
+        let id = string(row, "clarify_id");
+        if id.is_empty() || string(row, "question").is_empty() {
+            continue;
+        }
+        let mut prompt = clarify(vec![question_from(row, id.clone())], Reply::RemoteClarify(id));
+        prompt.title = format!("Question in {}", remote_source(&string(row, "session_key")));
+        prompts.push(prompt);
+    }
+    Some(prompts)
+}
+
 fn question_from(body: &Value, fallback: String) -> Question {
     let id = ["qid", "id"].iter().find_map(|k| body[*k].as_str()).map(str::to_string).unwrap_or(fallback);
     let text = body["question"].as_str().unwrap_or("Hermes has a question").to_string();
@@ -702,6 +810,7 @@ impl Client {
             streaming: self.transcript.streaming,
             status: self.transcript.status.clone(),
             epoch: self.chat_epoch,
+            prompt: self.view.prompt.clone().or_else(|| self.remote.first().cloned()),
             ..self.view.clone()
         }
     }
@@ -774,7 +883,9 @@ impl Client {
             Command::SetReasoning(level) => self.set_reasoning(level),
             Command::Stop => self.stop(),
             Command::LoadEarlier => self.load_earlier(),
-            Command::Answer(answers) => self.answer(answers),
+            Command::Answer(prompt, answers) => self.answer(prompt, answers),
+            Command::Connection { id, target } => self.answer_connection(id, target),
+            Command::HideConnection => self.view.connection = None,
             Command::ClearNotice => self.view.notice.clear(),
         }
         self.touch();
@@ -783,6 +894,7 @@ impl Client {
     fn reset(&mut self) {
         self.conn_epoch += 1;
         self.list_epoch += 1;
+        self.remote.clear();
         self.leave_chat();
         if let Some(conn) = self.conn.take() {
             conn.close();
@@ -826,6 +938,7 @@ impl Client {
         self.view.loading = false;
         self.view.prompt = None;
         self.view.steer = None;
+        self.view.connection = None;
         self.view.model_confirm.clear();
         self.view.reasoning.clear();
         self.model_pick = None;
@@ -926,15 +1039,11 @@ impl Client {
         if draft.is_empty() {
             return;
         }
-        let body = draft.text.trim().to_string();
+        let body = draft.body();
         // Typing under an open question answers it; a new turn would let it time out.
-        let single = self
-            .view
-            .prompt
-            .as_ref()
-            .is_some_and(|p| p.kind == PromptKind::Clarify && p.questions.len() == 1);
-        if single && draft.files.is_empty() {
-            return self.answer(vec![body]);
+        let single = |p: &&Arc<Prompt>| p.kind == PromptKind::Clarify && p.questions.len() == 1;
+        if let Some(prompt) = self.view.prompt.as_ref().filter(single).filter(|_| draft.files.is_empty()) {
+            return self.answer(prompt.clone(), vec![body]);
         }
         let Some(command) =
             body.strip_prefix('/').filter(|c| c.starts_with(|c: char| c.is_ascii_alphanumeric()))
@@ -1000,7 +1109,7 @@ impl Client {
                 bytes: Some(file.bytes.clone()),
             });
             let media = media.collect();
-            self.transcript.push_user(id, &sent.draft.text, media);
+            self.transcript.push_user(id, &sent.draft.body(), media);
         }
         self.transcript.streaming = true;
         let epoch = self.chat_epoch;
@@ -1030,7 +1139,7 @@ impl Client {
         };
         let entry = Queued {
             id: uuid::Uuid::new_v4().to_string(),
-            text: draft.text.trim().to_string(),
+            text: draft.body(),
             files: draft.files.iter().map(|f| f.name.clone()).collect(),
             state: QueueState::Queued,
             session: chat.stored.clone(),
@@ -1147,7 +1256,7 @@ impl Client {
         };
         let (epoch, generation) = (self.chat_epoch, self.generation);
         self.spawn(async move {
-            let result = chat.steer(&draft.text, generation, redirect).await;
+            let result = chat.steer(&draft.body(), generation, redirect).await;
             Input::Steered(epoch, draft, result)
         });
     }
@@ -1197,6 +1306,8 @@ impl Client {
         let Some(conn) = self.conn.clone() else { return };
         let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
         let live = self.live.as_ref().map(|l| l.live.clone());
+        let (quota_conn, quota_profile) = (conn.clone(), profile.clone());
+        self.spawn(async move { Input::Quotas(ops::quotas(&quota_conn, &quota_profile).await) });
         self.spawn(
             async move { Input::Models(epoch, ops::inventory(&conn, live.as_deref(), &profile).await) },
         );
@@ -1292,8 +1403,79 @@ impl Client {
         });
     }
 
-    fn answer(&mut self, answers: Vec<String>) {
-        let (Some(conn), Some(prompt)) = (self.conn.clone(), self.view.prompt.take()) else { return };
+    fn poll_remote(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let epoch = self.conn_epoch;
+        self.spawn(async move { Input::Remote(epoch, remote_prompts(&conn).await) });
+    }
+
+    fn poll_connection(&self, wait: u64) {
+        let Some(card) = self.view.connection.as_ref().filter(|c| !c.settled && c.waiting() > 0) else {
+            return;
+        };
+        let id = card.id.clone();
+        self.spawn(async move {
+            sleep(Duration::from_secs(wait)).await;
+            Input::PollConnection(id)
+        });
+    }
+
+    fn show_connection(&mut self, body: &Value) {
+        let current = self.view.connection.as_deref();
+        let known = current.map(|c| c.id.clone());
+        let settled = current.is_some_and(|c| c.settled);
+        if let Some(mut card) = Card::newer(current, body) {
+            let fresh = known.as_ref() != Some(&card.id);
+            // A frame sent before the answer arrived must not reopen the card.
+            card.settled |= settled && !fresh;
+            self.view.connection = Some(Arc::new(card));
+            if fresh {
+                self.poll_connection(4);
+            }
+        }
+    }
+
+    fn answer_connection(
+        &mut self,
+        id: String,
+        target: Option<(String, bool, serde_json::Map<String, Value>)>,
+    ) {
+        let Some(chat) = self.chat() else { return };
+        let done = target.is_none();
+        let targets: Vec<Value> = target
+            .into_iter()
+            .map(|(name, approve, env)| {
+                let mut row = json!({ "name": name, "status": if approve { "approved" } else { "skipped" } });
+                if !env.is_empty() {
+                    row["env"] = env.into();
+                }
+                row
+            })
+            .collect();
+        let settled = if done { json!("continue") } else { Value::Null };
+        self.spawn(async move {
+            let params = json!({
+                "owner": { "type": "session", "session_id": chat.live },
+                "op_id": id,
+                "result": { "targets": targets, "settled_by": settled },
+            });
+            let result = chat.conn.rpc("connection.respond", params).await;
+            Input::ConnectionAnswered(id, done, result.map(drop))
+        });
+    }
+
+    fn answer(&mut self, prompt: Arc<Prompt>, answers: Vec<String>) {
+        let Some(conn) = self.conn.clone() else { return };
+        if self.view.prompt.as_ref() == Some(&prompt) {
+            self.view.prompt = None;
+        } else if let Some(index) = self.remote.iter().position(|p| *p == prompt) {
+            self.remote.remove(index);
+        } else {
+            self.view.notice = "That question is no longer open.".into();
+            return;
+        }
+        // The next poll may still list it.
+        self.answered.push(prompt.key().to_string());
         let first = answers.first().cloned().unwrap_or_default();
         let approval = prompt.kind == PromptKind::Approval;
         match prompt.reply.clone() {
@@ -1312,6 +1494,30 @@ impl Client {
                 let answers: serde_json::Map<String, Value> =
                     prompt.questions.iter().zip(answers).map(|(q, a)| (q.id.clone(), a.into())).collect();
                 conn.respond(id, json!({ "answers": answers, "outcome": "submitted" }));
+            }
+            Reply::RemoteApproval { session, id, command } => {
+                let mut body = json!({ "session_key": session, "request_id": id, "choice": first });
+                if first != "deny" {
+                    let digest = Sha256::digest(command.as_bytes());
+                    body["command_digest"] =
+                        digest.iter().map(|b| format!("{b:02x}")).collect::<String>().into();
+                } else if let Some(reason) = answers.get(1).map(|r| r.trim()).filter(|r| !r.is_empty()) {
+                    body["reason"] = reason.into();
+                }
+                self.spawn(async move {
+                    let path = "/api/plugins/icyteru-push/answer-approval";
+                    Input::RemoteAnswered(id, conn.post_json(path, &body).await.map(drop))
+                });
+            }
+            Reply::RemoteClarify(id) => {
+                // Offered choices are answered by their 1-based position.
+                let choices = prompt.questions.iter().flat_map(|q| &q.choices);
+                let picked = choices.into_iter().position(|c| *c == first).map(|i| (i + 1).to_string());
+                let body = json!({ "clarify_id": id, "answer": picked.unwrap_or(first) });
+                self.spawn(async move {
+                    let path = "/api/plugins/icyteru-push/answer-clarify";
+                    Input::RemoteAnswered(id, conn.post_json(path, &body).await.map(drop))
+                });
             }
             Reply::Control { session, prompt: id, generation } => {
                 let mut params = json!({
@@ -1651,6 +1857,77 @@ impl Client {
                     self.show_history(history);
                 }
             }
+            Input::Remote(epoch, prompts) => {
+                if epoch != self.conn_epoch {
+                    return;
+                }
+                self.spawn(async move {
+                    sleep(Duration::from_secs(4)).await;
+                    Input::PollRemote(epoch)
+                });
+                let Some(mut prompts) = prompts else { return };
+                // Forget an answer once the gateway stopped listing it.
+                self.answered.retain(|id| prompts.iter().any(|p| p.key() == id));
+                prompts.retain(|p| !self.answered.iter().any(|id| id == p.key()));
+                if prompts.iter().eq(self.remote.iter().map(Arc::as_ref)) {
+                    return;
+                }
+                self.remote = prompts.into_iter().map(Arc::new).collect();
+            }
+            Input::PollRemote(epoch) => {
+                if epoch == self.conn_epoch {
+                    self.poll_remote();
+                }
+                return;
+            }
+            Input::RemoteAnswered(id, result) => {
+                if let Err(error) = result {
+                    // Let the next poll bring it back if it is still open.
+                    self.answered.retain(|known| *known != id);
+                    self.view.notice = format!("Hermes did not take the answer: {error}");
+                }
+            }
+            Input::Quotas(quotas) => self.view.quotas = Arc::new(quotas),
+            Input::PollConnection(id) => {
+                let open = self.view.connection.as_ref().is_some_and(|c| c.id == id && !c.settled);
+                if let (true, Some(chat)) = (open, self.chat()) {
+                    self.spawn(async move {
+                        let owner = json!({ "type": "session", "session_id": chat.live });
+                        let params = json!({ "owner": owner, "op_id": id });
+                        let result = chat.conn.rpc("connectors.operation.status", params).await;
+                        Input::Connection(id, result)
+                    });
+                }
+                return;
+            }
+            Input::Connection(id, result) => {
+                if self.view.connection.as_ref().is_none_or(|c| c.id != id) {
+                    return;
+                }
+                match result {
+                    Ok(body) => self.show_connection(&body),
+                    Err(error) if error == LOST => {}
+                    // The gateway drops an operation once nothing is left to answer.
+                    Err(_) => self.view.connection = None,
+                }
+                self.poll_connection(4);
+            }
+            Input::ConnectionAnswered(id, done, result) => {
+                let Some(card) = self.view.connection.as_mut().filter(|c| c.id == id) else { return };
+                match result {
+                    // Kept on screen, so it shows what was connected and what was not.
+                    Ok(()) if done => Arc::make_mut(card).settled = true,
+                    Ok(()) => {}
+                    Err(error) => {
+                        let gone = ["no open operation", "no such operation", "not found", "expired"];
+                        if gone.iter().any(|part| error.to_lowercase().contains(part)) {
+                            self.view.connection = None;
+                        } else {
+                            self.view.notice = format!("Hermes did not take the answer: {error}");
+                        }
+                    }
+                }
+            }
             Input::Notice(text) => {
                 if !text.is_empty() {
                     self.view.notice = text;
@@ -1703,6 +1980,7 @@ impl Client {
             }
         }
         self.poll_queue();
+        self.poll_remote();
         self.refresh_sessions();
     }
 
@@ -1729,6 +2007,9 @@ impl Client {
         }
         live.subscription = string(body, "subscription_id");
         self.adopt_model(body);
+        if body["pending_connection"].is_object() {
+            self.show_connection(&body["pending_connection"]);
+        }
         if let Some(generation) = body["execution_generation"].as_i64() {
             self.generation = generation;
         }
@@ -1746,6 +2027,7 @@ impl Client {
         match event {
             SocketEvent::Closed(reason) => {
                 self.conn = None;
+                self.remote.clear();
                 self.view.prompt = None;
                 self.transcript.settle();
                 self.retry(reason);
@@ -1786,11 +2068,18 @@ impl Client {
                     Reply::Control { prompt, .. } | Reply::Test(prompt) => {
                         settled.is_empty() || prompt == settled
                     }
-                    Reply::Frame(_) => settled.is_empty(),
+                    _ => settled.is_empty(),
                 });
+                if !settled.is_empty() {
+                    self.remote.retain(|p| p.key() != settled);
+                    self.answered.push(settled.to_string());
+                }
                 if same {
                     self.view.prompt = None;
                 }
+            }
+            "connection.request" | "connection.update" if active || session.is_empty() => {
+                self.show_connection(payload);
             }
             "session.info" => {
                 let Some(running) = payload["running"].as_bool() else { return };

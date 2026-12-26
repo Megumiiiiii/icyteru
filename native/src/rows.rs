@@ -9,6 +9,7 @@ use std::{
 use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
+    client::Session,
     markdown::{self, Block},
     transcript::{Media, Message, Role, split_media, tool_summary},
     ui::{Cell, MediaState, Row, RowKind},
@@ -25,7 +26,55 @@ fn row(kind: RowKind) -> Row {
         cells: ModelRc::default(),
         picture: slint::Image::default(),
         state: MediaState::Idle,
+        badge: SharedString::default(),
+        id: SharedString::default(),
     }
+}
+
+/// Short file kind for a card, such as "TXT".
+pub fn badge(name: &str) -> SharedString {
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind).filter(|k| !k.is_empty() && k.len() <= 4);
+    kind.map(str::to_uppercase).unwrap_or_else(|| "FILE".into()).into()
+}
+
+/// Links to a chat open inside the app.
+pub const CHAT_LINK: &str = "icyteru-session:";
+
+fn chat_title(id: &str, sessions: &[Session]) -> String {
+    sessions.iter().find(|s| s.id == id).map(|s| s.title.clone()).unwrap_or_else(|| "Another chat".into())
+}
+
+/// Splits at the next `@session:profile/id` outside of code.
+fn next_mention(text: &str) -> Option<(&str, &str, &str)> {
+    const TAG: &str = "@session:";
+    let mut from = 0;
+    while let Some(found) = text[from..].find(TAG) {
+        let start = from + found;
+        let rest = &text[start + TAG.len()..];
+        let part = |c: char| c.is_ascii_alphanumeric() || "-_./:".contains(c);
+        let length = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        let target = rest[..length].trim_end_matches(['.', ':', '/']);
+        let quoted = text[..start].ends_with(|c: char| c == '`' || c.is_alphanumeric());
+        let whole = target.split_once('/').is_some_and(|(profile, id)| !profile.is_empty() && !id.is_empty());
+        if whole && !quoted {
+            return Some((&text[..start], target, &rest[target.len()..]));
+        }
+        from = start + TAG.len();
+    }
+    None
+}
+
+/// Show mentioned chats as links carrying their titles.
+fn link_mentions(text: &str, sessions: &[Session]) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some((before, target, after)) = next_mention(rest) {
+        let id = target.split_once('/').map(|(_, id)| id).unwrap_or(target);
+        let title: String = chat_title(id, sessions).chars().filter(|c| !"[]<>\\`*_".contains(*c)).collect();
+        out.push_str(&format!("{before}[{title}](<{CHAT_LINK}{target}>)"));
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Thumbnails kept decoded; older ones load again when scrolled back to.
@@ -37,6 +86,7 @@ fn media_row(media: &Media, own: bool) -> Row {
         label: media.name.as_str().into(),
         flag: media.image,
         depth: own.into(),
+        badge: badge(&media.name),
         ..row(RowKind::Media)
     }
 }
@@ -83,12 +133,23 @@ fn block_row(block: Block) -> Row {
     }
 }
 
-fn message_rows(message: &Message) -> Vec<Row> {
+fn message_rows(message: &Message, sessions: &[Session]) -> Vec<Row> {
     let mut rows = Vec::new();
     if message.role == Role::User {
-        if !message.text.is_empty() {
-            rows.push(Row { styled: StyledText::from_plain_text(&message.text), ..row(RowKind::User) });
+        let (mut text, mut mentions) = (message.text.as_str(), Vec::new());
+        while let Some(("", target, after)) = next_mention(text) {
+            let id = target.split_once('/').map(|(_, id)| id).unwrap_or(target);
+            mentions.push(Row {
+                label: chat_title(id, sessions).into(),
+                text: format!("{CHAT_LINK}{target}").into(),
+                ..row(RowKind::Mention)
+            });
+            text = after.trim_start();
         }
+        if !text.is_empty() {
+            rows.push(Row { styled: StyledText::from_plain_text(text), ..row(RowKind::User) });
+        }
+        rows.extend(mentions);
         rows.extend(message.media.iter().map(|media| media_row(media, true)));
         let label = time_label(message.timestamp);
         if !label.is_empty() {
@@ -99,7 +160,7 @@ fn message_rows(message: &Message) -> Vec<Row> {
         let mut from = 0;
         let prose = |part: &str, last: bool| {
             let (text, media) = split_media(part, last && message.pending);
-            let blocks = markdown::parse(&text).into_iter().map(block_row);
+            let blocks = markdown::parse(&link_mentions(&text, sessions)).into_iter().map(block_row);
             blocks.chain(media.iter().map(|media| media_row(media, false))).collect::<Vec<_>>()
         };
         for tool in &message.tools {
@@ -125,6 +186,9 @@ fn message_rows(message: &Message) -> Vec<Row> {
     }
     if !message.error.is_empty() {
         rows.push(Row { text: message.error.as_str().into(), ..row(RowKind::Error) });
+    }
+    for row in &mut rows {
+        row.id = message.id.as_str().into();
     }
     rows
 }
@@ -173,7 +237,7 @@ impl Rows {
     }
 
     /// Returns how many rows appeared above the ones that stayed.
-    pub fn update(&mut self, messages: &[Arc<Message>], has_more: bool) -> usize {
+    pub fn update(&mut self, messages: &[Arc<Message>], has_more: bool, sessions: &[Session]) -> usize {
         let mut cache = HashMap::with_capacity(messages.len());
         let mut next = Vec::new();
         if has_more && !messages.is_empty() {
@@ -183,7 +247,7 @@ impl Rows {
             let key = Arc::as_ptr(message);
             // Holding the Arc keeps the address from being reused by another message.
             let entry = self.cache.remove(&key).unwrap_or_else(|| {
-                let mut rows = message_rows(message);
+                let mut rows = message_rows(message, sessions);
                 for row in rows.iter_mut().filter(|row| row.kind == RowKind::Media) {
                     if let Some((_, picture)) = self.pictures.iter().find(|(path, _)| *path == row.text) {
                         row.picture = picture.clone();
@@ -238,21 +302,38 @@ mod tests {
         let mut rows = Rows::default();
         t.push_user("local-1".into(), "hai", vec![]);
         t.apply("message.delta", &json!({"text": "Satu"}));
-        rows.update(&t.messages, false);
+        rows.update(&t.messages, false, &[]);
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Text]);
         t.apply("tool.start", &json!({"tool_id": "1", "name": "terminal", "args": {"command": "ls"}}));
         t.apply("message.delta", &json!({"text": "Satu\n\n- dua", "offset": 0}));
-        rows.update(&t.messages, false);
+        rows.update(&t.messages, false, &[]);
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Text, RowKind::Tool, RowKind::Item]);
         t.apply("message.complete", &json!({"text": "Beda"}));
-        rows.update(&t.messages, false);
+        rows.update(&t.messages, false, &[]);
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Tool, RowKind::Text, RowKind::Copy]);
 
         let mut older = Transcript::from_rows(&[json!({"role": "user", "content": "lama"})]).messages;
         older.extend(t.messages.iter().cloned());
-        assert_eq!(rows.update(&older, false), 1);
+        assert_eq!(rows.update(&older, false, &[]), 1);
         assert_eq!(rows.model.row_count(), 6);
-        rows.update(&[], false);
+        rows.update(&[], false, &[]);
         assert_eq!(rows.model.row_count(), 0);
+    }
+
+    #[test]
+    fn mentioned_chats_become_links() {
+        let row = json!({ "id": "a-1", "title": "Rencana [baru]", "message_count": 1 });
+        let sessions = crate::client::sessions_from(&json!([row]));
+        let linked = link_mentions("lihat @session:default/a-1. dan `@session:default/a-1`", &sessions);
+        assert_eq!(linked, "lihat [Rencana baru](<icyteru-session:default/a-1>). dan `@session:default/a-1`");
+        assert_eq!(link_mentions("a@session:x/y @session:kosong", &[]), "a@session:x/y @session:kosong");
+
+        let mut t = Transcript::default();
+        t.push_user("local-1".into(), "@session:default/a-1 @session:rin/b\n\ncek", vec![]);
+        let mut rows = Rows::default();
+        rows.update(&t.messages, false, &sessions);
+        assert_eq!(kinds(&rows), [RowKind::User, RowKind::Mention, RowKind::Mention, RowKind::Time]);
+        assert_eq!(rows.model.row_data(1).unwrap().label, "Rencana [baru]");
+        assert_eq!(badge("a.tar.gz"), "GZ");
     }
 }

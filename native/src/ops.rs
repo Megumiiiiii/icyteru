@@ -28,12 +28,21 @@ pub struct ReplyTo {
     pub row_id: Option<i64>,
 }
 
+/// Another chat mentioned in a message; Hermes can then read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRef {
+    pub id: String,
+    pub title: String,
+    pub profile: String,
+}
+
 /// What the composer holds. It goes back there whenever a send fails.
 #[derive(Clone, Default, PartialEq)]
 pub struct Draft {
     pub text: String,
     pub files: Vec<Attachment>,
     pub reply: Option<ReplyTo>,
+    pub refs: Vec<SessionRef>,
 }
 
 impl From<&str> for Draft {
@@ -44,7 +53,15 @@ impl From<&str> for Draft {
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.files.is_empty()
+        self.text.trim().is_empty() && self.files.is_empty() && self.refs.is_empty()
+    }
+
+    /// The text as it goes out, mentioned chats first.
+    pub fn body(&self) -> String {
+        let refs: Vec<String> =
+            self.refs.iter().map(|r| format!("@session:{}/{}", r.profile, r.id)).collect();
+        let parts = [refs.join(" "), self.text.trim().to_string()];
+        parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 }
 
@@ -130,9 +147,9 @@ impl Chat {
             parts.push(reference);
             images.extend(image);
         }
-        let body = draft.text.trim();
+        let body = draft.body();
         if !body.is_empty() {
-            parts.push(body.to_string());
+            parts.push(body);
         } else if !images.is_empty() {
             parts.push("What do you see in this image?".into());
         }
@@ -414,6 +431,64 @@ fn inventory_from(body: &Value) -> Inventory {
     Inventory { model: first(body, &["model", "default"]), provider: text(body, "provider"), choices }
 }
 
+/// What is left of a provider's tightest usage window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quota {
+    pub provider: String,
+    pub remaining: u8,
+    /// RFC 3339, or empty.
+    pub resets: String,
+}
+
+pub async fn quotas(conn: &Conn, profile: &str) -> Vec<Quota> {
+    let profile: String = url::form_urlencoded::byte_serialize(profile.as_bytes()).collect();
+    let path = format!("/api/model/options?profile={profile}");
+    let Ok(body) = conn.get_json(&format!("{path}&explicit_only=1")).await else { return vec![] };
+    let mut quotas = quotas_from(&body);
+    let providers = body["providers"].as_array().into_iter().flatten();
+    // Some providers are only asked for their usage when a picker wants it.
+    if providers.into_iter().any(|p| p["usage"]["on_demand"] == true)
+        && let Ok(extra) = conn.get_json(&format!("{path}&picker_usage=1")).await
+    {
+        let extra = quotas_from(&extra);
+        quotas.retain(|q| !extra.iter().any(|e| e.provider == q.provider));
+        quotas.extend(extra);
+    }
+    quotas
+}
+
+fn quotas_from(body: &Value) -> Vec<Quota> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let mut quotas = Vec::new();
+    for provider in list(&body["providers"]) {
+        let slug = text(&provider, "slug").to_lowercase();
+        let usage = &provider["usage"];
+        let mut windows = list(&usage["windows"]);
+        windows.extend(list(&usage["accounts"]).iter().flat_map(|account| list(&account["windows"])));
+        let past = |at: &str| chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|t| t < chrono::Utc::now());
+        let used = windows.iter().filter_map(|w| {
+            let resets = text(w, "resets_at");
+            (!past(&resets)).then_some((100.0 - w["used_percent"].as_f64()?, resets))
+        });
+        let mut left: Vec<(f64, String)> = used.collect();
+        if left.is_empty() {
+            for gauge in list(&provider["plan_usage"]["gauges"]) {
+                let at = gauge["resets_at_ms"].as_i64().and_then(chrono::DateTime::from_timestamp_millis);
+                if let Some(fraction) = gauge["left_fraction"].as_f64() {
+                    left.push((fraction * 100.0, at.map(|t| t.to_rfc3339()).unwrap_or_default()));
+                }
+            }
+        }
+        if let Some((remaining, resets)) = left.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
+            && !slug.is_empty()
+        {
+            let remaining = remaining.round().clamp(0.0, 100.0) as u8;
+            quotas.push(Quota { provider: slug, remaining, resets });
+        }
+    }
+    quotas
+}
+
 /// Ids match with or without their leading provider segment.
 pub fn same_model(a: &str, b: &str) -> bool {
     let bare = |id: &str| id.split_once('/').map(|(_, rest)| rest.to_string()).unwrap_or(id.to_string());
@@ -531,6 +606,26 @@ mod tests {
         assert_eq!(image::load_from_memory(&large.bytes).unwrap().width(), 2048);
         let clear = compress_image(picture(2200, 90));
         assert_eq!(clear.mime, "image/png");
+    }
+
+    #[test]
+    fn the_tightest_window_counts() {
+        let body = json!({ "providers": [
+            { "slug": "Anthropic", "usage": {
+                "windows": [{ "used_percent": 20 }, { "used_percent": 99, "resets_at": "2020-01-01T00:00:00Z" }],
+                "accounts": [{ "windows": [{ "used_percent": 63.4, "resets_at": "2999-01-01T00:00:00Z" }] }] } },
+            { "slug": "nous", "plan_usage": { "gauges": [{ "left_fraction": 0.5 }] } },
+            { "slug": "kosong" },
+        ]});
+        let found: Vec<_> = quotas_from(&body).into_iter().map(|q| (q.provider, q.remaining)).collect();
+        assert_eq!(found, [("anthropic".into(), 37), ("nous".into(), 50)]);
+    }
+
+    #[test]
+    fn mentioned_chats_lead_the_text() {
+        let chat = SessionRef { id: "a1".into(), title: "Judul".into(), profile: "default".into() };
+        let draft = Draft { text: " cek ini ".into(), refs: vec![chat], ..Draft::default() };
+        assert_eq!(draft.body(), "@session:default/a1\n\ncek ini");
     }
 
     #[test]

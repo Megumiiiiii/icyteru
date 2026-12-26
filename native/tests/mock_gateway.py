@@ -6,10 +6,12 @@ Run: python3 mock_gateway.py 9231   (needs aiohttp; login demo / smoke)
 Prompts pick a scenario: "approve" asks for approval, "clarify" asks a
 question, "vault" asks to save a login, "slow" runs until it is steered or
 interrupted, "drop" cuts the socket mid-reply, "lose" cuts it before the
-prompt is confirmed, anything else streams Markdown with a tool call.
+prompt is confirmed, "connect" opens a connections card, "remote" makes other
+chats ask things, anything else streams Markdown with a tool call.
 GET /log returns every RPC method received.
 """
 import asyncio
+import hashlib
 import json
 import struct
 import sys
@@ -31,6 +33,15 @@ UPLOADS = []
 MODEL = {"model": "opencode/deepseek-v4.1-flash", "provider": "opencode-go"}
 EFFORT = {}
 DROP_SUBMIT = {"armed": False}
+# Prompts of other chats, as the icyteru-push plugin lists them.
+APPROVALS = []
+CLARIFIES = []
+CARD = {}
+
+
+def card(**changes):
+    CARD.update(changes, seq=CARD.get("seq", 0) + 1)
+    return dict(CARD)
 
 REPLY = """## Hasil cek
 
@@ -70,7 +81,7 @@ def history(count):
 
 MEDIA = [
     {"row_id": 9001, "role": "user", "timestamp": 1766750040, "content": "@file:/w/memory.txt\n\n@image:/w/kotak.png\n\n- itu file hasil seret\n\n--- Attached Context ---\n\n@file:/w/memory.txt (42 tokens)\n```\ncpu: 8.1 MB\n```"},
-    {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nSelesai."},
+    {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya, lanjutan dari @session:default/long.\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nSelesai."},
 ]
 STORE = {"long": history(150), "short": history(1) + MEDIA}
 
@@ -147,6 +158,17 @@ async def socket(request):
             ANSWERS["srv-2"] = asyncio.get_running_loop().create_future()
             login = json.loads((await ANSWERS["srv-2"])["value"])
             answer = f"Tersimpan: {login['identifier']} ({len(login['password'])} huruf)"
+        elif text == "connect":
+            ANSWERS["card"] = asyncio.get_running_loop().create_future()
+            await event("connection.request", card(op_id="op1", settled=False, targets=[
+                {"name": "gmail", "kind": "connector", "action": "connect", "state": "pending", "connect_url": "https://example.com/oauth", "detail": "Baca dan kirim email"},
+                {"name": "cuaca", "kind": "mcp", "action": "install", "state": "pending", "required_env": [{"name": "API_KEY", "prompt": "Kunci API", "secret": True}]},
+            ]), session)
+            answer = "Koneksi: " + await ANSWERS["card"]
+        elif text == "remote":
+            APPROVALS.append({"session_key": "agent:main:telegram:dm:1", "request_id": "r1", "command": "rm -rf /tmp/♡", "description": "Hapus folder", "allow_session": True, "allow_permanent": False, "smart_denied": False})
+            CLARIFIES.append({"clarify_id": "c1", "session_key": "agent:main:discord:1", "question": "Warna apa?", "choices": ["Merah", "Biru"], "multi_select": False})
+            answer = "Ada yang menunggu"
         elif text == "slow":
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()
@@ -206,6 +228,17 @@ async def socket(request):
             assert params["execution_generation"] == 3
             ANSWERS[params["prompt_id"]].set_result(params["choice"])
             await event("approval.settled", {"prompt_id": params["prompt_id"]}, params["session_id"])
+        elif method == "connection.respond":
+            assert params["op_id"] == "op1" and params["owner"]["type"] == "session"
+            for change in params["result"]["targets"]:
+                target = next(t for t in CARD["targets"] if t["name"] == change["name"])
+                assert change["status"] == "skipped" or change["env"] == {"API_KEY": "kunci"}
+                target.update(state="skipped" if change["status"] == "skipped" else "connected", resolved=True)
+            await event("connection.update", card(), params["owner"]["session_id"])
+            if params["result"]["settled_by"] == "continue":
+                ANSWERS["card"].set_result(", ".join(t["state"] for t in CARD["targets"]))
+        elif method == "connectors.operation.status":
+            result = dict(CARD)
         elif method == "prompt.submit":
             session, text = params["session_id"], params["text"]
             if text == "lose" and not DROP_SUBMIT["armed"]:
@@ -290,7 +323,8 @@ async def socket(request):
 
 
 async def inventory(_):
-    return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"]}]})
+    usage = {"windows": [{"used_percent": 27, "resets_at": "2999-01-01T00:00:00Z"}]}
+    return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"], "usage": usage}]})
 
 
 def png(width, height):
@@ -310,6 +344,29 @@ async def media(request):
     return web.Response(body=png(640, 360) if path.endswith(".png") else b"isi berkas")
 
 
+async def pending(request):
+    return web.json_response({"pending": APPROVALS if request.path.endswith("approvals") else CLARIFIES})
+
+
+async def answer_approval(request):
+    body = await request.json()
+    entry = next((a for a in APPROVALS if a["request_id"] == body["request_id"]), None)
+    if entry is None:
+        return web.json_response({"detail": "That approval is no longer pending."}, status=404)
+    if body["choice"] != "deny" and body.get("command_digest") != hashlib.sha256(entry["command"].encode()).hexdigest():
+        return web.json_response({"detail": "The command was not shown in full."}, status=409)
+    APPROVALS.remove(entry)
+    LOG.append(f"approval {body['choice']}")
+    return web.json_response({"ok": True})
+
+
+async def answer_clarify(request):
+    body = await request.json()
+    CLARIFIES.clear()
+    LOG.append(f"clarify {body['answer']}")
+    return web.json_response({"ok": True})
+
+
 async def log(_):
     return web.json_response(LOG)
 
@@ -322,5 +379,9 @@ app.router.add_get("/api/sessions/{id}/messages", messages)
 app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)
 app.router.add_get("/api/plugins/icyteru-push/media", media)
+app.router.add_get("/api/plugins/icyteru-push/pending-approvals", pending)
+app.router.add_get("/api/plugins/icyteru-push/pending-clarify", pending)
+app.router.add_post("/api/plugins/icyteru-push/answer-approval", answer_approval)
+app.router.add_post("/api/plugins/icyteru-push/answer-clarify", answer_clarify)
 app.router.add_get("/log", log)
 web.run_app(app, host="127.0.0.1", port=PORT, print=None)

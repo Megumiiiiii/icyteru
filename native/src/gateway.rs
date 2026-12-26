@@ -279,6 +279,23 @@ impl Conn {
         response.json().await.map_err(|_| "Hermes sent an unreadable answer.".to_string())
     }
 
+    pub async fn post_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let send = || self.request(Method::POST, path).json(body).send();
+        let mut response = send().await.map_err(network_error)?;
+        if response.status() == StatusCode::UNAUTHORIZED && !self.creds.password.is_empty() {
+            let cookie = password_login(&self.http, &self.base, &self.provider, &self.creds).await?;
+            *self.cookie.write().unwrap() = cookie;
+            response = send().await.map_err(network_error)?;
+        }
+        let status = response.status();
+        let answer: Value = response.json().await.unwrap_or(Value::Null);
+        if status.is_success() {
+            return Ok(answer);
+        }
+        let detail = answer["detail"].as_str().map(str::to_string);
+        Err(detail.unwrap_or_else(|| format!("Hermes returned {}.", status.as_u16())))
+    }
+
     /// A file on the Hermes host, through the same route as the main app.
     pub async fn media(&self, path: &str) -> Result<Vec<u8>, String> {
         let path: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();

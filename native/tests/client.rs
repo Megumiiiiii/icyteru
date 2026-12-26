@@ -9,7 +9,7 @@ use std::{
 use icyteru_native::{
     client::{self, Command, Phase, View},
     gateway::Credentials,
-    ops::{Attachment, Draft},
+    ops::{Attachment, Draft, SessionRef},
     transcript::Role,
 };
 use tokio::sync::{mpsc, watch};
@@ -116,13 +116,15 @@ async fn a_whole_session_works() {
 
     app.send(Command::Send("approve".into()));
     let view = app.until("approval", |v| v.prompt.is_some()).await;
-    assert_eq!(view.prompt.unwrap().choices, ["once", "session", "deny"]);
-    app.send(Command::Answer(vec!["session".into()]));
+    let prompt = view.prompt.unwrap();
+    assert_eq!(prompt.choices, ["once", "session", "deny"]);
+    app.send(Command::Answer(prompt, vec!["session".into()]));
     app.until("approved", |v| !v.streaming && v.prompt.is_none() && last(v) == "Pilihan: session").await;
 
     app.send(Command::Send("clarify".into()));
-    app.until("question", |v| v.prompt.as_ref().is_some_and(|p| p.questions[0].choices.len() == 2)).await;
-    app.send(Command::Answer(vec!["Melati".into()]));
+    let asked = |v: &View| v.prompt.as_ref().is_some_and(|p| p.questions[0].choices.len() == 2);
+    let view = app.until("question", asked).await;
+    app.send(Command::Answer(view.prompt.unwrap(), vec!["Melati".into()]));
     app.until("answered", |v| !v.streaming && last(v).contains(r#""q1": "Melati""#)).await;
 
     app.send(Command::Send("drop".into()));
@@ -157,7 +159,7 @@ async fn composing_never_loses_or_repeats_a_message() {
         bytes: std::sync::Arc::new(b"isi".to_vec()),
     };
     let files = vec![file("a.png", "image/png"), file("b.txt", "text/plain")];
-    app.send(Command::Send(Draft { text: "lihat ini".into(), files, reply: None }));
+    app.send(Command::Send(Draft { text: "lihat ini".into(), files, ..Draft::default() }));
     let view = app.until("reply", |v| !v.streaming && last(v).contains("Kartu demo")).await;
     assert_eq!(view.messages[0].text, "lihat ini");
     let names: Vec<_> = view.messages[0].media.iter().map(|m| (m.name.as_str(), m.image)).collect();
@@ -261,8 +263,9 @@ async fn chat_controls_work() {
     app.until("command output", |v| v.notice == "ran status now").await;
     app.send(Command::Send("vault".into()));
     let view = app.until("login card", |v| v.prompt.is_some()).await;
-    assert_eq!(view.prompt.unwrap().kind, client::PromptKind::Login);
-    app.send(Command::Answer(vec!["megumi".into(), "rahasia".into()]));
+    let prompt = view.prompt.unwrap();
+    assert_eq!(prompt.kind, client::PromptKind::Login);
+    app.send(Command::Answer(prompt, vec!["megumi".into(), "rahasia".into()]));
     app.until("saved", |v| !v.streaming && last(v) == "Tersimpan: megumi (7 huruf)").await;
 
     app.send(Command::Send("/compress".into()));
@@ -270,4 +273,61 @@ async fn chat_controls_work() {
     let view = app.until("compressed", |v| last(v) == "Ringkasan obrolan").await;
     assert_eq!(view.messages.len(), 1);
     assert_eq!(view.compress.unwrap().message, "compressed 40 -> 1 messages");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_chats_and_connections_are_answered() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+
+    // A mentioned chat goes out as a reference.
+    let chat = SessionRef { id: "long".into(), title: "Obrolan long".into(), profile: "default".into() };
+    app.send(Command::Send(Draft { text: "remote".into(), ..Draft::default() }));
+    let view = app.until("remote approval", |v| v.prompt.as_ref().is_some_and(|p| p.is_remote())).await;
+    let prompt = view.prompt.unwrap();
+    assert_eq!(prompt.choices, ["once", "session", "deny"]);
+    assert_eq!(prompt.title, "Approval needed in a Telegram chat");
+    assert!(prompt.body.contains("rm -rf /tmp/♡"));
+    app.send(Command::Answer(prompt.clone(), vec!["once".into(), String::new()]));
+    let view = app.until("remote question", |v| v.prompt.as_ref().is_some_and(|p| **p != *prompt)).await;
+    // Answering the approval again must not land on the question that took its place.
+    app.send(Command::Answer(prompt, vec!["deny".into()]));
+    let view_after = app.until("refused repeat", |v| v.notice.contains("no longer open")).await;
+    assert_eq!(view_after.prompt, view.prompt);
+    app.send(Command::Answer(view.prompt.unwrap(), vec!["Biru".into()]));
+    app.until("nothing waiting", |v| v.prompt.is_none()).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    app.until("still nothing waiting", |v| v.prompt.is_none()).await;
+    let log: Vec<String> =
+        reqwest::get(format!("{}/log", creds("").url)).await.unwrap().json().await.unwrap();
+    let answered: Vec<_> = log.iter().filter(|l| l.contains(' ')).collect();
+    assert_eq!(answered, ["approval once", "clarify 2"]);
+
+    app.send(Command::Send(Draft { text: "cek".into(), refs: vec![chat], ..Draft::default() }));
+    app.until("mention sent", |v| {
+        !v.streaming && users(v, "@session:default/long\n\ncek") == 1 && last(v).contains("Kartu demo")
+    })
+    .await;
+
+    app.send(Command::Send("connect".into()));
+    let view = app.until("card", |v| v.connection.as_ref().is_some_and(|c| c.waiting() == 2)).await;
+    let id = view.connection.unwrap().id.clone();
+    let env = serde_json::json!({ "API_KEY": "kunci" }).as_object().unwrap().clone();
+    app.send(Command::Connection { id: id.clone(), target: Some(("cuaca".into(), true, env)) });
+    app.until("one saved", |v| v.connection.as_ref().is_some_and(|c| c.waiting() == 1)).await;
+    app.send(Command::Connection {
+        id: id.clone(),
+        target: Some(("gmail".into(), false, Default::default())),
+    });
+    app.until("one skipped", |v| v.connection.as_ref().is_some_and(|c| c.waiting() == 0)).await;
+    app.send(Command::Connection { id, target: None });
+    app.until("continued", |v| {
+        last(v) == "Koneksi: skipped, connected" && v.connection.as_ref().is_some_and(|c| c.settled)
+    })
+    .await;
+
+    app.send(Command::LoadModels);
+    let view = app.until("quota", |v| !v.quotas.is_empty()).await;
+    assert_eq!((view.quotas[0].provider.as_str(), view.quotas[0].remaining), ("opencode-go", 73));
 }
