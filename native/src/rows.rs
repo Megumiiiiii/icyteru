@@ -75,7 +75,11 @@ fn message_rows(message: &Message) -> Vec<Row> {
         }
         rows.extend(markdown::parse(&message.text[from..]).into_iter().map(block_row));
         if !message.pending && !message.text.trim().is_empty() {
-            rows.push(Row { text: message.text.as_str().into(), ..row(RowKind::Copy) });
+            rows.push(Row {
+                text: message.text.as_str().into(),
+                label: message.id.as_str().into(),
+                ..row(RowKind::Copy)
+            });
         }
     }
     if !message.error.is_empty() {

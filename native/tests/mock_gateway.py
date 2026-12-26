@@ -4,8 +4,10 @@
 Run: python3 mock_gateway.py 9231   (needs aiohttp; login demo / smoke)
 
 Prompts pick a scenario: "approve" asks for approval, "clarify" asks a
-question, "drop" cuts the socket mid-reply, anything else streams Markdown
-with a tool call. GET /log returns every RPC method received.
+question, "vault" asks to save a login, "slow" runs until it is steered or
+interrupted, "drop" cuts the socket mid-reply, "lose" cuts it before the
+prompt is confirmed, anything else streams Markdown with a tool call.
+GET /log returns every RPC method received.
 """
 import asyncio
 import json
@@ -18,6 +20,15 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 9231
 LOG = []
 TICKETS = set()
 ANSWERS = {}
+# Per session: the running turn's steers, and prompts waiting for it to end.
+STEERS = {}
+QUEUES = {}
+RUNNING = set()
+SEEN_INPUTS = []
+UPLOADS = []
+MODEL = {"model": "opencode/deepseek-v4.1-flash", "provider": "opencode-go"}
+EFFORT = {}
+DROP_SUBMIT = {"armed": False}
 
 REPLY = """## Hasil cek
 
@@ -111,6 +122,8 @@ async def socket(request):
     async def turn(session, text):
         rows = STORE.setdefault(session, [])
         rows.append({"role": "user", "content": text, "timestamp": time.time()})
+        RUNNING.add(session)
+        STEERS[session] = asyncio.Queue()
         await event("session.info", {"running": True}, session)
         await event("thinking.delta", {"text": "(´_`) mulling..."}, session)
         await asyncio.sleep(0.5)
@@ -123,6 +136,16 @@ async def socket(request):
                 "session_id": session, "questions": [{"qid": "q1", "question": "Mau yang mana?", "choices": ["Mawar", "Melati"]}]}})
             ANSWERS["srv-1"] = asyncio.get_running_loop().create_future()
             answer = "Jawaban: " + json.dumps(await ANSWERS["srv-1"])
+        elif text == "vault":
+            await ws.send_json({"jsonrpc": "2.0", "id": "srv-2", "method": "vault.save_login", "params": {"site": "contoh.id", "origin": "https://contoh.id"}})
+            ANSWERS["srv-2"] = asyncio.get_running_loop().create_future()
+            login = json.loads((await ANSWERS["srv-2"])["value"])
+            answer = f"Tersimpan: {login['identifier']} ({len(login['password'])} huruf)"
+        elif text == "slow":
+            await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
+            word = await STEERS[session].get()
+            await event("tool.complete", {"tool_id": "t0", "name": "terminal", "result": "ok"}, session)
+            answer = "Diarahkan: " + word
         else:
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
             await asyncio.sleep(0.4)
@@ -136,11 +159,17 @@ async def socket(request):
             await asyncio.sleep(0.02)
             if text == "drop" and start > 120:
                 await ws.close()
+                RUNNING.discard(session)
                 rows.append({"role": "assistant", "content": answer, "timestamp": time.time()})
                 return
         rows.append({"role": "assistant", "content": answer, "timestamp": time.time()})
         await event("message.complete", {"text": answer}, session)
+        RUNNING.discard(session)
         await event("session.info", {"running": False}, session)
+        waiting = QUEUES.get(session, [])
+        if waiting:
+            entry = waiting.pop(0)
+            asyncio.create_task(turn(session, entry["text"]))
 
     await event("gateway.ready", {})
     async for message in ws:
@@ -165,15 +194,97 @@ async def socket(request):
             STORE[key] = []
             result = {"session_id": key, "stored_session_id": key}
         elif method == "session.resume":
-            result = {"session_id": params["session_id"], "subscription_id": "s", "running": False, "messages_omitted": True}
+            result = {"session_id": params["session_id"], "subscription_id": "s", "running": params["session_id"] in RUNNING, "messages_omitted": True,
+                      "execution_generation": 3, "revision": 1}
         elif method == "approval.respond":
             assert params["execution_generation"] == 3
             ANSWERS[params["prompt_id"]].set_result(params["choice"])
             await event("approval.settled", {"prompt_id": params["prompt_id"]}, params["session_id"])
         elif method == "prompt.submit":
-            asyncio.create_task(turn(params["session_id"], params["text"]))
+            session, text = params["session_id"], params["text"]
+            if text == "lose" and not DROP_SUBMIT["armed"]:
+                # The prompt was taken, but its confirmation never arrives.
+                DROP_SUBMIT["armed"] = True
+                SEEN_INPUTS.append(params["input_id"])
+                await ws.close()
+                continue
+            repeated = params["input_id"] in SEEN_INPUTS
+            SEEN_INPUTS.append(params["input_id"])
+            if params.get("queued") and session in RUNNING:
+                entry = {"id": f"q{len(SEEN_INPUTS)}", "text": text}
+                QUEUES.setdefault(session, []).append(entry)
+                result = {"status": "queued", "admission_id": entry["id"]}
+            else:
+                if params.get("interrupt_admission_id"):
+                    STEERS[session].put_nowait("diganti")
+                    await asyncio.sleep(0.3)
+                if text == "lose":
+                    text = "lose (dobel)" if not repeated else "sekali saja"
+                asyncio.create_task(turn(session, text))
+                result = {"status": "started", "admission_id": f"a{len(SEEN_INPUTS)}"}
+        elif method in ("image.attach_bytes", "file.attach"):
+            name = params.get("filename") or params["name"]
+            UPLOADS.append(name)
+            result = {"attached": True, "path": f"/w/{name}"} if "filename" in params else {"attached": True, "ref_text": f"@file:/w/{name}"}
+        elif method in ("session.steer", "session.redirect"):
+            if params["session_id"] not in RUNNING:
+                result = {"status": "rejected"}
+            elif params["execution_generation"] != 3:
+                await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "error": {"code": 1, "message": "stale_generation"}})
+                continue
+            else:
+                STEERS[params["session_id"]].put_nowait(params["text"])
+                result = {"status": "queued"}
+        elif method == "session.interrupt":
+            if params["session_id"] in RUNNING:
+                STEERS[params["session_id"]].put_nowait("berhenti")
+        elif method in ("prompt.receipt", "prompt.cancel", "prompt.replace_queued", "prompt.steer_queued"):
+            waiting = QUEUES.get(params["session_id"], [])
+            entry = next((e for e in waiting if e["id"] == params["admission_id"]), None)
+            if method == "prompt.receipt":
+                result = {"status": "queued" if entry else "started"}
+            elif entry is None:
+                result = {"status": "started"}
+            else:
+                waiting.remove(entry)
+                if method == "prompt.cancel":
+                    result = {"status": "terminal", "outcome": "cancelled"}
+                elif method == "prompt.steer_queued":
+                    STEERS[params["session_id"]].put_nowait(entry["text"])
+                    result = {"status": "queued"}
+                else:
+                    entry = {"id": entry["id"] + "e", "text": params["text"]}
+                    waiting.append(entry)
+                    result = {"status": "queued", "admission_id": entry["id"]}
+        elif method == "session.mutate" and params["operation"] == "compress":
+            STORE[params["session_id"]] = [{"role": "assistant", "content": "Ringkasan obrolan", "timestamp": 1}]
+            result = {"summary": {"headline": "compressed 40 -> 1 messages"}}
+        elif method == "session.mutate" and params["operation"] == "model":
+            pick = params["payload"]
+            if pick["model"] == "mahal" and pick.get("confirm") != "tok":
+                result = {"status": "confirmation_required", "confirm": "tok", "confirm_message": "Model ini mahal."}
+            else:
+                MODEL.update(model=pick["model"], provider=pick["provider"])
+                result = {"status": "ok", **MODEL}
+        elif method == "model.options":
+            result = {**MODEL, "providers": [
+                {"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"]},
+                {"name": "Anthropic", "slug": "anthropic", "models": [{"id": "claude-opus-5-6", "label": "Claude Opus 5.6"}, "mahal"]}]}
+        elif method == "config.get":
+            effort = EFFORT.get(params.get("session_id"))
+            result = {"value": effort or "medium", "explicit": bool(effort), "global": "medium"}
+        elif method == "config.set":
+            EFFORT[params["session_id"]] = params["value"]
+            result = {"value": params["value"]}
+        elif method == "slash.exec":
+            assert set(params) == {"session_id", "command"}
+            result = {"output": f"ran {params['command']}"}
         await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "result": result})
     return ws
+
+
+async def inventory(_):
+    return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"]}]})
 
 
 async def log(_):
@@ -186,5 +297,6 @@ app.router.add_post("/auth/password-login", login)
 app.router.add_post("/api/auth/ws-ticket", ticket)
 app.router.add_get("/api/sessions/{id}/messages", messages)
 app.router.add_get("/api/ws", socket)
+app.router.add_get("/api/model/options", inventory)
 app.router.add_get("/log", log)
 web.run_app(app, host="127.0.0.1", port=PORT, print=None)

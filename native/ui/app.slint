@@ -19,6 +19,14 @@ export struct SessionItem { id: string, title: string, detail: string, active: b
 
 export struct Choice { label: string, selected: bool }
 
+export struct FileChip { name: string, picture: image, has-picture: bool }
+
+export struct QueueItem { id: string, text: string, note: string, failed: bool, busy: bool }
+
+export struct ModelRow { index: int, label: string, provider: string, current: bool, favorite: bool }
+
+export struct SlashItem { command: string, detail: string }
+
 export global Theme {
     in-out property <bool> dark: true;
     in-out property <bool> has-background: false;
@@ -69,6 +77,53 @@ component Chip inherits Rectangle {
     }
 }
 
+component IconButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <color> ink: Theme.muted;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { touch.clicked(); }
+    Text { text: root.text; color: root.ink; font-size: 15px; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One line of a menu: a title, an optional detail and a mark for the current one.
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> current;
+    in property <bool> highlighted;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: detail != "" ? 44px : 34px;
+    border-radius: 9px;
+    opacity: enabled ? 1 : 0.45;
+    background: highlighted || current ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: root.text; color: root.danger ? Theme.danger : Theme.ink; font-size: 13.5px; overflow: elide; }
+            if root.detail != "": Text { text: root.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+        if root.current: Text { text: "✓"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component Rich inherits StyledText {
     default-color: Theme.ink;
     default-font-size: 14.5px;
@@ -82,6 +137,8 @@ component MessageRow inherits Rectangle {
     callback open-link(string);
     callback open-artifact(string, string);
     callback load-earlier;
+    callback reply(string, string);
+    callback retry(string);
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> column: min(root.width - 40px, 820px);
@@ -235,7 +292,10 @@ component MessageRow inherits Rectangle {
         if root.entry.kind == RowKind.error: Text { text: root.entry.text; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
         if root.entry.kind == RowKind.copy: HorizontalLayout {
             alignment: start;
+            spacing: 6px;
             Chip { text: "Copy reply"; height: 24px; clicked => { root.copy(root.entry.text); } }
+            Chip { text: "Reply"; height: 24px; clicked => { root.reply(root.entry.label, root.entry.text); } }
+            Chip { text: "Regenerate"; height: 24px; clicked => { root.retry(root.entry.label); } }
         }
         if root.entry.kind == RowKind.earlier: HorizontalLayout {
             alignment: center;
@@ -362,6 +422,35 @@ export component AppWindow inherits Window {
     in property <[Choice]> prompt-choices;
     in property <bool> prompt-multi;
     in-out property <string> prompt-text;
+    in property <bool> prompt-secret;
+    in property <bool> prompt-login;
+    in-out property <string> prompt-secret-text;
+
+    in property <[FileChip]> files;
+    in property <bool> drop-active;
+    in property <[QueueItem]> queue;
+    private property <bool> queue-open;
+    in-out property <string> editing-id;
+    in-out property <string> editing-text;
+    in property <string> steer-note;
+    in property <bool> compress-visible;
+    in property <bool> compress-running;
+    in property <bool> compress-failed;
+    in property <string> compress-text;
+    in property <string> reply-label;
+    in property <[SlashItem]> slash;
+    in-out property <int> slash-index;
+    // Which menu is open: "", "model", "reasoning" or "send".
+    in-out property <string> menu;
+    in property <[string]> providers;
+    in-out property <int> provider-index;
+    in-out property <string> model-search;
+    in property <[ModelRow]> models;
+    in property <bool> models-loaded;
+    in property <string> model-confirm;
+    in property <string> reasoning;
+    in property <string> reasoning-label;
+    private property <bool> has-draft: composer.text != "" || root.files.length > 0;
 
     in-out property <bool> software-renderer;
     in property <string> renderer;
@@ -390,6 +479,27 @@ export component AppWindow inherits Window {
     callback prompt-choose(int);
     callback prompt-submit(string);
     callback clear-notice;
+    callback attach;
+    callback paste() -> bool;
+    callback remove-file(int);
+    callback clear-reply;
+    callback reply(string, string);
+    callback retry(string);
+    callback draft-changed;
+    callback history(bool);
+    callback slash-pick(int);
+    // How a message goes out while Hermes is busy.
+    callback send-as(string);
+    callback queue-action(string, string);
+    callback queue-save(string, string);
+    callback compress;
+    callback open-models;
+    callback models-changed;
+    callback pick-model(int);
+    callback favorite-model(int);
+    callback confirm-model(bool);
+    callback pick-reasoning(string);
+    callback prompt-secret-submit(bool);
     callback pick-background;
     callback clear-background;
     callback settings-changed;
@@ -422,9 +532,22 @@ export component AppWindow inherits Window {
         }
     }
     function submit() {
-        if root.online && !root.streaming && composer.text != "" {
-            root.send(composer.text);
+        if root.online && root.has-draft {
+            // While Hermes works, only commands and answers go straight out.
+            if root.streaming && !composer.text.starts-with("/") && !root.prompt-visible {
+                root.menu = root.menu == "send" ? "" : "send";
+            } else {
+                root.send(composer.text);
+            }
         }
+    }
+    function send-with(how: string) {
+        root.menu = "";
+        root.send-as(how);
+    }
+    public function focus-composer() {
+        composer.focus();
+        composer.set-selection-offsets(100000000, 100000000);
     }
 
     settle := Timer {
@@ -506,7 +629,18 @@ export component AppWindow inherits Window {
                     padding-right: 20px;
                     spacing: 12px;
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
-                    Text { text: root.model; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    Chip {
+                        text: root.reasoning-label;
+                        height: 28px;
+                        clicked => { root.menu = root.menu == "reasoning" ? "" : "reasoning"; }
+                    }
+                    Chip {
+                        text: root.model != "" ? root.model : "Model";
+                        height: 28px;
+                        clicked => {
+                            if root.menu == "model" { root.menu = ""; } else { root.menu = "model"; root.open-models(); }
+                        }
+                    }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
 
@@ -549,6 +683,8 @@ export component AppWindow inherits Window {
                             open-link(link) => { root.open-link(link); }
                             open-artifact(kind, text) => { root.open-artifact(kind, text); }
                             load-earlier => { root.load-earlier(); }
+                            reply(id, text) => { root.reply(id, text); composer.focus(); }
+                            retry(id) => { root.retry(id); }
                         }
                     }
                     if root.rows.length == 0 && !root.loading: VerticalLayout {
@@ -567,6 +703,28 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if root.compress-visible: HorizontalLayout {
+                    padding: 14px;
+                    padding-bottom: 0px;
+                    Rectangle {
+                        background: Theme.solid;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: root.compress-failed ? Theme.danger : Theme.line;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 3px;
+                            Text { text: root.compress-running ? "Compressing chat" : root.compress-failed ? "Could not compress" : "Chat compressed"; color: Theme.ink; font-size: 13.5px; font-weight: 600; }
+                            Text { text: root.compress-text; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                        }
+                    }
+                }
+                if root.steer-note != "": HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 6px;
+                    Text { text: root.steer-note; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+                }
                 if root.streaming && !root.prompt-visible: HorizontalLayout {
                     padding-left: 24px;
                     padding-top: 4px;
@@ -606,7 +764,25 @@ export component AppWindow inherits Window {
                                 primary: choice.selected;
                                 clicked => { root.prompt-choose(index); }
                             }
-                            if !root.prompt-approval: HorizontalLayout {
+                            if root.prompt-login: LineEdit { placeholder-text: "Email, phone, or username"; text <=> root.prompt-text; }
+                            if root.prompt-secret: LineEdit {
+                                placeholder-text: root.prompt-login ? "Password" : "Type it here";
+                                input-type: InputType.password;
+                                text <=> root.prompt-secret-text;
+                                accepted => { root.prompt-secret-submit(true); }
+                            }
+                            if root.prompt-secret: HorizontalLayout {
+                                spacing: 8px;
+                                Chip { text: "Skip"; clicked => { root.prompt-secret-submit(false); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                Chip {
+                                    text: root.prompt-login ? "Save login" : "Send";
+                                    primary: true;
+                                    enabled: root.prompt-secret-text != "" && (!root.prompt-login || root.prompt-text != "");
+                                    clicked => { root.prompt-secret-submit(true); }
+                                }
+                            }
+                            if !root.prompt-approval && !root.prompt-secret: HorizontalLayout {
                                 spacing: 8px;
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "Or type your own answer"; text <=> root.prompt-text; accepted(text) => { root.prompt-submit(text); } }
                                 Chip { text: "Answer"; primary: true; height: 32px; clicked => { root.prompt-submit(root.prompt-text); } }
@@ -615,17 +791,135 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                HorizontalLayout {
+                if root.queue.length > 0: VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Chip {
+                            text: root.queue.length + " queued " + (root.queue-open ? "⌄" : "⌃");
+                            height: 26px;
+                            clicked => { root.queue-open = !root.queue-open; }
+                        }
+                        if root.queue-open && !root.streaming: Chip { text: "Resume queue"; height: 26px; clicked => { root.queue-action("resume", ""); } }
+                    }
+                    if root.queue-open: Rectangle {
+                        background: Theme.solid;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        VerticalLayout {
+                            padding: 6px;
+                            for item in root.queue: HorizontalLayout {
+                                padding-left: 8px;
+                                spacing: 4px;
+                                if root.editing-id != item.id: VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: item.text; color: Theme.ink; font-size: 13.5px; overflow: elide; min-width: 0px; }
+                                    if item.note != "": Text { text: item.note; color: item.failed ? Theme.danger : Theme.muted; font-size: 11.5px; overflow: elide; }
+                                }
+                                if root.editing-id == item.id: LineEdit {
+                                    horizontal-stretch: 1;
+                                    text <=> root.editing-text;
+                                    accepted => { root.queue-save(item.id, root.editing-text); }
+                                }
+                                if root.editing-id == item.id: Chip { text: "Save"; primary: true; clicked => { root.queue-save(item.id, root.editing-text); } }
+                                if root.editing-id == item.id: Chip { text: "Cancel"; clicked => { root.editing-id = ""; } }
+                                if root.editing-id != item.id && !item.failed && !item.busy: IconButton { text: "↑"; label: "Send now"; clicked => { root.queue-action("now", item.id); } }
+                                if root.editing-id != item.id && !item.failed && !item.busy: IconButton {
+                                    text: "✎";
+                                    label: "Edit queued message";
+                                    clicked => { root.editing-text = item.text; root.editing-id = item.id; }
+                                }
+                                if root.editing-id != item.id && !item.busy: IconButton { text: "×"; label: "Remove queued message"; ink: Theme.danger; clicked => { root.queue-action("remove", item.id); } }
+                            }
+                        }
+                    }
+                }
+
+                if root.files.length > 0 || root.reply-label != "": VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 10px;
+                    spacing: 6px;
+                    if root.reply-label != "": HorizontalLayout {
+                        spacing: 6px;
+                        Text { horizontal-stretch: 1; min-width: 0px; text: "↳ " + root.reply-label; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; }
+                        IconButton { text: "×"; label: "Clear quoted reply"; clicked => { root.clear-reply(); } }
+                    }
+                    if root.files.length > 0: files-strip := Flickable {
+                        height: 56px;
+                        content-width: max(self.width, files-row.preferred-width);
+                        files-row := HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            for file[index] in root.files: Rectangle {
+                                height: 56px;
+                                background: Theme.solid;
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                clip: true;
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 6px;
+                                    if file.has-picture: Rectangle {
+                                        width: 48px;
+                                        border-radius: 9px;
+                                        clip: true;
+                                        Image { width: 100%; height: 100%; source: file.picture; image-fit: cover; }
+                                    }
+                                    Text { max-width: 180px; text: file.name; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton { text: "×"; label: "Remove " + file.name; clicked => { root.remove-file(index); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.slash.length > 0 && composer.has-focus: HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    Rectangle {
+                        background: Theme.solid;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        VerticalLayout {
+                            padding: 6px;
+                            for item[index] in root.slash: MenuRow {
+                                text: item.command;
+                                detail: item.detail;
+                                highlighted: index == root.slash-index;
+                                clicked => { root.slash-pick(index); }
+                            }
+                        }
+                    }
+                }
+
+                composer-area := HorizontalLayout {
                     padding: 14px;
                     Rectangle {
                         background: Theme.solid;
                         border-radius: 20px;
-                        border-width: 1px;
-                        border-color: composer.has-focus ? Theme.accent : Theme.line;
+                        border-width: root.drop-active ? 2px : 1px;
+                        border-color: composer.has-focus || root.drop-active ? Theme.accent : Theme.line;
                         HorizontalLayout {
                             padding: 8px;
-                            padding-left: 16px;
+                            padding-left: 8px;
                             spacing: 10px;
+                            VerticalLayout {
+                                alignment: end;
+                                IconButton { height: 30px; text: "+"; label: "Attach files"; clicked => { root.attach(); } }
+                            }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
@@ -652,9 +946,41 @@ export component AppWindow inherits Window {
                                                 field.content-y = field.height - position.y - 22px;
                                             }
                                         }
+                                        edited => { root.draft-changed(); }
                                         key-pressed(event) => {
+                                            if root.slash.length > 0 {
+                                                if event.text == Key.DownArrow {
+                                                    root.slash-index = mod(root.slash-index + 1, root.slash.length);
+                                                    return accept;
+                                                }
+                                                if event.text == Key.UpArrow {
+                                                    root.slash-index = mod(root.slash-index + root.slash.length - 1, root.slash.length);
+                                                    return accept;
+                                                }
+                                                if event.text == Key.Tab || (event.text == Key.Return && !event.modifiers.shift) {
+                                                    root.slash-pick(root.slash-index);
+                                                    return accept;
+                                                }
+                                            }
+                                            if event.text == Key.Escape {
+                                                root.menu = "";
+                                                root.slash-pick(-1);
+                                                return accept;
+                                            }
+                                            if event.modifiers.shift && !event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                                                root.history(event.text == Key.UpArrow);
+                                                return accept;
+                                            }
+                                            // Files and pictures on the clipboard become attachments.
+                                            if event.modifiers.control && (event.text == "v" || event.text == "V") && root.paste() {
+                                                return accept;
+                                            }
                                             if event.text == Key.Return && !event.modifiers.shift {
-                                                root.submit();
+                                                if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.prompt-visible {
+                                                    root.send-with(event.modifiers.control ? "steer" : "queue");
+                                                } else {
+                                                    root.submit();
+                                                }
                                                 return accept;
                                             }
                                             return reject;
@@ -674,15 +1000,129 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 alignment: end;
                                 Chip {
-                                    text: root.streaming ? "Stop" : "Send";
+                                    text: root.streaming && !root.has-draft ? "Stop" : "Send";
                                     primary: true;
                                     enabled: root.online;
-                                    clicked => { if root.streaming { root.stop(); } else { root.submit(); } }
+                                    clicked => { if root.streaming && !root.has-draft { root.stop(); } else { root.submit(); } }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if root.menu != "": TouchArea { clicked => { root.menu = ""; } }
+
+    if root.menu == "send": Rectangle {
+        x: root.width - self.width - 14px;
+        y: root.height - composer-area.height - self.height + 6px;
+        width: 250px;
+        height: send-rows.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        send-rows := VerticalLayout {
+            padding: 6px;
+            MenuRow { text: "Stop current task"; danger: true; clicked => { root.menu = ""; root.stop(); } }
+            MenuRow { text: "Interrupt & send now"; clicked => { root.send-with("interrupt"); } }
+            Rectangle { height: 1px; background: Theme.line; }
+            MenuRow { text: "Steer current task"; enabled: root.files.length == 0; clicked => { root.send-with("steer"); } }
+            MenuRow { text: "Redirect current task"; enabled: root.files.length == 0; clicked => { root.send-with("redirect"); } }
+            MenuRow { text: "Queue for next turn"; clicked => { root.send-with("queue"); } }
+        }
+    }
+
+    if root.menu == "reasoning": Rectangle {
+        x: root.width - self.width - 16px;
+        y: 48px;
+        width: 220px;
+        height: reasoning-rows.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        reasoning-rows := VerticalLayout {
+            padding: 6px;
+            for level in [
+                { id: "none", label: "Off" }, { id: "minimal", label: "Minimal" }, { id: "low", label: "Low" },
+                { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "X-High" },
+                { id: "max", label: "Max" }, { id: "ultra", label: "Ultra" },
+            ]: MenuRow {
+                text: level.label;
+                current: root.reasoning == level.id;
+                clicked => { root.menu = ""; root.pick-reasoning(level.id); }
+            }
+            MenuRow { text: "Reset"; detail: "Back to the profile default"; clicked => { root.menu = ""; root.pick-reasoning("reset"); } }
+        }
+    }
+
+    if root.menu == "model": Rectangle {
+        x: root.width - self.width - 16px;
+        y: 48px;
+        width: 360px;
+        height: min(520px, root.height - 70px);
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            if root.model-confirm != "": Text { text: root.model-confirm; color: Theme.ink; font-size: 13.5px; wrap: word-wrap; }
+            if root.model-confirm != "": HorizontalLayout {
+                spacing: 8px;
+                Chip { text: "Cancel"; clicked => { root.menu = ""; root.confirm-model(false); } }
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: "Switch anyway"; primary: true; clicked => { root.menu = ""; root.confirm-model(true); } }
+            }
+            if root.model-confirm == "": LineEdit {
+                placeholder-text: "Search models";
+                text <=> root.model-search;
+                edited => { root.models-changed(); }
+                init => { self.focus(); }
+            }
+            if root.model-confirm == "": ComboBox {
+                model: root.providers;
+                current-index <=> root.provider-index;
+                selected => { root.models-changed(); }
+            }
+            if root.model-confirm == "" && root.models.length > 0: ListView {
+                vertical-stretch: 1;
+                for entry in root.models: Rectangle {
+                    height: 46px;
+                    HorizontalLayout {
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                text: entry.favorite ? "★" : "☆";
+                                label: entry.favorite ? "Remove from favorites" : "Add to favorites";
+                                ink: entry.favorite ? Theme.accent : Theme.muted;
+                                clicked => { root.favorite-model(entry.index); }
+                            }
+                        }
+                        MenuRow {
+                            horizontal-stretch: 1;
+                            text: entry.label;
+                            detail: entry.provider;
+                            current: entry.current;
+                            clicked => { root.pick-model(entry.index); }
+                        }
+                    }
+                }
+            }
+            if root.model-confirm == "" && root.models.length == 0: Text {
+                vertical-stretch: 1;
+                text: root.models-loaded ? "No models here." : "Loading models…";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }

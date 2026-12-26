@@ -9,6 +9,7 @@ use std::{
 use icyteru_native::{
     client::{self, Command, Phase, View},
     gateway::Credentials,
+    ops::{Attachment, Draft},
     transcript::Role,
 };
 use tokio::sync::{mpsc, watch};
@@ -47,15 +48,15 @@ fn last(view: &View) -> &str {
     view.messages.last().map(|m| m.text.as_str()).unwrap_or("")
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_whole_session_works() {
+/// Start the mock and a client; `None` when no Python is configured.
+async fn start() -> Option<(Mock, Harness, impl Fn(&str) -> Credentials)> {
     let Ok(python) = std::env::var("ICYTERU_MOCK") else {
         eprintln!("skipped: set ICYTERU_MOCK to a Python with aiohttp");
-        return;
+        return None;
     };
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mock_gateway.py");
-    let _mock = Mock(Process::new(python).arg(script).arg(port.to_string()).spawn().unwrap());
+    let mock = Mock(Process::new(python).arg(script).arg(port.to_string()).spawn().unwrap());
     for _ in 0..100 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
             break;
@@ -68,13 +69,23 @@ async fn a_whole_session_works() {
     tokio::spawn(client::run(receiver, move |view| {
         let _ = view_tx.send(view);
     }));
-    let mut app = Harness { commands, views };
-    let creds = |password: &str| Credentials {
+    let app = Harness { commands, views };
+    let creds = move |password: &str| Credentials {
         url: format!("http://127.0.0.1:{port}"),
         username: "demo".into(),
         password: password.into(),
         token: String::new(),
     };
+    Some((mock, app, creds))
+}
+
+fn users<'a>(view: &'a View, text: &str) -> usize {
+    view.messages.iter().filter(|m| m.role == Role::User && m.text == text).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_session_works() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
 
     app.send(Command::Connect { creds: creds("wrong"), profile: String::new() });
     app.until("refused login", |v| v.phase == Phase::SignedOut && v.notice.contains("refused")).await;
@@ -125,4 +136,114 @@ async fn a_whole_session_works() {
     app.until("other profile", |v| v.profile == "rin" && v.active.is_empty() && v.sessions.is_empty()).await;
     app.send(Command::Disconnect);
     app.until("signed out", |v| v.phase == Phase::SignedOut && v.profiles.is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn composing_never_loses_or_repeats_a_message() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+
+    // Offline: the draft comes back.
+    app.send(Command::Send("terlalu cepat".into()));
+    let view = app.until("returned draft", |v| v.restore.is_some()).await;
+    assert_eq!(view.restore.unwrap().1.text, "terlalu cepat");
+
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready && v.global_reasoning == "medium").await;
+
+    // Attachments, in a chat that does not exist yet.
+    let file = |name: &str, mime: &str| Attachment {
+        name: name.into(),
+        mime: mime.into(),
+        bytes: std::sync::Arc::new(b"isi".to_vec()),
+    };
+    let files = vec![file("a.png", "image/png"), file("b.txt", "text/plain")];
+    app.send(Command::Send(Draft { text: "lihat ini".into(), files, reply: None }));
+    let view = app.until("reply", |v| !v.streaming && last(v).contains("Kartu demo")).await;
+    assert_eq!(view.messages[0].text, "[attachment: a.png]\n[attachment: b.txt]\nlihat ini");
+
+    // Queue, edit, remove, then steer a queued one into the running turn.
+    app.send(Command::Send("slow".into()));
+    app.until("busy", |v| v.streaming && v.messages.last().is_some_and(|m| !m.tools.is_empty())).await;
+    for text in ["satu", "dua", "tiga"] {
+        app.send(Command::Queue(text.into()));
+        app.until("queued", |v| v.queued.iter().any(|q| q.text == text)).await;
+    }
+    let id = |v: &View, text: &str| v.queued.iter().find(|q| q.text == text).unwrap().id.clone();
+    let view = app.until("three", |v| v.queued.len() == 3).await;
+    app.send(Command::RemoveQueued(id(&view, "satu")));
+    app.send(Command::EditQueued(id(&view, "dua"), "dua baru".into()));
+    let view = app.until("edited", |v| v.queued.len() == 2 && v.queued[1].text == "dua baru").await;
+    app.send(Command::SendQueuedNow(id(&view, "tiga")));
+    app.until("steered from the queue", |v| v.messages.iter().any(|m| m.text == "Diarahkan: tiga")).await;
+    let view = app
+        .until("queue drained", |v| v.queued.is_empty() && !v.streaming && last(v).contains("Kartu demo"))
+        .await;
+    assert!(!view.messages.iter().any(|m| m.text == "satu"));
+
+    // Steer a running turn; with none running the words become a new turn.
+    app.send(Command::Send("slow".into()));
+    app.until("busy again", |v| {
+        v.streaming && v.messages.last().is_some_and(|m| m.tools.iter().any(|t| t.running))
+    })
+    .await;
+    app.send(Command::Send("/steer belok kiri".into()));
+    app.until("steered", |v| !v.streaming && last(v) == "Diarahkan: belok kiri").await;
+    app.send(Command::Steer("sudah selesai".into()));
+    let view = app.until("sent instead", |v| !v.streaming && last(v).contains("Kartu demo")).await;
+    assert_eq!(users(&view, "sudah selesai"), 1);
+
+    // Replace the running turn.
+    app.send(Command::Send("slow".into()));
+    app.until("busy once more", |v| {
+        v.streaming && v.messages.last().is_some_and(|m| m.tools.iter().any(|t| t.running))
+    })
+    .await;
+    app.send(Command::InterruptAndSend("clarify".into()));
+    app.until("question", |v| v.prompt.is_some()).await;
+    // Typing under a question answers it.
+    app.send(Command::Send("Kamboja".into()));
+    app.until("typed answer", |v| !v.streaming && last(v).contains(r#""q1": "Kamboja""#)).await;
+
+    // The socket dies before the prompt is confirmed: sent again, run once.
+    app.send(Command::Send("lose".into()));
+    app.until("lost", |v| v.phase == Phase::Reconnecting).await;
+    let view = app.until("sent after reconnecting", |v| !v.streaming && last(v).contains("Kartu demo")).await;
+    assert!(!view.messages.iter().any(|m| m.text.contains("dobel")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_controls_work() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready && !v.sessions.is_empty()).await;
+    app.send(Command::Open("short".into()));
+    app.until("history", |v| v.active == "short" && !v.messages.is_empty() && !v.global_reasoning.is_empty())
+        .await;
+
+    app.send(Command::LoadModels);
+    let view = app.until("models", |v| v.models.len() == 4).await;
+    let current: Vec<_> = view.models.iter().filter(|m| m.is_current(&view.model, &view.provider)).collect();
+    assert_eq!(current.len(), 1);
+    app.send(Command::SetReasoning("high".into()));
+    app.until("effort", |v| v.reasoning == "high").await;
+    app.send(Command::SetModel { model: "mahal".into(), provider: "anthropic".into() });
+    let view = app.until("guard", |v| v.model_confirm == "Model ini mahal.").await;
+    assert_ne!(view.model, "mahal");
+    app.send(Command::ConfirmModel(true));
+    let view = app.until("switched", |v| v.model == "mahal" && v.provider == "anthropic").await;
+    assert_eq!(view.reasoning, "high");
+
+    app.send(Command::Send("/status now".into()));
+    app.until("command output", |v| v.notice == "ran status now").await;
+    app.send(Command::Send("vault".into()));
+    let view = app.until("login card", |v| v.prompt.is_some()).await;
+    assert_eq!(view.prompt.unwrap().kind, client::PromptKind::Login);
+    app.send(Command::Answer(vec!["megumi".into(), "rahasia".into()]));
+    app.until("saved", |v| !v.streaming && last(v) == "Tersimpan: megumi (7 huruf)").await;
+
+    app.send(Command::Send("/compress".into()));
+    app.until("compressing", |v| v.compress.is_some()).await;
+    let view = app.until("compressed", |v| last(v) == "Ringkasan obrolan").await;
+    assert_eq!(view.messages.len(), 1);
+    assert_eq!(view.compress.unwrap().message, "compressed 40 -> 1 messages");
 }

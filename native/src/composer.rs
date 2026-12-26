@@ -1,0 +1,481 @@
+//! The composer: draft, attachments, prompt history, slash menu and model menu.
+
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+
+use slint::{ComponentHandle, Model, SharedString, VecModel};
+use tokio::sync::mpsc;
+
+use crate::{
+    app::State,
+    client::{Command, QueueState, View},
+    ops::{self, Attachment, Draft, ModelChoice, ReplyTo},
+    transcript::Role,
+    ui::{AppWindow, FileChip, ModelRow, QueueItem, SlashItem},
+};
+
+const COMMANDS: [(&str, &str); 6] = [
+    ("/compress", "Summarize older turns to free context window"),
+    ("/status", "Show gateway and session status"),
+    ("/model", "Inspect or switch the active model"),
+    ("/reasoning", "Inspect or change reasoning effort"),
+    ("/goal", "Set, check or clear this chat goal"),
+    ("/help", "Show available Hermes commands"),
+];
+
+#[derive(Default)]
+pub struct Composer {
+    pub files: Vec<Attachment>,
+    pub reply: Option<ReplyTo>,
+    /// Position in the prompt history, and the draft it was entered from.
+    recalled: Option<usize>,
+    stash: String,
+    restored: u64,
+}
+
+type Shared = Rc<RefCell<State>>;
+type Commands = mpsc::UnboundedSender<Command>;
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> slint::ModelRc<T> {
+    Rc::new(VecModel::from(items)).into()
+}
+
+fn paint_files(window: &AppWindow, files: &[Attachment]) {
+    let chips = files.iter().map(|file| {
+        // Chips show a 48 px thumbnail; the full picture is never kept decoded.
+        let picture =
+            file.is_image().then(|| image::load_from_memory(&file.bytes).ok()).flatten().map(|image| {
+                let image = image.thumbnail(128, 128).into_rgba8();
+                let pixels =
+                    slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height());
+                slint::Image::from_rgba8(pixels)
+            });
+        FileChip {
+            name: file.name.as_str().into(),
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+        }
+    });
+    window.set_files(model(chips.collect()));
+}
+
+fn paint_reply(window: &AppWindow, reply: &Option<ReplyTo>) {
+    let label = reply.as_ref().map(|reply| format!("Replying to: {}", reply.excerpt)).unwrap_or_default();
+    window.set_reply_label(label.into());
+}
+
+/// Files read on another thread come back through a hook, because the state
+/// lives on the UI thread.
+fn receive_files(window: &AppWindow, state: &Shared) {
+    let (weak, state) = (window.as_weak(), state.clone());
+    let add: AddFiles = Box::new(move |files, error| {
+        let Some(window) = weak.upgrade() else { return };
+        if !files.is_empty() {
+            let mut state = state.borrow_mut();
+            state.composer.files.extend(files);
+            paint_files(&window, &state.composer.files);
+            window.invoke_focus_composer();
+        }
+        if let Some(error) = error {
+            window.set_notice(error.into());
+        }
+    });
+    ADD.with(|hook| *hook.borrow_mut() = Some(add));
+}
+
+type AddFiles = Box<dyn Fn(Vec<Attachment>, Option<String>)>;
+
+thread_local!(static ADD: RefCell<Option<AddFiles>> = const { RefCell::new(None) });
+
+/// Read files off the UI thread, then add them to the draft.
+pub fn add_paths(window: &AppWindow, paths: Vec<PathBuf>) {
+    let weak = window.as_weak();
+    std::thread::spawn(move || {
+        let mut files = Vec::new();
+        let mut error = None;
+        for path in paths {
+            match ops::read_file(&path) {
+                Ok(file) => files.push(file),
+                Err(reason) => error = Some(reason),
+            }
+        }
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            ADD.with(|add| {
+                if let Some(add) = add.borrow().as_ref() {
+                    add(files, error);
+                }
+            });
+        });
+    });
+}
+
+/// Take files or a picture from the clipboard; false leaves the paste to the text field.
+fn paste(window: &AppWindow, state: &Shared) -> bool {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
+    if let Ok(paths) = clipboard.get().file_list()
+        && !paths.is_empty()
+    {
+        add_paths(window, paths);
+        return true;
+    }
+    // Programs often offer text together with a rendering of it; prefer the text.
+    if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
+        return false;
+    }
+    let Ok(picture) = clipboard.get_image() else { return false };
+    let (width, height) = (picture.width as u32, picture.height as u32);
+    let Some(picture) = image::RgbaImage::from_raw(width, height, picture.bytes.into_owned()) else {
+        return false;
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if picture.write_to(&mut bytes, image::ImageFormat::Png).is_err() {
+        return false;
+    }
+    let count = state.borrow().composer.files.len() + 1;
+    let file = Attachment {
+        name: format!("pasted-{count}.png"),
+        mime: "image/png".into(),
+        bytes: Arc::new(bytes.into_inner()),
+    };
+    let mut state = state.borrow_mut();
+    state.composer.files.push(ops::compress_image(file));
+    paint_files(window, &state.composer.files);
+    true
+}
+
+/// Empty the composer into a draft.
+fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
+    let mut state = state.borrow_mut();
+    let draft = Draft {
+        text: text.to_string(),
+        files: std::mem::take(&mut state.composer.files),
+        reply: state.composer.reply.take(),
+    };
+    state.composer.recalled = None;
+    state.settings.remember_prompt(text);
+    let _ = state.settings.save();
+    window.set_draft("".into());
+    window.set_slash(model(vec![]));
+    paint_files(window, &[]);
+    paint_reply(window, &None);
+    draft
+}
+
+fn paint_slash(window: &AppWindow) {
+    let draft = window.get_draft();
+    let query =
+        draft.strip_prefix('/').filter(|q| q.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)));
+    let items = match query.map(str::to_lowercase) {
+        Some(query) => COMMANDS
+            .iter()
+            .filter(|(name, detail)| name[1..].starts_with(&query) || detail.to_lowercase().contains(&query))
+            .map(|(name, detail)| SlashItem { command: (*name).into(), detail: (*detail).into() })
+            .collect(),
+        None => vec![],
+    };
+    window.set_slash_index(0);
+    window.set_slash(model(items));
+}
+
+fn favorite_key(choice: &ModelChoice) -> String {
+    format!("{}:{}", choice.provider_id, choice.id)
+}
+
+fn paint_models(window: &AppWindow, state: &State) {
+    let models = &state.view.models;
+    let mut providers: Vec<&str> = Vec::new();
+    for choice in models.iter() {
+        if !providers.contains(&choice.provider.as_str()) {
+            providers.push(&choice.provider);
+        }
+    }
+    let labels: Vec<SharedString> =
+        ["All providers", "★ Favorites"].iter().chain(providers.iter()).map(|p| (*p).into()).collect();
+    if window.get_providers().iter().ne(labels.iter().cloned()) {
+        window.set_providers(model(labels));
+        window.set_provider_index(0);
+    }
+    let picked = window.get_provider_index();
+    let needle = window.get_model_search().trim().to_lowercase();
+    let rows = models.iter().enumerate().filter_map(|(index, choice)| {
+        let favorite = state.settings.favorites.contains(&favorite_key(choice));
+        let shown = match picked {
+            ..=0 => true,
+            1 => favorite,
+            index => providers.get(index as usize - 2) == Some(&choice.provider.as_str()),
+        };
+        let text = format!("{} {} {}", choice.label, choice.provider, choice.id).to_lowercase();
+        (shown && text.contains(&needle)).then(|| ModelRow {
+            index: index as i32,
+            label: choice.label.as_str().into(),
+            provider: choice.provider.as_str().into(),
+            current: choice.is_current(&state.view.model, &state.view.provider),
+            favorite,
+        })
+    });
+    window.set_models(model(rows.collect()));
+}
+
+fn effort_label(level: &str) -> &str {
+    match level {
+        "none" => "Off",
+        "minimal" => "Min",
+        "low" => "Low",
+        "" | "medium" => "Med",
+        "high" => "High",
+        "xhigh" => "XHigh",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        other => other,
+    }
+}
+
+pub fn compress_text(view: &View) -> String {
+    match &view.compress {
+        Some(c) if c.running => format!("{} {}s", c.message, c.started.elapsed().as_secs()),
+        Some(c) => c.message.clone(),
+        None => String::new(),
+    }
+}
+
+pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
+    let view = state.view.clone();
+    if let Some((number, draft)) = &view.restore
+        && *number > state.composer.restored
+    {
+        state.composer.restored = *number;
+        // Never overwrite what was typed since.
+        let typed = window.get_draft();
+        let text =
+            if typed.trim().is_empty() { draft.text.clone() } else { format!("{}\n{typed}", draft.text) };
+        window.set_draft(text.as_str().into());
+        state.composer.files.splice(0..0, draft.files.iter().cloned());
+        state.composer.reply = state.composer.reply.take().or(draft.reply.clone());
+        paint_files(window, &state.composer.files);
+        paint_reply(window, &state.composer.reply);
+    }
+    if view.queued != previous.queued {
+        let items = view.queued.iter().map(|entry| {
+            let parts = [entry.text.clone()].into_iter().chain(entry.files.iter().cloned());
+            QueueItem {
+                id: entry.id.as_str().into(),
+                text: parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ").into(),
+                note: match entry.state {
+                    QueueState::Queued => "",
+                    QueueState::Unknown => "Gateway status unknown",
+                    QueueState::Failed => "Hermes could not run this message.",
+                }
+                .into(),
+                failed: entry.state == QueueState::Failed,
+                busy: entry.state == QueueState::Unknown,
+            }
+        });
+        window.set_queue(model(items.collect()));
+        let editing = window.get_editing_id();
+        if !view.queued.iter().any(|entry| entry.id == editing.as_str()) {
+            window.set_editing_id("".into());
+        }
+    }
+    window.set_steer_note(view.steer.as_ref().map(|(note, _)| note.as_str()).unwrap_or("").into());
+    let compress = view.compress.as_ref().filter(|c| c.session == view.active);
+    window.set_compress_visible(compress.is_some());
+    window.set_compress_running(compress.is_some_and(|c| c.running));
+    window.set_compress_failed(compress.is_some_and(|c| c.failed));
+    window.set_compress_text(compress_text(&view).into());
+
+    let effort = if view.reasoning.is_empty() { &view.global_reasoning } else { &view.reasoning };
+    window.set_reasoning(if effort.is_empty() { "medium" } else { effort }.into());
+    window.set_reasoning_label(effort_label(effort).into());
+    window.set_model_confirm(view.model_confirm.as_str().into());
+    if !view.model_confirm.is_empty() && previous.model_confirm.is_empty() {
+        window.set_menu("model".into());
+    }
+    let changed = !Arc::ptr_eq(&view.models, &previous.models)
+        || view.model != previous.model
+        || view.provider != previous.provider;
+    if changed {
+        window.set_models_loaded(!view.models.is_empty());
+        paint_models(window, state);
+    }
+}
+
+pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_send(move |text| {
+        let window = weak.unwrap();
+        let draft = take(&window, &shared, &text);
+        if !draft.is_empty() {
+            let _ = tx.send(Command::Send(draft));
+            window.invoke_jump_to_end();
+        }
+    });
+
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_send_as(move |how| {
+        let window = weak.unwrap();
+        let draft = take(&window, &shared, &window.get_draft());
+        if draft.is_empty() {
+            return;
+        }
+        // Steering carries only text; files can still go through the queue.
+        let _ = tx.send(match how.as_str() {
+            "interrupt" => Command::InterruptAndSend(draft),
+            "steer" if draft.files.is_empty() => Command::Steer(draft.text),
+            "redirect" if draft.files.is_empty() => Command::Redirect(draft.text),
+            _ => Command::Queue(draft),
+        });
+        window.invoke_focus_composer();
+    });
+
+    receive_files(window, state);
+    let weak = window.as_weak();
+    window.on_attach(move || {
+        if let Some(paths) = rfd::FileDialog::new().set_title("Attach files").pick_files() {
+            add_paths(&weak.unwrap(), paths);
+        }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_paste(move || paste(&weak.unwrap(), &shared));
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_remove_file(move |index| {
+        let mut state = shared.borrow_mut();
+        if (index as usize) < state.composer.files.len() {
+            state.composer.files.remove(index as usize);
+        }
+        paint_files(&weak.unwrap(), &state.composer.files);
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_reply(move |id, text| {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let excerpt: String = line.chars().take(280).collect();
+        let row_id = id.strip_prefix("row-").and_then(|id| id.parse().ok());
+        let mut state = shared.borrow_mut();
+        state.composer.reply = Some(ReplyTo { from_user: false, excerpt, row_id });
+        paint_reply(&weak.unwrap(), &state.composer.reply);
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_clear_reply(move || {
+        shared.borrow_mut().composer.reply = None;
+        paint_reply(&weak.unwrap(), &None);
+    });
+
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_retry(move |id| {
+        let state = shared.borrow();
+        if state.view.streaming {
+            return;
+        }
+        let messages = &state.view.messages;
+        let end = messages.iter().position(|m| m.id == id.as_str()).unwrap_or(messages.len());
+        let Some(prompt) = messages[..end].iter().rev().find(|m| m.role == Role::User) else { return };
+        // The files themselves are gone; only the words can be asked again.
+        let lines = prompt.text.lines().filter(|line| !line.starts_with("[attachment: "));
+        let text = lines.collect::<Vec<_>>().join("\n");
+        if text.trim().is_empty() {
+            weak.unwrap().set_notice("That message only had files. Attach them again to resend it.".into());
+            return;
+        }
+        let _ = tx.send(Command::Send(text.trim().into()));
+        weak.unwrap().invoke_jump_to_end();
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_draft_changed(move || {
+        shared.borrow_mut().composer.recalled = None;
+        paint_slash(&weak.unwrap());
+    });
+    let weak = window.as_weak();
+    let tx = commands.clone();
+    window.on_slash_pick(move |index| {
+        let window = weak.unwrap();
+        let picked = window.get_slash().row_data(index.max(0) as usize).filter(|_| index >= 0);
+        window.set_slash(model(vec![]));
+        match picked.map(|item| item.command) {
+            Some(command) if command == "/compress" => {
+                window.set_draft("".into());
+                let _ = tx.send(Command::Compress);
+            }
+            Some(command) => {
+                window.set_draft(format!("{command} ").into());
+                window.invoke_focus_composer();
+            }
+            None => {}
+        }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_history(move |older| {
+        let window = weak.unwrap();
+        let mut state = shared.borrow_mut();
+        let next = match (state.composer.recalled, older) {
+            (None, true) => Some(0),
+            (Some(index), true) => Some(index + 1),
+            (Some(index), false) => index.checked_sub(1),
+            (None, false) => return,
+        };
+        if next.is_some_and(|index| index >= state.settings.history.len()) {
+            return;
+        }
+        if state.composer.recalled.is_none() {
+            state.composer.stash = window.get_draft().into();
+        }
+        state.composer.recalled = next;
+        let text = match next {
+            Some(index) => state.settings.history[index].clone(),
+            None => std::mem::take(&mut state.composer.stash),
+        };
+        drop(state);
+        window.set_draft(text.into());
+        window.invoke_focus_composer();
+    });
+
+    let tx = commands.clone();
+    window.on_queue_action(move |action, id| {
+        let _ = tx.send(match action.as_str() {
+            "now" => Command::SendQueuedNow(id.into()),
+            "remove" => Command::RemoveQueued(id.into()),
+            _ => Command::ResumeQueue,
+        });
+    });
+    let (weak, tx) = (window.as_weak(), commands.clone());
+    window.on_queue_save(move |id, text| {
+        if !text.trim().is_empty() {
+            weak.unwrap().set_editing_id("".into());
+            let _ = tx.send(Command::EditQueued(id.into(), text.into()));
+        }
+    });
+
+    let (weak, tx) = (window.as_weak(), commands.clone());
+    window.on_open_models(move || {
+        weak.unwrap().set_model_search("".into());
+        let _ = tx.send(Command::LoadModels);
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_models_changed(move || paint_models(&weak.unwrap(), &shared.borrow()));
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_pick_model(move |index| {
+        let state = shared.borrow();
+        let Some(choice) = state.view.models.get(index as usize) else { return };
+        weak.unwrap().set_menu("".into());
+        let _ = tx.send(Command::SetModel { model: choice.id.clone(), provider: choice.provider_id.clone() });
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_favorite_model(move |index| {
+        let mut state = shared.borrow_mut();
+        let Some(key) = state.view.models.get(index as usize).map(favorite_key) else { return };
+        let favorites = &mut state.settings.favorites;
+        match favorites.iter().position(|f| *f == key) {
+            Some(at) => drop(favorites.remove(at)),
+            None => favorites.push(key),
+        }
+        let _ = state.settings.save();
+        paint_models(&weak.unwrap(), &state);
+    });
+    let tx = commands.clone();
+    window.on_confirm_model(move |yes| {
+        let _ = tx.send(Command::ConfirmModel(yes));
+    });
+    let tx = commands.clone();
+    window.on_pick_reasoning(move |level| {
+        let _ = tx.send(Command::SetReasoning(level.into()));
+    });
+}

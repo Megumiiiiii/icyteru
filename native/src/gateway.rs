@@ -38,6 +38,9 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
+/// The socket died before the answer came; the call may still have run.
+pub const LOST: &str = "The chat connection closed.";
+
 #[derive(Debug)]
 pub enum SocketEvent {
     Event { kind: String, session: String, generation: Option<i64>, payload: Value },
@@ -275,7 +278,7 @@ impl Conn {
         self.rpc_within(method, params, Duration::from_secs(120)).await
     }
 
-    async fn rpc_within(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
+    pub async fn rpc_within(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
         let id = format!("n{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
@@ -286,7 +289,7 @@ impl Conn {
         }
         match tokio::time::timeout(limit, rx).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("The chat connection closed.".into()),
+            Ok(Err(_)) => Err(LOST.into()),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
                 Err(format!("{method} timed out."))

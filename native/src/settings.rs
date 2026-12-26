@@ -20,6 +20,10 @@ pub struct Settings {
     pub dark: bool,
     pub background: String,
     pub glass: f32,
+    /// Sent prompts, newest first.
+    pub history: Vec<String>,
+    /// Favorite models as `provider:model`.
+    pub favorites: Vec<String>,
     /// GPU drivers keep tens of megabytes per process, so the CPU is the default.
     pub software_renderer: bool,
 }
@@ -31,6 +35,8 @@ impl Default for Settings {
             dark: true,
             background: String::new(),
             glass: 0.3,
+            history: vec![],
+            favorites: vec![],
             software_renderer: true,
         }
     }
@@ -44,6 +50,15 @@ fn path() -> Option<PathBuf> {
 }
 
 impl Settings {
+    pub fn remember_prompt(&mut self, text: &str) {
+        let text = text.trim();
+        if !text.is_empty() {
+            self.history.retain(|old| old != text);
+            self.history.insert(0, text.to_string());
+            self.history.truncate(100);
+        }
+    }
+
     pub fn load() -> Self {
         path()
             .and_then(|p| fs::read(p).ok())

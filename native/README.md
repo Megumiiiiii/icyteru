@@ -9,6 +9,8 @@ It installs beside the main app: own installer id, folder, settings
 
 - `src/gateway.rs` signs in and speaks JSON-RPC over the socket.
 - `src/client.rs` owns all state; late answers are dropped by epoch.
+- `src/ops.rs` holds one-shot gateway calls: submit, steer, compress, models.
+- `src/composer.rs` runs the draft, attachments, queue and model menu.
 - `src/transcript.rs` ports the event rules of `shared/protocol.ts`.
 - `src/markdown.rs`, `src/rows.rs` turn replies into recyclable list rows.
 - `ui/app.slint` is the interface.
@@ -19,5 +21,8 @@ ICYTERU_MOCK=python3 cargo test --test client  # full session, needs aiohttp
 cargo run --release                          # add --gpu to draw with OpenGL
 ```
 
-Not there yet: attachments, voice, model picker, vault and password prompts,
-steering a running turn, and in-app artifacts (they open in the browser).
+The aim is parity with the main app. Still missing from the daily chat: quoting
+a selection, the right-click menu, `@session` references, prompts pending in other
+sessions and the connection card. After that come rich chat content, the session
+panel, themes, Windows integration, the other screens, voice and pets, and the
+workspace panes.

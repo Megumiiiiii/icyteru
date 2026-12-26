@@ -6,24 +6,28 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
-    client::{self, Command, Phase, Profile, Prompt, Session, View},
+    client::{self, Command, Phase, Profile, Prompt, PromptKind, Session, View},
+    composer::{self, Composer},
     gateway::Credentials,
     rows::Rows,
     settings::{self, Settings},
     ui::{AppWindow, Choice, SessionItem, Theme},
 };
 
-struct State {
-    settings: Settings,
+pub struct State {
+    pub settings: Settings,
+    pub composer: Composer,
+    notice_timer: slint::Timer,
     rows: Rows,
     sessions: Rc<VecModel<SessionItem>>,
-    view: View,
+    pub view: View,
     prompt: Option<Arc<Prompt>>,
     answers: Vec<String>,
     selected: BTreeSet<usize>,
@@ -55,6 +59,8 @@ pub fn run() -> Result<(), String> {
 
     let state = Rc::new(RefCell::new(State {
         settings,
+        composer: Composer::default(),
+        notice_timer: slint::Timer::default(),
         rows: Rows::default(),
         sessions: Rc::new(VecModel::default()),
         view: View::default(),
@@ -64,7 +70,7 @@ pub fn run() -> Result<(), String> {
         unsaved: None,
     }));
     prepare(&window, &state);
-    watch_wheel(&window);
+    watch_window(&window);
     wire(&window, &state, &commands);
 
     // The state is UI-thread only; the hop below always lands on that thread.
@@ -81,6 +87,15 @@ pub fn run() -> Result<(), String> {
         });
     }));
 
+    // Compression reports no progress, only time.
+    let (weak, shared) = (window.as_weak(), state.clone());
+    let clock = slint::Timer::default();
+    clock.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        if let Some(window) = weak.upgrade().filter(|w| w.get_compress_running()) {
+            window.set_compress_text(composer::compress_text(&shared.borrow().view).into());
+        }
+    });
+
     if let Some(creds) = settings::load_credentials() {
         window.set_url(creds.url.as_str().into());
         window.set_username(creds.username.as_str().into());
@@ -89,12 +104,12 @@ pub fn run() -> Result<(), String> {
     }
     let result = window.run().map_err(|e| e.to_string());
     drop(commands);
-    runtime.shutdown_timeout(std::time::Duration::from_millis(300));
+    runtime.shutdown_timeout(Duration::from_millis(300));
     result
 }
 
-/// The list reports that it scrolled but not which way.
-fn watch_wheel(window: &AppWindow) {
+/// Raw window events: which way the wheel turned, and dropped files.
+fn watch_window(window: &AppWindow) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
         winit::event::{MouseScrollDelta, WindowEvent},
@@ -112,6 +127,17 @@ fn watch_wheel(window: &AppWindow) {
             };
             if y != 0.0 {
                 window.set_wheel_down(y < 0.0);
+            }
+        }
+        if let Some(window) = weak.upgrade() {
+            match event {
+                WindowEvent::HoveredFile(_) => window.set_drop_active(true),
+                WindowEvent::HoveredFileCancelled => window.set_drop_active(false),
+                WindowEvent::DroppedFile(path) => {
+                    window.set_drop_active(false);
+                    composer::add_paths(&window, vec![path.clone()]);
+                }
+                _ => {}
             }
         }
         EventResult::Propagate
@@ -226,16 +252,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_search_changed(move || paint_sessions(&weak.unwrap(), &shared.borrow()));
 
-    let (weak, tx) = (window.as_weak(), commands.clone());
-    window.on_send(move |text| {
-        if text.trim().is_empty() {
-            return;
-        }
-        let _ = tx.send(Command::Send(text.into()));
-        let window = weak.unwrap();
-        window.set_draft("".into());
-        window.invoke_jump_to_end();
-    });
+    composer::wire(window, state, commands);
 
     let weak = window.as_weak();
     window.on_copy(move |text| {
@@ -265,7 +282,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         let mut state = shared.borrow_mut();
         let Some(prompt) = state.prompt.clone() else { return };
         let index = index as usize;
-        if prompt.approval {
+        if prompt.kind == PromptKind::Approval {
             if let Some(choice) = prompt.choices.get(index) {
                 answer(&window, &mut state, &tx, choice.clone());
             }
@@ -291,6 +308,23 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
         if !text.is_empty() {
             answer(&weak.unwrap(), &mut state, &tx, text);
         }
+    });
+
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_prompt_secret_submit(move |send| {
+        let window = weak.unwrap();
+        let mut state = shared.borrow_mut();
+        let Some(prompt) = state.prompt.take() else { return };
+        let secret = window.get_prompt_secret_text().to_string();
+        let answers = match (send, prompt.kind) {
+            (false, _) => vec![],
+            (true, PromptKind::Login) => vec![window.get_prompt_text().into(), secret],
+            (true, _) => vec![secret],
+        };
+        let _ = tx.send(Command::Answer(answers));
+        window.set_prompt_text("".into());
+        window.set_prompt_secret_text("".into());
+        paint_prompt(&window, &state);
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -332,7 +366,7 @@ fn answer(window: &AppWindow, state: &mut State, tx: &mpsc::UnboundedSender<Comm
     state.answers.push(text);
     state.selected.clear();
     window.set_prompt_text("".into());
-    if prompt.approval || state.answers.len() >= prompt.questions.len() {
+    if prompt.kind == PromptKind::Approval || state.answers.len() >= prompt.questions.len() {
         let _ = tx.send(Command::Answer(std::mem::take(&mut state.answers)));
         state.prompt = None;
     }
@@ -385,6 +419,15 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     window.set_online(view.phase == Phase::Ready);
     if view.notice != previous.notice {
         window.set_notice(view.notice.as_str().into());
+        // Connection trouble stays visible; anything else is a passing remark.
+        if !view.notice.is_empty() && view.phase == Phase::Ready {
+            let weak = window.as_weak();
+            state.notice_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(8), move || {
+                if let Some(window) = weak.upgrade() {
+                    window.invoke_clear_notice();
+                }
+            });
+        }
     }
     window.set_chat_title(view.title.as_str().into());
     window.set_model(view.model.rsplit('/').next().unwrap_or("").into());
@@ -404,6 +447,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         paint_sessions(window, &state);
     }
 
+    composer::paint(window, &mut state, &previous);
     let (messages, has_more, epoch) = (state.view.messages.clone(), state.view.has_more, state.view.epoch);
     let added = state.rows.update(&messages, has_more);
     let opened = epoch != previous.epoch || (previous.messages.is_empty() && !messages.is_empty());
@@ -462,7 +506,7 @@ fn paint_prompt(window: &AppWindow, state: &State) {
         window.set_prompt_visible(false);
         return;
     };
-    let (title, choices, multi) = if prompt.approval {
+    let (title, choices, multi) = if prompt.kind == PromptKind::Approval {
         let labels = prompt.choices.iter().map(|c| match c.as_str() {
             "once" => "Approve once".to_string(),
             "session" => "Approve for this session".to_string(),
@@ -470,7 +514,9 @@ fn paint_prompt(window: &AppWindow, state: &State) {
             "deny" => "Deny".to_string(),
             other => other.to_string(),
         });
-        ("Hermes wants approval".to_string(), labels.collect(), false)
+        (prompt.title.clone(), labels.collect(), false)
+    } else if prompt.kind != PromptKind::Clarify {
+        (prompt.title.clone(), vec![], false)
     } else {
         let Some(question) = prompt.questions.get(state.answers.len()) else { return };
         (question.text.clone(), question.choices.clone(), question.multi)
@@ -480,10 +526,12 @@ fn paint_prompt(window: &AppWindow, state: &State) {
         .enumerate()
         .map(|(index, label)| Choice { label: label.into(), selected: state.selected.contains(&index) })
         .collect();
-    window.set_prompt_approval(prompt.approval);
+    window.set_prompt_approval(prompt.kind == PromptKind::Approval);
     window.set_prompt_title(title.into());
     window.set_prompt_body(prompt.body.as_str().into());
     window.set_prompt_multi(multi);
     window.set_prompt_choices(Rc::new(VecModel::from(choices)).into());
+    window.set_prompt_secret(matches!(prompt.kind, PromptKind::Secret | PromptKind::Login));
+    window.set_prompt_login(prompt.kind == PromptKind::Login);
     window.set_prompt_visible(true);
 }

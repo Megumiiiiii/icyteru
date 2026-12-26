@@ -10,7 +10,8 @@ use tokio::{
 };
 
 use crate::{
-    gateway::{Conn, Credentials, SocketEvent},
+    gateway::{Conn, Credentials, LOST, SocketEvent},
+    ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Submit},
     transcript::{Message, Role, Transcript},
 };
 
@@ -53,8 +54,20 @@ pub struct Question {
     pub multi: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    Approval,
+    Clarify,
+    /// One masked value: a password, a one-time code or a master password.
+    Secret,
+    /// An identifier and a password to keep in the vault.
+    Login,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Reply {
+    /// A display test: nothing waits for the answer.
+    Test(String),
     /// A control event, answered with an RPC.
     Control { session: String, prompt: String, generation: i64 },
     /// A server request, answered with its own frame id.
@@ -63,12 +76,41 @@ enum Reply {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prompt {
-    pub approval: bool,
+    pub kind: PromptKind,
+    pub title: String,
     pub body: String,
     /// Approval choices; empty for a clarify.
     pub choices: Vec<String>,
     pub questions: Vec<Question>,
     reply: Reply,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueState {
+    Queued,
+    Unknown,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
+    pub files: Vec<String>,
+    pub state: QueueState,
+    session: String,
+    profile: String,
+    admission: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compress {
+    pub running: bool,
+    pub failed: bool,
+    pub message: String,
+    pub started: Instant,
+    pub session: String,
+    request: String,
 }
 
 #[derive(Clone, Default)]
@@ -90,6 +132,19 @@ pub struct View {
     pub prompt: Option<Arc<Prompt>>,
     /// Changes whenever another chat is shown, so the view jumps to its end.
     pub epoch: u64,
+    pub provider: String,
+    pub models: Arc<Vec<ModelChoice>>,
+    /// Question to answer before a guarded model is switched to.
+    pub model_confirm: String,
+    /// Effort chosen for this chat; empty when it follows `global_reasoning`.
+    pub reasoning: String,
+    pub global_reasoning: String,
+    pub queued: Vec<Queued>,
+    pub compress: Option<Compress>,
+    /// Shown until Hermes reads a steer, with the time it was sent.
+    pub steer: Option<(String, Instant)>,
+    /// A draft that could not be sent, numbered so it is put back only once.
+    pub restore: Option<(u64, Arc<Draft>)>,
 }
 
 pub enum Command {
@@ -101,10 +156,27 @@ pub enum Command {
     SelectProfile(String),
     Open(String),
     NewChat,
-    Send(String),
+    Send(Draft),
+    Queue(Draft),
+    Steer(String),
+    Redirect(String),
+    InterruptAndSend(Draft),
+    EditQueued(String, String),
+    RemoveQueued(String),
+    SendQueuedNow(String),
+    ResumeQueue,
+    Compress,
+    LoadModels,
+    SetModel {
+        model: String,
+        provider: String,
+    },
+    ConfirmModel(bool),
+    SetReasoning(String),
     Stop,
     LoadEarlier,
-    /// One answer per question, or the single approval choice.
+    /// One answer per question, the approval choice, or the secret values;
+    /// empty strings skip a secret.
     Answer(Vec<String>),
     ClearNotice,
 }
@@ -130,10 +202,66 @@ enum Input {
     Earlier(u64, Result<History, String>),
     Resumed(u64, Result<Value, String>),
     Created(u64, Value),
-    Submitted(u64, String, Result<(), String>),
+    Submitted(u64, Sent, Result<Value, String>),
+    Queued(Queued, Draft, Result<Value, String>),
+    PollQueue,
+    Receipts(Vec<(String, Value)>),
+    QueueEdited(String, String, Result<Value, String>),
+    /// The entry left the queue; its text goes out as a steer when set.
+    QueueRemoved(String, Option<String>, Result<bool, String>),
+    Steered(u64, Draft, Result<Option<String>, String>),
+    Slash(u64, Draft, Result<(String, Option<String>), String>),
+    Compressed(String, Result<(String, Option<String>), String>),
+    CompressExpired(String),
+    SteerExpired(Instant),
+    Models(u64, Result<Inventory, String>),
+    ModelChanged(u64, Result<ModelChange, String>),
+    Reasoning(u64, String, String),
+    ReasoningSet(u64, Result<String, String>),
     RefreshRows(u64),
     Rows(u64, Result<History, String>),
     Notice(String),
+}
+
+/// A submitted prompt, kept so a dropped socket can repeat it under the same id.
+#[derive(Clone)]
+struct Sent {
+    input_id: String,
+    draft: Draft,
+}
+
+impl Sent {
+    fn message_id(&self) -> String {
+        format!("local-{}", self.input_id)
+    }
+}
+
+/// Where an operation runs: the open chat, or one that is created first.
+enum Target {
+    Open(Chat),
+    New { conn: Arc<Conn>, create: Value, profile: String, epoch: u64, tx: mpsc::UnboundedSender<Input> },
+}
+
+impl Target {
+    async fn ready(self) -> Result<Chat, String> {
+        let (conn, create, profile, epoch, tx) = match self {
+            Target::Open(chat) => return Ok(chat),
+            Target::New { conn, create, profile, epoch, tx } => (conn, create, profile, epoch, tx),
+        };
+        let created = conn.rpc("session.create", create).await?;
+        let id = created["session_id"].as_str().or_else(|| created["id"].as_str());
+        let id = id.ok_or("Hermes did not return a session id.")?.to_string();
+        let _ = conn.rpc("onboarding.skip", json!({ "session_id": id, "profile": profile })).await;
+        let stored = created["stored_session_id"].as_str().unwrap_or(&id).to_string();
+        // Creating does not subscribe, and uploads need a subscription; resuming does.
+        let resume =
+            json!({ "session_id": stored, "omit_messages": true, "defer_history": true, "profile": profile });
+        let resumed = conn.rpc("session.resume", resume).await.unwrap_or(created);
+        let live = resumed["session_id"].as_str().unwrap_or(&id).to_string();
+        // Queued before the operation itself, so its events find the new chat.
+        let _ = tx.send(Input::Created(epoch, resumed));
+        Ok(Chat { conn, live, stored, profile })
+    }
 }
 
 struct Live {
@@ -160,6 +288,14 @@ struct Client {
     paged: bool,
     loading_earlier: bool,
     refresh_queued: bool,
+    /// Generation and admission of the running turn; both fence control calls.
+    generation: i64,
+    admission: String,
+    /// Prompt whose socket died before the gateway confirmed it.
+    resend: Option<Sent>,
+    polling: bool,
+    restores: u64,
+    model_pick: Option<ModelPick>,
     view: View,
     dirty: bool,
 }
@@ -182,6 +318,12 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         paged: false,
         loading_earlier: false,
         refresh_queued: false,
+        generation: 0,
+        admission: String::new(),
+        resend: None,
+        polling: false,
+        restores: 0,
+        model_pick: None,
         view: View::default(),
         dirty: false,
     };
@@ -203,6 +345,28 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
     if let Some(conn) = client.conn {
         conn.close();
     }
+}
+
+const OFFLINE: &str = "Not connected to Hermes yet.";
+const PAUSED: &str = "Connection lost. Hermes keeps compressing; checking again after reconnecting…";
+
+impl Queued {
+    fn params(&self) -> Value {
+        json!({ "session_id": self.session, "admission_id": self.admission, "profile": self.profile })
+    }
+}
+
+/// Drop a queued message; false when it had already started and so still runs.
+async fn cancel(conn: &Conn, entry: &Queued) -> Result<bool, String> {
+    let receipt = conn.rpc("prompt.cancel", entry.params()).await?;
+    let outcome = receipt["outcome"].as_str().unwrap_or("");
+    if receipt["status"] == "terminal" && outcome == "cancelled" {
+        return Ok(true);
+    }
+    if receipt["status"] == "started" || outcome == "interrupted" {
+        return Ok(false);
+    }
+    Err("Hermes did not confirm the cancel. Check the chat before trying again.".into())
 }
 
 fn string(value: &Value, key: &str) -> String {
@@ -413,12 +577,15 @@ async fn latest_history(conn: Arc<Conn>, id: String, profile: String) -> Result<
 fn control_prompt(kind: &str, session: &str, generation: Option<i64>, body: &Value) -> Option<Prompt> {
     let prompt = body["prompt_id"].as_str().or_else(|| body["request_id"].as_str())?.to_string();
     let generation = body["execution_generation"].as_i64().or(generation).unwrap_or(0);
-    let reply = Reply::Control { session: session.into(), prompt: prompt.clone(), generation };
+    let reply = if body["test"] == true {
+        Reply::Test(prompt.clone())
+    } else {
+        Reply::Control { session: session.into(), prompt: prompt.clone(), generation }
+    };
     Some(if kind == "approval.request" {
         approval(body, reply)
     } else {
-        let question = question_from(body, prompt);
-        Prompt { approval: false, body: String::new(), choices: vec![], questions: vec![question], reply }
+        clarify(vec![question_from(body, prompt)], reply)
     })
 }
 
@@ -432,7 +599,50 @@ fn approval(body: &Value, reply: Reply) -> Prompt {
         .filter_map(|k| body[*k].as_str().filter(|t| !t.is_empty()))
         .collect::<Vec<_>>()
         .join("\n");
-    Prompt { approval: true, body: text, choices, questions: vec![], reply }
+    let title = "Hermes wants approval".into();
+    Prompt { kind: PromptKind::Approval, title, body: text, choices, questions: vec![], reply }
+}
+
+fn clarify(questions: Vec<Question>, reply: Reply) -> Prompt {
+    let title = "Hermes has a question".into();
+    Prompt { kind: PromptKind::Clarify, title, body: String::new(), choices: vec![], questions, reply }
+}
+
+/// Prompts for a secret. The value goes straight back in the reply frame and
+/// is never written to the transcript, a log or the disk.
+fn secret(method: &str, body: &Value, reply: Reply) -> Option<Prompt> {
+    let field = |keys: &[&str], fallback: &str| {
+        let found = keys.iter().filter_map(|k| body[*k].as_str()).map(str::trim).find(|v| !v.is_empty());
+        found.unwrap_or(fallback).to_string()
+    };
+    let site = field(&["site"], "this site");
+    let mut kind = PromptKind::Secret;
+    let (title, text) = match method {
+        "vault.unlock_prompt" => (
+            format!("Unlock {}", field(&["display_name", "backend"], "your password manager")),
+            "Enter the master password here. It goes straight to the vault and never reaches the model."
+                .into(),
+        ),
+        "vault.code" => (
+            format!("Code for {site}"),
+            field(
+                &["hint"],
+                "Enter the one-time code. It goes straight to the vault and never reaches the model.",
+            ),
+        ),
+        "vault.save_login" => {
+            kind = PromptKind::Login;
+            let origin = field(&["origin"], &site);
+            (
+                format!("Save login for {site}"),
+                format!("Save this login for {origin}? It stays in the vault and never reaches the model."),
+            )
+        }
+        "sudo" => ("Hermes needs a password".into(), field(&["command"], "Leave it blank to skip.")),
+        "secret" => ("Hermes needs a secret".into(), field(&["command"], "Leave it blank to skip.")),
+        _ => return None,
+    };
+    Some(Prompt { kind, title, body: text, choices: vec![], questions: vec![], reply })
 }
 
 fn question_from(body: &Value, fallback: String) -> Question {
@@ -457,15 +667,9 @@ fn request_prompt(id: &Value, method: &str, body: &Value) -> Option<Prompt> {
                 let id = ["prompt_id", "request_id"].iter().find_map(|k| body[*k].as_str()).unwrap_or("0");
                 questions.push(question_from(body, id.to_string()));
             }
-            (!questions.is_empty()).then(|| Prompt {
-                approval: false,
-                body: String::new(),
-                choices: vec![],
-                questions,
-                reply,
-            })
+            (!questions.is_empty()).then(|| clarify(questions, reply))
         }
-        _ => None,
+        _ => secret(method, body, reply),
     }
 }
 
@@ -529,9 +733,30 @@ impl Client {
             }
             Command::NewChat => {
                 self.new_chat();
+                self.load_reasoning();
                 self.refresh_sessions();
             }
-            Command::Send(text) => self.send(text),
+            Command::Send(draft) => self.compose(draft),
+            Command::Queue(draft) => self.queue(draft),
+            Command::Steer(text) => self.steer(text.as_str().into(), false),
+            Command::Redirect(text) => self.steer(text.as_str().into(), true),
+            Command::InterruptAndSend(draft) => self.send(draft, true),
+            Command::EditQueued(id, text) => self.edit_queued(id, text),
+            Command::RemoveQueued(id) => self.remove_queued(id),
+            Command::SendQueuedNow(id) => self.send_queued_now(id),
+            Command::ResumeQueue => self.resume_queue(),
+            Command::Compress => self.compress(),
+            Command::LoadModels => self.load_models(),
+            Command::SetModel { model, provider } => {
+                self.set_model(ModelPick { model, provider, confirm: String::new() });
+            }
+            Command::ConfirmModel(yes) => {
+                self.view.model_confirm.clear();
+                if let (Some(pick), true) = (self.model_pick.take(), yes) {
+                    self.set_model(pick);
+                }
+            }
+            Command::SetReasoning(level) => self.set_reasoning(level),
             Command::Stop => self.stop(),
             Command::LoadEarlier => self.load_earlier(),
             Command::Answer(answers) => self.answer(answers),
@@ -585,6 +810,12 @@ impl Client {
         self.view.has_more = false;
         self.view.loading = false;
         self.view.prompt = None;
+        self.view.steer = None;
+        self.view.model_confirm.clear();
+        self.view.reasoning.clear();
+        self.model_pick = None;
+        self.generation = 0;
+        self.admission.clear();
         self.transcript = Transcript::default();
         if let (Some(live), Some(conn)) = (self.live.take(), self.conn.clone())
             && !live.subscription.is_empty()
@@ -643,49 +874,350 @@ impl Client {
         });
     }
 
-    fn send(&mut self, text: String) {
-        let text = text.trim().to_string();
-        let Some(conn) = self.conn.clone().filter(|_| self.view.phase == Phase::Ready) else {
-            self.view.notice = "Not connected to Hermes yet.".into();
-            return;
-        };
-        if text.is_empty() || self.transcript.streaming {
+    fn chat(&self) -> Option<Chat> {
+        let (conn, live) = (self.conn.clone()?, self.live.as_ref()?);
+        Some(Chat {
+            conn,
+            live: live.live.clone(),
+            stored: live.stored.clone(),
+            profile: live.profile.clone(),
+        })
+    }
+
+    fn target(&self) -> Option<Target> {
+        if self.view.phase != Phase::Ready {
+            return None;
+        }
+        self.chat().map(Target::Open).or_else(|| {
+            Some(Target::New {
+                conn: self.conn.clone()?,
+                create: self.create_params(),
+                profile: self.view.profile.clone(),
+                epoch: self.chat_epoch,
+                tx: self.tx.clone(),
+            })
+        })
+    }
+
+    /// Put a draft back in the composer and say why it was not sent.
+    fn give_back(&mut self, draft: Draft, reason: &str) {
+        self.restores += 1;
+        self.view.restore = Some((self.restores, Arc::new(draft)));
+        self.view.notice = reason.into();
+    }
+
+    /// Decide what a composed message is: an answer, a command or a prompt.
+    fn compose(&mut self, draft: Draft) {
+        if draft.is_empty() {
             return;
         }
-        let input_id = uuid::Uuid::new_v4().to_string();
-        let local = format!("local-{input_id}");
-        self.transcript.push_user(local.clone(), &text);
+        let body = draft.text.trim().to_string();
+        // Typing under an open question answers it; a new turn would let it time out.
+        let single = self
+            .view
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.kind == PromptKind::Clarify && p.questions.len() == 1);
+        if single && draft.files.is_empty() {
+            return self.answer(vec![body]);
+        }
+        let Some(command) =
+            body.strip_prefix('/').filter(|c| c.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        else {
+            return self.send(draft, false);
+        };
+        let (name, arg) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
+        let arg = arg.trim();
+        // "/home/me/file is broken" is a sentence about a path, not a command.
+        if name.contains('/') {
+            return self.send(draft, false);
+        }
+        let name = name.to_lowercase();
+        if name == "queue" {
+            if arg.is_empty() && draft.files.is_empty() {
+                return self.give_back(draft, "Usage: /queue <message>");
+            }
+            return self.queue(Draft { text: arg.into(), ..draft });
+        }
+        if !draft.files.is_empty() {
+            return self.give_back(draft, "Slash commands do not take attachments.");
+        }
+        match name.as_str() {
+            "steer" if arg.is_empty() => self.give_back(draft, "Usage: /steer <message>"),
+            "steer" => self.steer(arg.into(), false),
+            "compress" | "compact" => self.compress(),
+            "new" => self.command(Command::NewChat),
+            _ => {
+                let Some(target) = self.target() else { return self.give_back(draft, OFFLINE) };
+                let epoch = self.chat_epoch;
+                self.spawn(async move {
+                    let result = async { target.ready().await?.slash(&body).await };
+                    Input::Slash(epoch, draft, result.await)
+                });
+            }
+        }
+    }
+
+    fn send(&mut self, draft: Draft, interrupt: bool) {
+        if draft.is_empty() {
+            return;
+        }
+        if self.target().is_none() {
+            return self.give_back(draft, OFFLINE);
+        }
+        if self.transcript.streaming && !interrupt {
+            return self.queue(draft);
+        }
+        self.submit(Sent { input_id: uuid::Uuid::new_v4().to_string(), draft }, interrupt);
+    }
+
+    fn submit(&mut self, sent: Sent, interrupt: bool) {
+        let Some(target) = self.target() else { return self.give_back(sent.draft, OFFLINE) };
+        if interrupt {
+            self.transcript.settle();
+        }
+        let id = sent.message_id();
+        if !self.transcript.messages.iter().any(|m| m.id == id) {
+            let names = sent.draft.files.iter().map(|f| format!("[attachment: {}]", f.name));
+            let shown: Vec<String> = names.chain([sent.draft.text.trim().to_string()]).collect();
+            self.transcript.push_user(id, shown.join("\n").trim());
+        }
+        self.transcript.streaming = true;
         let epoch = self.chat_epoch;
-        let tx = self.tx.clone();
-        let profile = self.live.as_ref().map(|l| &l.profile).unwrap_or(&self.view.profile).clone();
-        let live = self.live.as_ref().map(|l| l.live.clone());
-        let create = self.create_params();
+        let replaces = if interrupt { self.admission.clone() } else { String::new() };
         self.spawn(async move {
-            let submit = async {
-                let session = match live {
-                    Some(live) => live,
-                    None => {
-                        let created = conn.rpc("session.create", create).await?;
-                        let id = created["session_id"].as_str().or_else(|| created["id"].as_str());
-                        let id = id.ok_or("Hermes did not return a session id.")?.to_string();
-                        let _ = conn
-                            .rpc("onboarding.skip", json!({ "session_id": id, "profile": profile }))
-                            .await;
-                        let stored = created["stored_session_id"].as_str().unwrap_or(&id).to_string();
-                        // Creating does not subscribe; resuming does.
-                        let resume = json!({ "session_id": stored, "omit_messages": true, "defer_history": true, "profile": profile });
-                        let resumed = conn.rpc("session.resume", resume).await.unwrap_or(created);
-                        let live = resumed["session_id"].as_str().unwrap_or(&id).to_string();
-                        // Queued before the submit, so its events find the new chat.
-                        let _ = tx.send(Input::Created(epoch, resumed));
-                        live
-                    }
-                };
-                let params = json!({ "session_id": session, "text": text, "input_id": input_id, "profile": profile });
-                conn.rpc("prompt.submit", params).await.map(drop)
+            let result = async {
+                let chat = target.ready().await?;
+                if interrupt && replaces.is_empty() {
+                    let _ = chat.interrupt().await;
+                }
+                let options = Submit { queued: false, interrupt: &replaces };
+                chat.submit(&sent.draft, &sent.input_id, options).await
+            }
+            .await;
+            Input::Submitted(epoch, sent, result)
+        });
+    }
+
+    fn queue(&mut self, draft: Draft) {
+        let Some(chat) = self.chat().filter(|_| self.view.phase == Phase::Ready) else {
+            // Nothing can be running in a chat that does not exist yet.
+            return if self.target().is_some() {
+                self.send(draft, false)
+            } else {
+                self.give_back(draft, OFFLINE)
             };
-            let result: Result<(), String> = submit.await;
-            Input::Submitted(epoch, local, result)
+        };
+        let entry = Queued {
+            id: uuid::Uuid::new_v4().to_string(),
+            text: draft.text.trim().to_string(),
+            files: draft.files.iter().map(|f| f.name.clone()).collect(),
+            state: QueueState::Queued,
+            session: chat.stored.clone(),
+            profile: chat.profile.clone(),
+            admission: String::new(),
+        };
+        self.spawn(async move {
+            let options = Submit { queued: true, interrupt: "" };
+            let result = chat.submit(&draft, &entry.id, options).await;
+            Input::Queued(entry, draft, result)
+        });
+    }
+
+    fn poll_queue(&mut self) {
+        let waiting = self.view.queued.iter().any(|q| q.state != QueueState::Failed);
+        if self.polling || !waiting {
+            return;
+        }
+        self.polling = true;
+        self.spawn(async {
+            sleep(Duration::from_millis(1500)).await;
+            Input::PollQueue
+        });
+    }
+
+    fn read_receipts(&mut self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let entries: Vec<Queued> =
+            self.view.queued.iter().filter(|q| q.state != QueueState::Failed).cloned().collect();
+        self.spawn(async move {
+            let mut receipts = Vec::new();
+            for entry in entries {
+                // A failed read keeps the entry; only a receipt may remove it.
+                if let Ok(receipt) = conn.rpc("prompt.receipt", entry.params()).await {
+                    receipts.push((entry.id, receipt));
+                }
+            }
+            Input::Receipts(receipts)
+        });
+    }
+
+    fn queued(&self, id: &str) -> Option<(Arc<Conn>, Queued)> {
+        let entry = self.view.queued.iter().find(|q| q.id == id)?.clone();
+        Some((self.conn.clone()?, entry))
+    }
+
+    fn edit_queued(&mut self, id: String, text: String) {
+        let text = text.trim().to_string();
+        let Some((conn, entry)) = self.queued(&id).filter(|_| !text.is_empty()) else { return };
+        self.spawn(async move {
+            let mut params = entry.params();
+            params["submission_id"] = uuid::Uuid::new_v4().to_string().into();
+            params["text"] = text.as_str().into();
+            Input::QueueEdited(id, text, conn.rpc("prompt.replace_queued", params).await)
+        });
+    }
+
+    fn remove_queued(&mut self, id: String) {
+        let Some((conn, entry)) = self.queued(&id) else {
+            return self.view.notice = OFFLINE.into();
+        };
+        if entry.state == QueueState::Failed {
+            return self.view.queued.retain(|q| q.id != id);
+        }
+        self.spawn(async move { Input::QueueRemoved(id, None, cancel(&conn, &entry).await) });
+    }
+
+    /// Hand a queued message to the running turn, atomically when the gateway can.
+    fn send_queued_now(&mut self, id: String) {
+        let Some((conn, entry)) = self.queued(&id).filter(|(_, q)| q.state != QueueState::Failed) else {
+            return;
+        };
+        self.spawn(async move {
+            let result = match conn.rpc("prompt.steer_queued", entry.params()).await {
+                Ok(receipt)
+                    if matches!(receipt["status"].as_str(), Some("queued" | "started"))
+                        || receipt["steering"] == true
+                        || receipt["ok"] == true =>
+                {
+                    return Input::QueueRemoved(id, None, Ok(true));
+                }
+                Ok(_) => cancel(&conn, &entry).await,
+                Err(error) => {
+                    let error = error.to_lowercase();
+                    let known = ["method", "invalid", "unsupported", "not_found"];
+                    if known.iter().any(|word| error.contains(word)) {
+                        cancel(&conn, &entry).await
+                    } else {
+                        Err(error)
+                    }
+                }
+            };
+            Input::QueueRemoved(id, Some(entry.text), result)
+        });
+    }
+
+    fn resume_queue(&mut self) {
+        let Some(chat) = self.chat() else { return };
+        self.spawn(async move {
+            let params = json!({ "session_id": chat.live, "profile": chat.profile });
+            match chat.conn.rpc("prompt.resume_queue", params).await {
+                Ok(_) => Input::PollQueue,
+                Err(error) => Input::Notice(format!("Could not resume the queue: {error}")),
+            }
+        });
+    }
+
+    fn steer(&mut self, draft: Draft, redirect: bool) {
+        if draft.is_empty() {
+            return;
+        }
+        let Some(chat) = self.chat().filter(|_| self.transcript.streaming) else {
+            return self.send(draft, false);
+        };
+        let (epoch, generation) = (self.chat_epoch, self.generation);
+        self.spawn(async move {
+            let result = chat.steer(&draft.text, generation, redirect).await;
+            Input::Steered(epoch, draft, result)
+        });
+    }
+
+    fn show_steer(&mut self, note: String) {
+        let started = Instant::now();
+        self.view.steer = Some((note, started));
+        self.spawn(async move {
+            sleep(Duration::from_secs(60)).await;
+            Input::SteerExpired(started)
+        });
+    }
+
+    fn compress(&mut self) {
+        if self.view.compress.as_ref().is_some_and(|c| c.running) {
+            return;
+        }
+        let Some(chat) = self.chat().filter(|_| self.view.phase == Phase::Ready) else {
+            self.view.notice = "Send a message first, then compress this chat.".into();
+            return;
+        };
+        if self.transcript.streaming {
+            self.view.notice = "Wait for the reply to finish, then compress.".into();
+            return;
+        }
+        self.view.compress = Some(Compress {
+            running: true,
+            failed: false,
+            message: "Summarizing older turns…".into(),
+            started: Instant::now(),
+            session: chat.stored.clone(),
+            request: format!("compress:{}", uuid::Uuid::new_v4()),
+        });
+        self.run_compress(chat);
+    }
+
+    fn run_compress(&self, chat: Chat) {
+        let Some(request) = self.view.compress.as_ref().map(|c| c.request.clone()) else { return };
+        self.spawn(async move {
+            let result = chat.compress(&request).await;
+            Input::Compressed(request, result)
+        });
+    }
+
+    fn load_models(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
+        let live = self.live.as_ref().map(|l| l.live.clone());
+        self.spawn(
+            async move { Input::Models(epoch, ops::inventory(&conn, live.as_deref(), &profile).await) },
+        );
+    }
+
+    fn load_reasoning(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
+        let live = self.live.as_ref().map(|l| l.live.clone());
+        self.spawn(async move {
+            let (session, global) = ops::reasoning(&conn, live.as_deref(), &profile).await;
+            Input::Reasoning(epoch, session, global)
+        });
+    }
+
+    fn set_model(&mut self, pick: ModelPick) {
+        let Some(target) = self.target() else {
+            return self.view.notice = OFFLINE.into();
+        };
+        let (epoch, reasoning) = (self.chat_epoch, self.view.reasoning.clone());
+        self.spawn(async move {
+            let result = async {
+                let chat = target.ready().await?;
+                let change = chat.set_model(&pick).await?;
+                // A new model starts from its own defaults; keep the chosen effort.
+                if matches!(change, ModelChange::Done { .. }) && !reasoning.is_empty() {
+                    let _ = chat.set_reasoning(&reasoning).await;
+                }
+                Ok(change)
+            };
+            Input::ModelChanged(epoch, result.await)
+        });
+    }
+
+    fn set_reasoning(&mut self, level: String) {
+        let Some(target) = self.target() else {
+            return self.view.notice = OFFLINE.into();
+        };
+        let epoch = self.chat_epoch;
+        self.spawn(async move {
+            let result = async { target.ready().await?.set_reasoning(&level).await };
+            Input::ReasoningSet(epoch, result.await)
         });
     }
 
@@ -742,8 +1274,19 @@ impl Client {
     fn answer(&mut self, answers: Vec<String>) {
         let (Some(conn), Some(prompt)) = (self.conn.clone(), self.view.prompt.take()) else { return };
         let first = answers.first().cloned().unwrap_or_default();
+        let approval = prompt.kind == PromptKind::Approval;
         match prompt.reply.clone() {
-            Reply::Frame(id) if prompt.approval => conn.respond(id, json!({ "choice": first })),
+            Reply::Test(_) => {}
+            Reply::Frame(id) if approval => conn.respond(id, json!({ "choice": first })),
+            Reply::Frame(id) if prompt.kind == PromptKind::Secret => {
+                conn.respond(id, json!({ "value": first }))
+            }
+            Reply::Frame(id) if prompt.kind == PromptKind::Login => {
+                let password = answers.get(1).cloned().unwrap_or_default();
+                let skipped = first.trim().is_empty() || password.is_empty();
+                let login = json!({ "identifier": first.trim(), "password": password }).to_string();
+                conn.respond(id, json!({ "value": if skipped { String::new() } else { login } }));
+            }
             Reply::Frame(id) => {
                 let answers: serde_json::Map<String, Value> =
                     prompt.questions.iter().zip(answers).map(|(q, a)| (q.id.clone(), a.into())).collect();
@@ -756,8 +1299,8 @@ impl Client {
                     "prompt_id": id,
                     "profile": self.live.as_ref().map(|l| &l.profile).unwrap_or(&self.view.profile),
                 });
-                params[if prompt.approval { "choice" } else { "answer" }] = first.into();
-                let method = if prompt.approval { "approval.respond" } else { "clarify.respond" };
+                params[if approval { "choice" } else { "answer" }] = first.into();
+                let method = if approval { "approval.respond" } else { "clarify.respond" };
                 self.spawn(async move {
                     match conn.rpc(method, params).await {
                         // Another device can settle the same prompt first.
@@ -844,6 +1387,17 @@ impl Client {
                         Some(false) => self.transcript.settle(),
                         None => {}
                     }
+                    self.load_reasoning();
+                    if let Some(sent) = self.resend.take() {
+                        self.submit(sent, false);
+                    }
+                    let interrupted = |c: &Compress| c.running && c.message == PAUSED;
+                    if self.view.compress.as_ref().is_some_and(interrupted)
+                        && let (Some(chat), Some(compress)) = (self.chat(), &mut self.view.compress)
+                    {
+                        compress.message = "Summarizing older turns…".into();
+                        self.run_compress(chat);
+                    }
                 }
                 // A finished job has history but nothing to attach to.
                 Err(error) => self.view.notice = format!("Opened read-only: {error}"),
@@ -852,11 +1406,207 @@ impl Client {
                 self.attach(&body);
                 self.refresh_sessions();
             }
-            Input::Submitted(epoch, id, result) if epoch == self.chat_epoch => {
-                if let Err(error) = result {
-                    self.transcript.fail(&id, &error);
+            Input::Submitted(epoch, sent, result) if epoch == self.chat_epoch => match result {
+                Ok(receipt) => {
+                    if let Some(id) = receipt["admission_id"].as_str() {
+                        self.admission = id.to_string();
+                    }
+                }
+                // The gateway deduplicates by input id, so repeating is safe.
+                Err(error) if error == LOST => self.resend = Some(sent),
+                Err(error) => {
+                    self.transcript.fail(&sent.message_id(), &error);
+                    self.give_back(sent.draft, &error);
+                }
+            },
+            Input::Queued(mut entry, draft, result) => {
+                let receipt = match result {
+                    Ok(receipt) => receipt,
+                    Err(error) => {
+                        self.give_back(draft, &format!("Could not queue the message: {error}"));
+                        return self.touch();
+                    }
+                };
+                match receipt["status"].as_str().unwrap_or("") {
+                    "started" | "streaming" | "terminal" => self.queue_refresh(),
+                    status @ ("queued" | "unknown") if receipt["admission_id"].is_string() => {
+                        entry.admission = string(&receipt, "admission_id");
+                        entry.state =
+                            if status == "queued" { QueueState::Queued } else { QueueState::Unknown };
+                        self.view.queued.push(entry);
+                        self.poll_queue();
+                    }
+                    "rejected" | "failed" => self.give_back(draft, "Hermes could not queue that message."),
+                    // Accepted without a usable receipt: giving it back could send it twice.
+                    _ => {
+                        self.view.notice =
+                            "Hermes sent no queue receipt. Check the chat before resending.".into()
+                    }
                 }
             }
+            Input::PollQueue => {
+                self.polling = false;
+                self.read_receipts();
+            }
+            Input::Receipts(receipts) => {
+                for (id, receipt) in receipts {
+                    let status = receipt["status"].as_str().unwrap_or("");
+                    let failed = matches!(status, "failed" | "rejected") || receipt["outcome"] == "failed";
+                    if !failed && matches!(status, "started" | "terminal" | "cancelled") {
+                        self.view.queued.retain(|q| q.id != id);
+                        self.queue_refresh();
+                    } else if let Some(entry) = self.view.queued.iter_mut().find(|q| q.id == id) {
+                        entry.state = match status {
+                            _ if failed => QueueState::Failed,
+                            "queued" => QueueState::Queued,
+                            _ => QueueState::Unknown,
+                        };
+                    }
+                }
+                self.poll_queue();
+            }
+            Input::QueueEdited(id, text, result) => match result {
+                Ok(receipt)
+                    if !matches!(receipt["status"].as_str(), Some("failed" | "rejected"))
+                        && receipt["outcome"] != "failed" =>
+                {
+                    // The gateway admits an edit as a new entry at the back of its queue.
+                    if let Some(index) = self.view.queued.iter().position(|q| q.id == id) {
+                        let mut entry = self.view.queued.remove(index);
+                        if let Some(admission) = receipt["admission_id"].as_str() {
+                            entry.admission = admission.to_string();
+                        }
+                        entry.text = text;
+                        entry.state = QueueState::Queued;
+                        self.view.queued.push(entry);
+                    }
+                }
+                Ok(_) => self.view.notice = "Hermes could not save that edit.".into(),
+                Err(error) => self.view.notice = format!("Could not save that edit: {error}"),
+            },
+            Input::QueueRemoved(id, steer, result) => match result {
+                Ok(true) => {
+                    let entry = self.view.queued.iter().position(|q| q.id == id);
+                    let session = entry.map(|index| self.view.queued.remove(index).session);
+                    match steer {
+                        // The reader may have moved to another chat meanwhile.
+                        Some(text) if self.live.as_ref().map(|l| &l.stored) == session.as_ref() => {
+                            self.steer(text.as_str().into(), false);
+                        }
+                        Some(text) => {
+                            self.give_back(
+                                text.as_str().into(),
+                                "That chat is closed. The message is back here.",
+                            );
+                        }
+                        None => {}
+                    }
+                }
+                Ok(false) => {
+                    self.view.queued.retain(|q| q.id != id);
+                    self.view.notice = "That message already started running.".into();
+                    self.queue_refresh();
+                }
+                Err(error) => self.view.notice = error,
+            },
+            Input::Steered(epoch, draft, result) => match result {
+                _ if epoch != self.chat_epoch => return,
+                Ok(Some(note)) => self.show_steer(note),
+                Ok(None) => {
+                    // The turn ended first: the text becomes the next one.
+                    self.transcript.settle();
+                    self.generation = 0;
+                    self.send(draft, false);
+                }
+                Err(error) => self.give_back(draft, &format!("Steer was not sent: {error}")),
+            },
+            Input::SteerExpired(started) => {
+                if self.view.steer.as_ref().is_some_and(|(_, at)| *at == started) {
+                    self.view.steer = None;
+                }
+            }
+            Input::Slash(epoch, draft, result) if epoch == self.chat_epoch => match result {
+                Ok((note, prompt)) => {
+                    self.view.notice = note;
+                    if let Some(prompt) = prompt {
+                        self.send(prompt.as_str().into(), false);
+                    }
+                }
+                Err(error) => self.give_back(draft, &error),
+            },
+            Input::Compressed(request, result) => {
+                let Some(compress) = self.view.compress.as_mut().filter(|c| c.request == request) else {
+                    return;
+                };
+                match result {
+                    // Hermes keeps compressing without us; ask again once reconnected.
+                    Err(error) if error == LOST => compress.message = PAUSED.into(),
+                    Err(error) => {
+                        compress.running = false;
+                        compress.failed = true;
+                        compress.message = error;
+                    }
+                    Ok((note, target)) => {
+                        compress.running = false;
+                        compress.message = note;
+                        let session = compress.session.clone();
+                        if self.live.as_ref().is_some_and(|l| l.stored == session) {
+                            self.open(target.unwrap_or(session), true);
+                        }
+                        self.refresh_sessions();
+                    }
+                }
+                if self.view.compress.as_ref().is_some_and(|c| !c.running) {
+                    self.spawn(async move {
+                        sleep(Duration::from_secs(8)).await;
+                        Input::CompressExpired(request)
+                    });
+                }
+            }
+            Input::CompressExpired(request) => {
+                if self.view.compress.as_ref().is_some_and(|c| c.request == request) {
+                    self.view.compress = None;
+                }
+            }
+            Input::Models(epoch, result) if epoch == self.chat_epoch => match result {
+                Ok(inventory) => {
+                    if self.view.model.is_empty() {
+                        self.view.model = inventory.model.clone();
+                    }
+                    if ops::same_model(&self.view.model, &inventory.model) {
+                        self.view.provider = inventory.provider;
+                    }
+                    if !inventory.choices.is_empty() {
+                        self.view.models = Arc::new(inventory.choices);
+                    }
+                }
+                Err(error) => self.view.notice = format!("Could not load the models: {error}"),
+            },
+            Input::ModelChanged(epoch, result) if epoch == self.chat_epoch => match result {
+                Ok(ModelChange::Confirm(message, pick)) => {
+                    self.view.model_confirm = message;
+                    self.model_pick = Some(pick);
+                }
+                Ok(ModelChange::Done { model, provider }) => {
+                    let active = self.live.as_ref().map(|l| l.stored.clone()).unwrap_or_default();
+                    if let Some(index) = self.view.sessions.iter().position(|s| s.id == active) {
+                        Arc::make_mut(&mut self.view.sessions)[index].model = model.clone();
+                    }
+                    self.view.model = model;
+                    self.view.provider = provider;
+                    self.view.notice = "Model saved for this chat. New messages use it.".into();
+                }
+                Err(error) => self.view.notice = format!("Could not change the model: {error}"),
+            },
+            Input::Reasoning(epoch, session, global) if epoch == self.chat_epoch => {
+                self.view.reasoning = session;
+                self.view.global_reasoning = global;
+            }
+            Input::ReasoningSet(epoch, result) if epoch == self.chat_epoch => match result {
+                // Not read back: the gateway reports the old level until the next turn.
+                Ok(level) => self.view.reasoning = level,
+                Err(error) => self.view.notice = format!("Could not change reasoning: {error}"),
+            },
             Input::RefreshRows(epoch) if epoch == self.chat_epoch => {
                 self.refresh_queued = false;
                 if let (Some(conn), Some(live), false) =
@@ -920,9 +1670,17 @@ impl Client {
                 self.live = None;
                 self.open(id, true);
             }
-            None if self.transcript.messages.is_empty() => self.new_chat(),
-            None => {}
+            None if self.transcript.messages.is_empty() => {
+                self.new_chat();
+                self.load_reasoning();
+            }
+            None => {
+                if let Some(sent) = self.resend.take() {
+                    self.submit(sent, false);
+                }
+            }
         }
+        self.poll_queue();
         self.refresh_sessions();
     }
 
@@ -949,6 +1707,9 @@ impl Client {
         }
         live.subscription = string(body, "subscription_id");
         self.adopt_model(body);
+        if let Some(generation) = body["execution_generation"].as_i64() {
+            self.generation = generation;
+        }
     }
 
     fn adopt_model(&mut self, body: &Value) {
@@ -988,6 +1749,9 @@ impl Client {
             .live
             .as_ref()
             .is_some_and(|l| !session.is_empty() && (l.live == session || l.stored == session));
+        if let (true, Some(generation)) = (active, generation) {
+            self.generation = generation;
+        }
         match kind {
             "approval.request" | "clarify.request" => {
                 if let Some(prompt) = control_prompt(kind, session, generation, payload) {
@@ -997,7 +1761,9 @@ impl Client {
             "approval.settled" | "clarify.settled" => {
                 let settled = payload["prompt_id"].as_str().unwrap_or("");
                 let same = self.view.prompt.as_ref().is_some_and(|p| match &p.reply {
-                    Reply::Control { prompt, .. } => settled.is_empty() || prompt == settled,
+                    Reply::Control { prompt, .. } | Reply::Test(prompt) => {
+                        settled.is_empty() || prompt == settled
+                    }
                     Reply::Frame(_) => settled.is_empty(),
                 });
                 if same {
@@ -1011,6 +1777,8 @@ impl Client {
                         self.transcript.streaming = true;
                     } else {
                         self.transcript.settle();
+                        self.admission.clear();
+                        self.view.steer = None;
                         self.queue_refresh();
                     }
                 }
@@ -1033,6 +1801,11 @@ impl Client {
             }
             // Another chat's turn must never be painted into this one.
             _ if active => {
+                // The next tool call is where a steer is read. Keep the note readable first.
+                let read = kind == "tool.start" || kind == "message.complete";
+                if read && self.view.steer.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() >= 3) {
+                    self.view.steer = None;
+                }
                 if self.transcript.apply(kind, payload) && kind == "message.complete" {
                     self.queue_refresh();
                     self.refresh_sessions();
