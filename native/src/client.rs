@@ -695,6 +695,8 @@ impl Client {
                 (None, true) => "New chat".into(),
                 (None, false) => self.view.title.clone(),
             },
+            // Every chat's queue is tracked, but only the open one is shown.
+            queued: self.view.queued.iter().filter(|q| q.session == stored).cloned().collect(),
             active: stored,
             messages: self.transcript.messages.clone(),
             streaming: self.transcript.streaming,

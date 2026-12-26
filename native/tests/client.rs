@@ -186,6 +186,24 @@ async fn composing_never_loses_or_repeats_a_message() {
         .await;
     assert!(!view.messages.iter().any(|m| m.text == "satu"));
 
+    // A queue belongs to its chat: hidden elsewhere, back on return, drained while away.
+    let home = view.active.clone();
+    app.send(Command::Send("slow".into()));
+    app.until("busy at home", |v| {
+        v.streaming && v.messages.last().is_some_and(|m| m.tools.iter().any(|t| t.running))
+    })
+    .await;
+    app.send(Command::Queue("nanti".into()));
+    app.until("queued at home", |v| v.queued.len() == 1).await;
+    app.send(Command::Open("long".into()));
+    let view = app.until("other chat", |v| v.active == "long" && !v.messages.is_empty()).await;
+    assert!(view.queued.is_empty());
+    app.send(Command::Open(home.clone()));
+    app.until("queue is back", |v| v.active == home && v.streaming && v.queued.len() == 1).await;
+    app.send(Command::Steer("lanjut".into()));
+    app.until("drained at home", |v| v.queued.is_empty() && !v.streaming && last(v).contains("Kartu demo"))
+        .await;
+
     // Steer a running turn; with none running the words become a new turn.
     app.send(Command::Send("slow".into()));
     app.until("busy again", |v| {
