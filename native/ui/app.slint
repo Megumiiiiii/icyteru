@@ -680,6 +680,7 @@ export component AppWindow inherits Window {
     callback save-media(string, string);
     callback open-file(int);
     callback remove-ref(int);
+    callback test-approval;
     callback preview-close;
     callback preview-open;
     callback preview-save;
@@ -1488,6 +1489,10 @@ export component AppWindow inherits Window {
                     text: "Low memory: draw without the GPU (after restart)";
                     checked <=> root.software-renderer;
                     toggled => { root.settings-changed(); }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
                 }
                 Text { text: "Drawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; }
                 Text { text: "Icyteru Native " + root.version; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }

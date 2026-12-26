@@ -440,10 +440,13 @@ pub struct Quota {
     pub resets: String,
 }
 
-pub async fn quotas(conn: &Conn, profile: &str) -> Vec<Quota> {
+/// The second value is true while the gateway still reads some provider's usage
+/// in the background; asking again a moment later then returns it.
+pub async fn quotas(conn: &Conn, profile: &str) -> (Vec<Quota>, bool) {
     let profile: String = url::form_urlencoded::byte_serialize(profile.as_bytes()).collect();
     let path = format!("/api/model/options?profile={profile}");
-    let Ok(body) = conn.get_json(&format!("{path}&explicit_only=1")).await else { return vec![] };
+    let Ok(body) = conn.get_json(&format!("{path}&explicit_only=1")).await else { return (vec![], false) };
+    let pending = body["providers"].as_array().into_iter().flatten().any(|p| p["usage_pending"] == true);
     let mut quotas = quotas_from(&body);
     let providers = body["providers"].as_array().into_iter().flatten();
     // Some providers are only asked for their usage when a picker wants it.
@@ -454,7 +457,7 @@ pub async fn quotas(conn: &Conn, profile: &str) -> Vec<Quota> {
         quotas.retain(|q| !extra.iter().any(|e| e.provider == q.provider));
         quotas.extend(extra);
     }
-    quotas
+    (quotas, pending)
 }
 
 fn quotas_from(body: &Value) -> Vec<Quota> {
@@ -464,6 +467,10 @@ fn quotas_from(body: &Value) -> Vec<Quota> {
         let slug = text(&provider, "slug").to_lowercase();
         let usage = &provider["usage"];
         let mut windows = list(&usage["windows"]);
+        if windows.is_empty() {
+            // The last good reading, sent when a newer one could not be had.
+            windows = list(&usage["last_known"]["windows"]);
+        }
         windows.extend(list(&usage["accounts"]).iter().flat_map(|account| list(&account["windows"])));
         let past = |at: &str| chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|t| t < chrono::Utc::now());
         let used = windows.iter().filter_map(|w| {
@@ -614,11 +621,12 @@ mod tests {
             { "slug": "Anthropic", "usage": {
                 "windows": [{ "used_percent": 20 }, { "used_percent": 99, "resets_at": "2020-01-01T00:00:00Z" }],
                 "accounts": [{ "windows": [{ "used_percent": 63.4, "resets_at": "2999-01-01T00:00:00Z" }] }] } },
+            { "slug": "lama", "usage": { "windows": [], "last_known": { "windows": [{ "used_percent": 10 }] } } },
             { "slug": "nous", "plan_usage": { "gauges": [{ "left_fraction": 0.5 }] } },
             { "slug": "kosong" },
         ]});
         let found: Vec<_> = quotas_from(&body).into_iter().map(|q| (q.provider, q.remaining)).collect();
-        assert_eq!(found, [("anthropic".into(), 37), ("nous".into(), 50)]);
+        assert_eq!(found, [("anthropic".into(), 37), ("lama".into(), 90), ("nous".into(), 50)]);
     }
 
     #[test]

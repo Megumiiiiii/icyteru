@@ -37,6 +37,8 @@ DROP_SUBMIT = {"armed": False}
 APPROVALS = []
 CLARIFIES = []
 CARD = {}
+INVENTORY = {"asked": 0}
+SOCKETS = []
 
 
 def card(**changes):
@@ -199,6 +201,7 @@ async def socket(request):
             entry = waiting.pop(0)
             asyncio.create_task(turn(session, entry["text"]))
 
+    SOCKETS.append(event)
     await event("gateway.ready", {})
     async for message in ws:
         frame = json.loads(message.data)
@@ -323,6 +326,10 @@ async def socket(request):
 
 
 async def inventory(_):
+    # Usage is read in the background: the first answers only say so.
+    INVENTORY["asked"] += 1
+    if INVENTORY["asked"] < 3:
+        return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["glm-5"], "usage_pending": True}]})
     usage = {"windows": [{"used_percent": 27, "resets_at": "2999-01-01T00:00:00Z"}]}
     return web.json_response({**MODEL, "providers": [{"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"], "usage": usage}]})
 
@@ -360,6 +367,12 @@ async def answer_approval(request):
     return web.json_response({"ok": True})
 
 
+async def test_approval(request):
+    session = (await request.json())["session_id"]
+    await SOCKETS[-1]("approval.request", {"prompt_id": "uji", "command": "echo 'Icyteru approval test'", "choices": ["once", "deny"], "test": True}, session)
+    return web.json_response({"ok": True, "session_id": session})
+
+
 async def answer_clarify(request):
     body = await request.json()
     CLARIFIES.clear()
@@ -383,5 +396,6 @@ app.router.add_get("/api/plugins/icyteru-push/pending-approvals", pending)
 app.router.add_get("/api/plugins/icyteru-push/pending-clarify", pending)
 app.router.add_post("/api/plugins/icyteru-push/answer-approval", answer_approval)
 app.router.add_post("/api/plugins/icyteru-push/answer-clarify", answer_clarify)
+app.router.add_post("/api/plugins/icyteru-push/test-approval", test_approval)
 app.router.add_get("/log", log)
 web.run_app(app, host="127.0.0.1", port=PORT, print=None)

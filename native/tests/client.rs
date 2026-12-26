@@ -330,4 +330,9 @@ async fn other_chats_and_connections_are_answered() {
     app.send(Command::LoadModels);
     let view = app.until("quota", |v| !v.quotas.is_empty()).await;
     assert_eq!((view.quotas[0].provider.as_str(), view.quotas[0].remaining), ("opencode-go", 73));
+
+    app.send(Command::TestApproval);
+    let view = app.until("test approval", |v| v.prompt.is_some()).await;
+    app.send(Command::Answer(view.prompt.unwrap(), vec!["once".into()]));
+    app.until("test answered", |v| v.prompt.is_none()).await;
 }

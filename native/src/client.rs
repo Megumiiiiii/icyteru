@@ -222,6 +222,8 @@ pub enum Command {
         target: Option<(String, bool, serde_json::Map<String, Value>)>,
     },
     HideConnection,
+    /// Ask the gateway for a harmless approval card.
+    TestApproval,
     ClearNotice,
 }
 
@@ -267,7 +269,8 @@ enum Input {
     Remote(u64, Option<Vec<Prompt>>),
     PollRemote(u64),
     RemoteAnswered(String, Result<(), String>),
-    Quotas(Vec<Quota>),
+    /// Quotas, whether more are on their way, and how often that was asked.
+    Quotas(u64, (Vec<Quota>, bool), u8),
     Connection(String, Result<Value, String>),
     ConnectionAnswered(String, bool, Result<(), String>),
     PollConnection(String),
@@ -885,6 +888,17 @@ impl Client {
             Command::LoadEarlier => self.load_earlier(),
             Command::Answer(prompt, answers) => self.answer(prompt, answers),
             Command::Connection { id, target } => self.answer_connection(id, target),
+            Command::TestApproval => {
+                let Some(conn) = self.conn.clone() else { return };
+                let session = self.live.as_ref().map(|l| l.stored.clone()).unwrap_or_default();
+                self.spawn(async move {
+                    let path = "/api/plugins/icyteru-push/test-approval";
+                    Input::Notice(match conn.post_json(path, &json!({ "session_id": session })).await {
+                        Ok(_) => "Test approval sent. It runs nothing, whatever you answer.".into(),
+                        Err(error) => format!("Could not send a test approval: {error}"),
+                    })
+                });
+            }
             Command::HideConnection => self.view.connection = None,
             Command::ClearNotice => self.view.notice.clear(),
         }
@@ -1302,12 +1316,22 @@ impl Client {
         });
     }
 
+    fn load_quotas(&self, tries: u8) {
+        let Some(conn) = self.conn.clone() else { return };
+        let (epoch, profile) = (self.conn_epoch, self.view.profile.clone());
+        self.spawn(async move {
+            if tries > 0 {
+                sleep(Duration::from_secs(2)).await;
+            }
+            Input::Quotas(epoch, ops::quotas(&conn, &profile).await, tries)
+        });
+    }
+
     fn load_models(&self) {
         let Some(conn) = self.conn.clone() else { return };
         let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
         let live = self.live.as_ref().map(|l| l.live.clone());
-        let (quota_conn, quota_profile) = (conn.clone(), profile.clone());
-        self.spawn(async move { Input::Quotas(ops::quotas(&quota_conn, &quota_profile).await) });
+        self.load_quotas(0);
         self.spawn(
             async move { Input::Models(epoch, ops::inventory(&conn, live.as_deref(), &profile).await) },
         );
@@ -1887,7 +1911,17 @@ impl Client {
                     self.view.notice = format!("Hermes did not take the answer: {error}");
                 }
             }
-            Input::Quotas(quotas) => self.view.quotas = Arc::new(quotas),
+            Input::Quotas(epoch, (quotas, pending), tries) => {
+                if epoch != self.conn_epoch {
+                    return;
+                }
+                if pending && tries < 5 {
+                    self.load_quotas(tries + 1);
+                }
+                if !quotas.is_empty() || !pending {
+                    self.view.quotas = Arc::new(quotas);
+                }
+            }
             Input::PollConnection(id) => {
                 let open = self.view.connection.as_ref().is_some_and(|c| c.id == id && !c.settled);
                 if let (true, Some(chat)) = (open, self.chat()) {

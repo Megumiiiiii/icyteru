@@ -236,6 +236,7 @@ fn wire(window: &AppWindow, state: &Rc<RefCell<State>>, commands: &mpsc::Unbound
     };
     window.on_new_chat(simple(|| Command::NewChat));
     window.on_stop(simple(|| Command::Stop));
+    window.on_test_approval(simple(|| Command::TestApproval));
     window.on_load_earlier(simple(|| Command::LoadEarlier));
 
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
