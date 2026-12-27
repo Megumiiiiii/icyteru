@@ -336,6 +336,17 @@ async def socket(request):
             RUNNING.discard(session)
             await ws.close()
             return
+        elif text == "tall":
+            # A last row that is taller than the window, while the turn goes on.
+            todos = [{"id": f"t{n}", "content": f"Langkah nomor {n}", "status": "completed" if n < 20 else "pending"} for n in range(34)]
+            await event("tool.start", {"tool_id": "m0", "name": "todo_list", "args": {"todos": todos}}, session)
+            await asyncio.sleep(0.1)
+            await event("tool.complete", {"tool_id": "m0", "name": "todo_list", "result": json.dumps({"todos": todos})}, session)
+            rows.append({"role": "assistant", "content": "", "timestamp": time.time(),
+                         "tool_calls": [{"id": "m0", "function": {"name": "todo_list", "arguments": json.dumps({"todos": todos})}}]})
+            rows.append({"role": "tool", "tool_call_id": "m0", "content": json.dumps({"todos": todos}), "timestamp": time.time()})
+            await asyncio.sleep(25)
+            answer = "Selesai."
         elif text == "team":
             todos = [{"id": "a", "content": "Cari penyebab scroll yang loncat", "status": "completed"},
                      {"id": "b", "content": "Benerin pil grup dan blok Input/Output", "status": "in_progress"},

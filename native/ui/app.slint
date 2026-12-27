@@ -5,7 +5,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review, end }
 
 export enum MediaState { idle, ready, failed }
 
@@ -1024,8 +1024,8 @@ component MessageRow inherits TouchArea {
         padding-right: root.inset;
         private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.thought || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
         private property <bool> attached: root.entry.kind == RowKind.media || root.entry.kind == RowKind.time || root.entry.kind == RowKind.mention;
-        padding-top: root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
-        padding-bottom: root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px;
+        padding-top: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
+        padding-bottom: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px;
 
         if root.entry.kind == RowKind.user: HorizontalLayout {
             alignment: end;
@@ -1559,6 +1559,8 @@ component MessageRow inherits TouchArea {
             if copy-reply.hint == "" && !answer.hovered && !again.hovered: StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
             if copy-reply.hint != "" || answer.hovered || again.hovered: Text { text: copy-reply.hint != "" ? copy-reply.hint : answer.hovered ? answer.label : again.label; color: Theme.ink; font-size: 11.5px; vertical-alignment: center; }
         }
+        // The list is followed to this row: a taller one would be shown from its top.
+        if root.entry.kind == RowKind.end: Rectangle { height: 1px; }
         if root.entry.kind == RowKind.earlier: HorizontalLayout {
             alignment: center;
             Chip { text: "Load earlier messages"; clicked => { root.load-earlier(); } }

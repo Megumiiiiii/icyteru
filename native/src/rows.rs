@@ -793,6 +793,9 @@ impl Rows {
     /// Returns how many rows appeared above the ones that stayed.
     pub fn update(&mut self, source: Source) -> usize {
         let mut next = self.gather(&source);
+        if !next.is_empty() {
+            next.push(row(RowKind::End));
+        }
         self.source = source;
 
         let old = self.model.row_count();
@@ -816,7 +819,8 @@ impl Rows {
         for _ in new_mid..old_mid {
             self.model.remove(head + new_mid);
         }
-        if tail > 0 && head <= 1 { new_mid.saturating_sub(old_mid) } else { 0 }
+        // The end row always stays.
+        if tail > 1 && head <= 1 { new_mid.saturating_sub(old_mid) } else { 0 }
     }
 }
 
@@ -827,7 +831,9 @@ mod tests {
     use serde_json::json;
 
     fn kinds(rows: &Rows) -> Vec<RowKind> {
-        rows.model.iter().map(|r| r.kind).collect()
+        let kinds: Vec<RowKind> = rows.model.iter().map(|r| r.kind).collect();
+        assert!(kinds.iter().rev().skip(1).all(|kind| *kind != RowKind::End));
+        kinds.into_iter().filter(|kind| *kind != RowKind::End).collect()
     }
 
     fn show(rows: &mut Rows, t: &Transcript) -> usize {
@@ -858,7 +864,7 @@ mod tests {
         let older = Transcript::from_rows(&[json!({"role": "user", "content": "lama"})]).messages;
         t.messages.splice(0..0, older);
         assert_eq!(show(&mut rows, &t), 1);
-        assert_eq!(rows.model.row_count(), 6);
+        assert_eq!(rows.model.row_count(), 7);
         show(&mut rows, &Transcript::default());
         assert_eq!(rows.model.row_count(), 0);
     }

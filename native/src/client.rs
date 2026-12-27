@@ -562,7 +562,7 @@ enum Input {
     CompressExpired(String),
     Models(u64, Result<Inventory, String>),
     ModelChanged(u64, Result<ModelChange, String>),
-    Reasoning(u64, String, String),
+    Reasoning(u64, u64, String, String),
     ReasoningSet(u64, Result<String, String>),
     RefreshRows(u64),
     Rows(u64, Result<History, String>),
@@ -659,6 +659,8 @@ struct Client {
     retries: usize,
     create_keys: Option<(Vec<String>, Vec<String>)>,
     live: Option<Live>,
+    /// Counts the picks of an effort, as an answer from before one is out of date.
+    effort_picks: u64,
     /// Where new chats start.
     next_place: Place,
     /// The gateway's time of the last news.
@@ -711,6 +713,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         retries: 0,
         create_keys: None,
         live: None,
+        effort_picks: 0,
         next_place: Place::default(),
         news_since: None,
         visit: None,
@@ -1446,6 +1449,7 @@ impl Client {
             }
             Command::Pin(id, pinned) => {
                 let Some(conn) = self.conn.clone() else { return };
+                self.list_epoch += 1;
                 let mut rows = self.view.sessions.to_vec();
                 rows.iter_mut().filter(|s| s.id == id).for_each(|s| s.pinned = pinned);
                 self.view.sessions = Arc::new(merge_sessions(vec![rows]));
@@ -1459,6 +1463,8 @@ impl Client {
             }
             Command::Rename(id, title) => {
                 let Some(conn) = self.conn.clone() else { return };
+                // A list that is on its way still has the old name.
+                self.list_epoch += 1;
                 for row in Arc::make_mut(&mut self.view.sessions).iter_mut().filter(|s| s.id == id) {
                     row.title = title.clone();
                 }
@@ -2131,11 +2137,11 @@ impl Client {
 
     fn load_reasoning(&self) {
         let Some(conn) = self.conn.clone() else { return };
-        let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
+        let (epoch, picks, profile) = (self.chat_epoch, self.effort_picks, self.view.profile.clone());
         let live = self.live.as_ref().map(|l| l.live.clone());
         self.spawn(async move {
             let (session, global) = ops::reasoning(&conn, live.as_deref(), &profile).await;
-            Input::Reasoning(epoch, session, global)
+            Input::Reasoning(epoch, picks, session, global)
         });
     }
 
@@ -2159,6 +2165,7 @@ impl Client {
     }
 
     fn set_reasoning(&mut self, level: String) {
+        self.effort_picks += 1;
         let Some(target) = self.target() else {
             return self.view.notice = OFFLINE.into();
         };
@@ -2882,8 +2889,10 @@ impl Client {
                 }
                 Err(error) => self.view.notice = format!("Could not change the model: {error}"),
             },
-            Input::Reasoning(epoch, session, global) if epoch == self.chat_epoch => {
-                self.view.reasoning = session;
+            Input::Reasoning(epoch, picks, session, global) if epoch == self.chat_epoch => {
+                if picks == self.effort_picks {
+                    self.view.reasoning = session;
+                }
                 self.view.global_reasoning = global;
             }
             Input::ReasoningSet(epoch, result) if epoch == self.chat_epoch => match result {
