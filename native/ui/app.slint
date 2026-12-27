@@ -307,6 +307,8 @@ component Chip inherits Rectangle {
     in property <bool> primary;
     in property <bool> danger;
     in property <bool> enabled: true;
+    // Shows its edge only under the pointer.
+    in property <bool> quiet;
     callback clicked;
     height: 30px;
     min-width: label.preferred-width + 24px;
@@ -314,7 +316,7 @@ component Chip inherits Rectangle {
     border-radius: 15px;
     opacity: enabled ? 1 : 0.5;
     background: primary ? Theme.accent : touch.has-hover ? Theme.line : transparent;
-    border-width: primary ? 0px : 1px;
+    border-width: primary || (quiet && !touch.has-hover) ? 0px : 1px;
     border-color: Theme.line;
     accessible-role: button;
     accessible-label: text;
@@ -539,6 +541,33 @@ component CopyButton inherits Rectangle {
 }
 
 // A button that is only a drawing; whoever shows it can name it on hover.
+// Sends, or stops what is running.
+component SendButton inherits Rectangle {
+    in property <bool> stop;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: touch.has-hover ? Theme.accent.mix(Theme.ink, 0.86) : Theme.accent;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: stop ? "Stop" : "Send";
+    accessible-enabled: enabled;
+    accessible-action-default => { touch.clicked(); }
+    if root.stop: Rectangle { width: 11px; height: 11px; border-radius: 2.5px; background: Theme.accent-ink; }
+    if !root.stop: Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.accent-ink;
+        stroke-width: 2.2px;
+        commands: "M12 20 V4.5 M5 11.5 L12 4.5 L19 11.5";
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component GlyphButton inherits Rectangle {
     in property <string> label;
     in property <string> commands;
@@ -2099,6 +2128,8 @@ export component AppWindow inherits Window {
     in property <bool> wheel-down;
     // A streaming reply outgrows the scroll towards it, so getting close counts.
     private property <bool> arriving: root.wheel-down && root.below < (root.streaming ? 160px : 2px);
+    // Beside the composer and the cards above it, which are no wider than is good to read.
+    private property <length> gutter: max(16px, (root.width - root.sidebar-width - 760px) / 2);
     private property <length> below: transcript.content-y + transcript.content-height - transcript.visible-height;
 
     callback connect;
@@ -2383,7 +2414,7 @@ export component AppWindow inherits Window {
                     padding-right: 12px;
                     spacing: 8px;
                     Field { horizontal-stretch: 1; min-width: 60px; placeholder: "Search chats"; text <=> root.search; edited => { root.search-changed(); } }
-                    Chip { text: "New"; primary: true; height: 32px; clicked => { root.page = ""; root.new-chat(); } }
+                    HeadButton { label: "New chat"; commands: "M12 5 V19 M5 12 H19"; clicked => { root.page = ""; root.new-chat(); } }
                 }
                 if root.search != "" && root.sessions.length == 0: Text {
                     text: "No chats found";
@@ -2405,7 +2436,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding: 10px;
                     spacing: 8px;
-                    Chip { text: "Settings"; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+                    Chip { text: "Settings"; quiet: true; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
                 }
             }
         }
@@ -2416,6 +2447,8 @@ export component AppWindow inherits Window {
             horizontal-stretch: 1;
             background: Theme.panel;
             VerticalLayout {
+                // Its width comes from the window alone; the gutter is made from that.
+                x: 0px;
                 HorizontalLayout {
                     padding: 12px;
                     padding-left: 20px;
@@ -2425,16 +2458,19 @@ export component AppWindow inherits Window {
                     if root.agent-count > 0: Chip {
                         text: root.agents-working > 0 ? root.agents-working + " working" : root.agent-count + (root.agent-count == 1 ? " subagent" : " subagents");
                         height: 28px;
+                        quiet: true;
                         primary: root.agents-working > 0;
                         clicked => { root.inspect(""); }
                     }
                     Chip {
                         text: root.reasoning-label;
+                        quiet: true;
                         height: 28px;
                         clicked => { root.menu = root.menu == "reasoning" ? "" : "reasoning"; }
                     }
                     Chip {
                         text: root.model != "" ? root.model : "Model";
+                        quiet: true;
                         height: 28px;
                         clicked => {
                             if root.menu == "model" { root.menu = ""; } else { root.menu = "model"; root.open-models(); }
@@ -2528,6 +2564,8 @@ export component AppWindow inherits Window {
 
                 if root.compress-visible: HorizontalLayout {
                     padding: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-bottom: 0px;
                     Rectangle {
                         background: Theme.card;
@@ -2543,8 +2581,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.tasks.length > 0: HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-top: 8px;
                     Rectangle {
                         border-radius: 10px;
@@ -2589,7 +2627,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.streaming && !root.answering: HorizontalLayout {
-                    padding-left: 28px;
+                    padding-left: root.gutter + 8px;
                     padding-top: 9px;
                     Text { text: root.status; color: Theme.muted; font-size: 13px; overflow: elide; }
                 }
@@ -2597,6 +2635,8 @@ export component AppWindow inherits Window {
                 if root.connection-visible: HorizontalLayout {
                     vertical-stretch: 0;
                     padding: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-bottom: 0px;
                     Rectangle {
                         background: Theme.card;
@@ -2659,6 +2699,8 @@ export component AppWindow inherits Window {
                 if root.prompt-visible: HorizontalLayout {
                     vertical-stretch: 0;
                     padding: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-bottom: 0px;
                     Rectangle {
                         background: Theme.card;
@@ -2727,8 +2769,8 @@ export component AppWindow inherits Window {
                 }
 
                 if root.queue.length > 0: VerticalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-top: 10px;
                     spacing: 6px;
                     HorizontalLayout {
@@ -2777,8 +2819,8 @@ export component AppWindow inherits Window {
                 }
 
                 if root.files.length > 0 || root.refs.length > 0 || root.reply-label != "": VerticalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-top: 10px;
                     spacing: 6px;
                     if root.reply-label != "": HorizontalLayout {
@@ -2837,8 +2879,8 @@ export component AppWindow inherits Window {
                 }
 
                 if root.slash.length > 0 && composer.has-focus: HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     padding-top: 10px;
                     Rectangle {
                         background: Theme.card;
@@ -2858,117 +2900,124 @@ export component AppWindow inherits Window {
                 }
 
                 composer-area := HorizontalLayout {
-                    padding: 14px;
+                    padding-top: 12px;
+                    padding-bottom: 18px;
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
                     Rectangle {
                         background: Theme.card;
-                        border-radius: 20px;
+                        border-radius: 22px;
                         border-width: root.drop-active || Drag.id != "" ? 2px : 1px;
-                        border-color: composer.has-focus || root.drop-active || Drag.id != "" ? Theme.accent : Theme.line;
-                        HorizontalLayout {
-                            padding: 8px;
-                            padding-left: 8px;
-                            spacing: 10px;
-                            VerticalLayout {
-                                alignment: end;
-                                IconButton { height: 30px; text: "+"; label: "Attach files"; clicked => { root.attach(); } }
-                            }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                field := Flickable {
-                                    height: max(24px, min(composer.preferred-height, 150px));
-                                    content-height: composer.height;
-                                    content-width: self.width;
-                                    composer := TextInput {
-                                        width: field.width;
-                                        height: max(field.height, self.preferred-height);
-                                        single-line: false;
-                                        wrap: word-wrap;
-                                        color: Theme.ink;
+                        border-color: root.drop-active || Drag.id != "" ? Theme.accent : composer.has-focus ? Theme.accent.with-alpha(0.55) : Theme.line;
+                        // It would only darken glass.
+                        drop-shadow-blur: Theme.liquid ? 0px : 22px;
+                        drop-shadow-offset-y: Theme.liquid ? 0px : 6px;
+                        drop-shadow-color: Theme.liquid ? transparent : Theme.dark ? #00000066 : #00000024;
+                        TouchArea { mouse-cursor: text; clicked => { composer.focus(); } }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                padding-top: 5px;
+                            field := Flickable {
+                                height: max(24px, min(composer.preferred-height, 190px));
+                                content-height: composer.height;
+                                content-width: self.width;
+                                composer := TextInput {
+                                    width: field.width;
+                                    height: max(field.height, self.preferred-height);
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    color: Theme.ink;
+                                    font-size: 14.5px;
+                                    vertical-alignment: center;
+                                    selection-background-color: Theme.accent;
+                                    selection-foreground-color: Theme.accent-ink;
+                                    accessible-role: text-input;
+                                    accessible-label: "Message";
+                                    private property <length> caret-y;
+                                    cursor-position-changed(position) => {
+                                        self.caret-y = position.y - (self.height - self.preferred-height) / 2;
+                                        if position.y + field.content-y < 0px {
+                                            field.content-y = -position.y;
+                                        } else if position.y + 22px + field.content-y > field.height {
+                                            field.content-y = field.height - position.y - 22px;
+                                        }
+                                    }
+                                    edited => { root.draft-changed(); }
+                                    key-pressed(event) => {
+                                        if root.slash.length > 0 {
+                                            if event.text == Key.DownArrow {
+                                                root.slash-index = mod(root.slash-index + 1, root.slash.length);
+                                                return accept;
+                                            }
+                                            if event.text == Key.UpArrow {
+                                                root.slash-index = mod(root.slash-index + root.slash.length - 1, root.slash.length);
+                                                return accept;
+                                            }
+                                            if event.text == Key.Tab || (event.text == Key.Return && !event.modifiers.shift) {
+                                                root.slash-pick(root.slash-index);
+                                                return accept;
+                                            }
+                                        }
+                                        if event.text == Key.Escape {
+                                            root.menu = "";
+                                            root.slash-pick(-1);
+                                            return accept;
+                                        }
+                                        if event.modifiers.shift && !event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                                            root.history(event.text == Key.UpArrow);
+                                            return accept;
+                                        }
+                                        // On the first and last line there is no line to go to: go to the end of the text.
+                                        if !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt {
+                                            if event.text == Key.DownArrow && self.caret-y + 30px > self.preferred-height {
+                                                self.set-selection-offsets(100000000, 100000000);
+                                                return accept;
+                                            }
+                                            if event.text == Key.UpArrow && self.caret-y < 10px {
+                                                self.set-selection-offsets(0, 0);
+                                                return accept;
+                                            }
+                                        }
+                                        // Files and pictures on the clipboard become attachments.
+                                        if event.modifiers.control && (event.text == "v" || event.text == "V") && root.paste() {
+                                            return accept;
+                                        }
+                                        if event.text == Key.Return && !event.modifiers.shift {
+                                            if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.answering {
+                                                root.send-with(event.modifiers.control ? "steer" : "queue");
+                                            } else {
+                                                root.submit();
+                                            }
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                    Text {
+                                        visible: composer.text == "" && composer.preedit-text == "";
+                                        x: 0;
+                                        height: 100%;
+                                        text: root.online ? "Message " + root.assistant : "Waiting for the gateway…";
+                                        color: Theme.muted;
                                         font-size: 14.5px;
                                         vertical-alignment: center;
-                                        selection-background-color: Theme.accent;
-                                        selection-foreground-color: Theme.accent-ink;
-                                        accessible-role: text-input;
-                                        accessible-label: "Message";
-                                        private property <length> caret-y;
-                                        cursor-position-changed(position) => {
-                                            self.caret-y = position.y - (self.height - self.preferred-height) / 2;
-                                            if position.y + field.content-y < 0px {
-                                                field.content-y = -position.y;
-                                            } else if position.y + 22px + field.content-y > field.height {
-                                                field.content-y = field.height - position.y - 22px;
-                                            }
-                                        }
-                                        edited => { root.draft-changed(); }
-                                        key-pressed(event) => {
-                                            if root.slash.length > 0 {
-                                                if event.text == Key.DownArrow {
-                                                    root.slash-index = mod(root.slash-index + 1, root.slash.length);
-                                                    return accept;
-                                                }
-                                                if event.text == Key.UpArrow {
-                                                    root.slash-index = mod(root.slash-index + root.slash.length - 1, root.slash.length);
-                                                    return accept;
-                                                }
-                                                if event.text == Key.Tab || (event.text == Key.Return && !event.modifiers.shift) {
-                                                    root.slash-pick(root.slash-index);
-                                                    return accept;
-                                                }
-                                            }
-                                            if event.text == Key.Escape {
-                                                root.menu = "";
-                                                root.slash-pick(-1);
-                                                return accept;
-                                            }
-                                            if event.modifiers.shift && !event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
-                                                root.history(event.text == Key.UpArrow);
-                                                return accept;
-                                            }
-                                            // On the first and last line there is no line to go to: go to the end of the text.
-                                            if !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt {
-                                                if event.text == Key.DownArrow && self.caret-y + 30px > self.preferred-height {
-                                                    self.set-selection-offsets(100000000, 100000000);
-                                                    return accept;
-                                                }
-                                                if event.text == Key.UpArrow && self.caret-y < 10px {
-                                                    self.set-selection-offsets(0, 0);
-                                                    return accept;
-                                                }
-                                            }
-                                            // Files and pictures on the clipboard become attachments.
-                                            if event.modifiers.control && (event.text == "v" || event.text == "V") && root.paste() {
-                                                return accept;
-                                            }
-                                            if event.text == Key.Return && !event.modifiers.shift {
-                                                if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.answering {
-                                                    root.send-with(event.modifiers.control ? "steer" : "queue");
-                                                } else {
-                                                    root.submit();
-                                                }
-                                                return accept;
-                                            }
-                                            return reject;
-                                        }
-                                        Text {
-                                            visible: composer.text == "" && composer.preedit-text == "";
-                                            x: 0;
-                                            height: 100%;
-                                            text: root.online ? "Message " + root.assistant : "Waiting for the gateway…";
-                                            color: Theme.muted;
-                                            font-size: 14.5px;
-                                            vertical-alignment: center;
-                                        }
                                     }
                                 }
                             }
-                            VerticalLayout {
-                                alignment: end;
-                                Chip {
-                                    text: root.streaming && !root.has-draft ? "Stop" : "Send";
-                                    primary: true;
+                            }
+                            HorizontalLayout {
+                                VerticalLayout {
+                                    alignment: end;
+                                    HeadButton { label: "Attach files"; commands: "M12 5 V19 M5 12 H19"; clicked => { root.attach(); } }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                SendButton {
+                                    stop: root.streaming && !root.has-draft;
                                     enabled: root.online;
-                                    clicked => { if root.streaming && !root.has-draft { root.stop(); } else { root.submit(); } }
+                                    clicked => { if self.stop { root.stop(); } else { root.submit(); } }
                                 }
                             }
                         }
@@ -2981,7 +3030,7 @@ export component AppWindow inherits Window {
     if root.menu != "": TouchArea { clicked => { root.menu = ""; } }
 
     if root.menu == "send": Rectangle {
-        x: root.width - self.width - 14px;
+        x: root.width - self.width - root.gutter;
         y: root.height - composer-area.height - self.height + 6px;
         width: 250px;
         height: send-rows.preferred-height;
