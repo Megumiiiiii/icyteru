@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::State,
     client::{self, Command, QueueState, View},
-    media,
+    listing, media,
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
     rows,
     transcript::Role,
@@ -504,7 +504,27 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
         weak.unwrap().invoke_jump_to_end();
     });
 
+    let breaking = window.as_weak();
     let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_break_line(move |text, caret| {
+        match listing::next(&text, caret.max(0) as usize) {
+            Some(listing::Next::End(start)) => start as i32,
+            Some(listing::Next::Item(marker)) => {
+                // Typed after the break itself, so undo treats both like any other typing.
+                let weak = breaking.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    let Some(window) = weak.upgrade() else { return };
+                    let text = slint::SharedString::from(marker);
+                    let window = window.window();
+                    window.dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+                    window.dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+                });
+                -1
+            }
+            None => -1,
+        }
+    });
+
     window.on_draft_changed(move || {
         shared.borrow_mut().composer.recalled = None;
         paint_slash(&weak.unwrap());

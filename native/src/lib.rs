@@ -12,6 +12,7 @@ pub mod gateway;
 pub mod inbox;
 pub mod inspector;
 pub mod instance;
+pub mod listing;
 pub mod markdown;
 pub mod media;
 pub mod ops;

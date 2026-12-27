@@ -2053,6 +2053,8 @@ export component AppWindow inherits Window {
     in property <bool> on-windows;
     in-out property <bool> stay;
     in-out property <bool> autostart;
+    // The marker to take away as a list ends: where it starts, or -1.
+    callback break-line(string, int) -> int;
     in-out property <bool> toasts-on;
     in property <bool> updates;
     in property <string> update-version;
@@ -3073,6 +3075,13 @@ export component AppWindow inherits Window {
                                         // Files and pictures on the clipboard become attachments.
                                         if event.modifiers.control && (event.text == "v" || event.text == "V") && root.paste() {
                                             return accept;
+                                        }
+                                        if event.text == Key.Return && event.modifiers.shift && self.cursor-position-byte-offset == self.anchor-position-byte-offset {
+                                            // The break that follows replaces what is selected.
+                                            if root.break-line(self.text, self.cursor-position-byte-offset) >= 0 {
+                                                self.set-selection-offsets(root.break-line(self.text, self.cursor-position-byte-offset), self.cursor-position-byte-offset);
+                                            }
+                                            return reject;
                                         }
                                         if event.text == Key.Return && !event.modifiers.shift {
                                             if root.streaming && root.online && composer.text != "" && !composer.text.starts-with("/") && !root.answering {
