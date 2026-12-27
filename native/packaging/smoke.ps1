@@ -67,7 +67,9 @@ if (Test-Path "$logs\crash.txt") { throw 'Being closed counted as a crash.' }
 # An update over the running app, the way the app starts it.
 $app = Start-Process $exe -PassThru
 Start-Sleep 5
-Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/relaunch=1' -Wait
+# Not with -Wait: that also waits for the app which the installer starts again.
+$update = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/relaunch=1' -PassThru
+if (-not $update.WaitForExit(120000)) { throw 'The update did not finish.' }
 Start-Sleep 6
 $running = @(Get-Process icyteru-native -ErrorAction SilentlyContinue)
 if ($running.Count -ne 1) { throw "After the update $($running.Count) instances run." }

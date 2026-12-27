@@ -57,6 +57,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install and run it
+        timeout-minutes: 12
         run: ./packaging/smoke.ps1
 
       - uses: actions/upload-artifact@v4
