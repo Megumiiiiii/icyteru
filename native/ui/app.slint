@@ -42,6 +42,10 @@ export struct Row {
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool }
 
+export struct ProfileItem { name: string, label: string, detail: string, initial: string, picture: image, has-picture: bool, current: bool, pinned: bool, hidden: bool }
+
+export struct InboxItem { id: string, title: string, source: string, time: string, preview: string, unread: bool, running: bool }
+
 export struct Choice { label: string, selected: bool }
 
 export struct FileChip { name: string, badge: string, picture: image, has-picture: bool }
@@ -76,6 +80,17 @@ export global Pointer {
     callback before-copy();
     callback selected(string);
     callback target(string, string);
+}
+
+// A chat being dragged, and the pinned one it is held next to.
+export global Drag {
+    in-out property <string> id;
+    in-out property <string> title;
+    in-out property <bool> pinned;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> over;
+    in-out property <bool> after;
 }
 
 // Text selected across several rows; see src/select.rs.
@@ -368,6 +383,7 @@ component CopyButton inherits Rectangle {
 component GlyphButton inherits Rectangle {
     in property <string> label;
     in property <string> commands;
+    in property <bool> active;
     out property <bool> hovered: touch.has-hover;
     callback clicked;
     width: 28px;
@@ -382,7 +398,7 @@ component GlyphButton inherits Rectangle {
         height: 15px;
         viewbox-width: 24;
         viewbox-height: 24;
-        stroke: touch.has-hover ? Theme.ink : Theme.muted;
+        stroke: root.active ? Theme.accent : touch.has-hover ? Theme.ink : Theme.muted;
         stroke-width: 1.3px;
         commands: root.commands;
     }
@@ -1294,7 +1310,40 @@ component SessionRow inherits Rectangle {
     accessible-expandable: root.item.header;
     accessible-expanded: root.item.open;
     accessible-action-default => { touch.clicked(); }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    callback dropped;
+    private property <bool> far;
+    private property <bool> held: Drag.id != "" && Drag.id == root.item.id;
+    // Where a dragged pinned chat would go: 1 above this one, 2 below it.
+    private property <int> spot: !Drag.pinned || Drag.id == "" || held || !root.item.pinned || Drag.x > root.width
+        || Drag.y < root.absolute-position.y || Drag.y >= root.absolute-position.y + root.height ? 0
+        : Drag.y < root.absolute-position.y + root.height / 2 ? 1 : 2;
+    changed spot => {
+        if spot != 0 { Drag.over = root.item.id; Drag.after = spot == 2; }
+        else if Drag.over == root.item.id { Drag.over = ""; }
+    }
+    opacity: held ? 0.45 : 1;
+    touch := TouchArea {
+        mouse-cursor: Drag.id != "" ? MouseCursor.grabbing : MouseCursor.pointer;
+        clicked => { if !root.far { root.clicked(); } }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down { root.far = false; }
+            else if event.kind != PointerEventKind.move && root.held { root.dropped(); }
+        }
+        moved => {
+            if !self.pressed || root.item.header || root.editing { return; }
+            if !root.far && max(abs(self.mouse-x - self.pressed-x), abs(self.mouse-y - self.pressed-y)) > 6px {
+                root.far = true;
+                Drag.title = root.item.title;
+                Drag.pinned = root.item.pinned;
+                Drag.id = root.item.id;
+            }
+            if root.far {
+                Drag.x = self.absolute-position.x + self.mouse-x;
+                Drag.y = self.absolute-position.y + self.mouse-y;
+            }
+        }
+    }
+    if root.spot != 0: Rectangle { x: 14px; y: root.spot == 1 ? 0px : root.height - 2px; width: root.width - 28px; height: 2px; border-radius: 1px; background: Theme.accent; }
     if root.item.header: HorizontalLayout {
         padding-left: 20px;
         padding-right: 20px;
@@ -1372,6 +1421,173 @@ component SessionRow inherits Rectangle {
                 height: 3px;
                 border-radius: 1.5px;
                 background: more.has-hover ? Theme.ink : Theme.muted;
+            }
+        }
+    }
+}
+
+component Avatar inherits Rectangle {
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> initial;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: has-picture ? transparent : Theme.accent.with-alpha(0.25);
+    if root.has-picture: Image { width: 100%; height: 100%; source: root.picture; }
+    if !root.has-picture: Text { text: root.initial; color: Theme.accent; font-size: root.width * 0.42; font-weight: 700; }
+}
+
+// A round button of the chat list's head, with a count when there is news.
+component HeadButton inherits Rectangle {
+    in property <string> label;
+    in property <string> commands;
+    in property <bool> current;
+    in property <int> news;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: current ? Theme.accent.with-alpha(0.22) : touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { touch.clicked(); }
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.current || touch.has-hover ? Theme.ink : Theme.muted;
+        stroke-width: 1.4px;
+        commands: root.commands;
+    }
+    if root.news > 0: Rectangle {
+        x: parent.width - self.width + 1px;
+        y: -1px;
+        width: max(15px, count.preferred-width + 8px);
+        height: 15px;
+        border-radius: 7.5px;
+        background: Theme.accent;
+        count := Text { text: root.news > 99 ? "99+" : root.news; color: Theme.accent-ink; font-size: 9.5px; font-weight: 700; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// An agent on the agents page: chat with it, keep it on top or put it away.
+component AgentCard inherits Rectangle {
+    in property <ProfileItem> item;
+    callback clicked;
+    callback pin;
+    callback hide;
+    private property <bool> hovered: touch.has-hover || pin-button.hovered || hide-button.hovered;
+    height: 74px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: item.current ? Theme.accent.with-alpha(0.6) : hovered ? Theme.accent.with-alpha(0.45) : Theme.line;
+    background: item.current ? Theme.accent.with-alpha(0.14) : hovered ? Theme.line : Theme.solid.with-alpha(0.6);
+    accessible-role: button;
+    accessible-label: item.label + (item.current ? ", current agent" : "");
+    accessible-action-default => { touch.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; Avatar { width: 46px; picture: root.item.picture; has-picture: root.item.has-picture; initial: root.item.initial; opacity: root.item.hidden ? 0.5 : 1; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text { min-width: 0px; text: root.item.label; color: Theme.ink; font-size: 14.5px; font-weight: 600; overflow: elide; }
+            Text { min-width: 0px; text: root.item.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
+        }
+        HorizontalLayout {
+            VerticalLayout {
+                alignment: center;
+                pin-button := GlyphButton {
+                    label: root.item.pinned ? "Unpin" : "Pin to the top";
+                    active: root.item.pinned;
+                    opacity: root.hovered || root.item.pinned ? 1 : 0;
+                    commands: "M9 4 H15 L14.2 10 L17.5 13.5 H6.5 L9.8 10 Z M12 13.5 V20.5";
+                    clicked => { root.pin(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                hide-button := GlyphButton {
+                    label: root.item.hidden ? "Show" : "Hide";
+                    opacity: root.hovered || root.item.hidden ? 1 : 0;
+                    commands: "M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12" + (root.item.hidden ? "" : " M4 20 L20 4");
+                    clicked => { root.hide(); }
+                }
+            }
+        }
+    }
+}
+
+component AgentGrid inherits VerticalLayout {
+    in property <[[ProfileItem]]> pairs;
+    callback open(string);
+    callback pin(string, bool);
+    callback hide(string, bool);
+    spacing: 10px;
+    for pair in root.pairs: HorizontalLayout {
+        spacing: 10px;
+        for agent in pair: AgentCard {
+            horizontal-stretch: 1;
+            preferred-width: 200px;
+            item: agent;
+            clicked => { root.open(agent.name); }
+            pin => { root.pin(agent.name, !agent.pinned); }
+            hide => { root.hide(agent.name, !agent.hidden); }
+        }
+        // Keeps a lone card in its column.
+        if pair.length == 1: Rectangle { horizontal-stretch: 1; preferred-width: 200px; }
+    }
+}
+
+component InboxCard inherits Rectangle {
+    in property <InboxItem> item;
+    callback clicked;
+    callback mark;
+    height: 76px;
+    accessible-role: button;
+    accessible-label: (item.unread ? "Unread, " : "") + item.title + ", " + item.source + ", " + item.time;
+    accessible-action-default => { touch.clicked(); }
+    Card {
+        x: 24px;
+        width: parent.width - 48px;
+        height: parent.height - 8px;
+        border-color: touch.has-hover ? Theme.accent : Theme.line;
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 10px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.item.unread ? Theme.accent : Theme.line; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { min-width: 0px; text: root.item.title; color: Theme.ink; font-size: 13.5px; font-weight: root.item.unread ? 600 : 400; overflow: elide; }
+                    Text { text: root.item.source; color: Theme.accent; font-size: 11.5px; vertical-alignment: center; }
+                    if root.item.running: Text { text: "Working"; color: Theme.accent; font-size: 11.5px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: root.item.time; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                }
+                Text { min-width: 0px; text: root.item.preview; color: Theme.muted; font-size: 12.5px; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                GlyphButton {
+                    label: root.item.unread ? "Mark as read" : "Mark as unread";
+                    commands: root.item.unread ? "M3 9 L12 3 L21 9 V20 H3 Z M3 9 L12 15 L21 9" : "M3 5 H21 V19 H3 Z M3 6 L12 13 L21 6";
+                    clicked => { root.mark(); }
+                }
             }
         }
     }
@@ -1475,8 +1691,32 @@ export component AppWindow inherits Window {
     in property <bool> streaming;
     in property <string> status;
     in property <bool> loading;
-    in property <[string]> profiles;
-    in-out property <int> profile-index;
+    in property <string> assistant: "Hermes";
+    in property <string> assistant-initial: "H";
+    in property <image> assistant-picture;
+    in property <bool> assistant-has-picture;
+    in property <[[ProfileItem]]> agent-cards;
+    in property <[[ProfileItem]]> hidden-cards;
+    in property <int> agent-count-shown;
+    in property <int> hidden-agents;
+    private property <bool> hidden-shown;
+    // What covers the chat: "inbox", "bots" or nothing.
+    in-out property <string> page;
+    in-out property <length> sidebar-width: 270px;
+    in property <[InboxItem]> inbox;
+    in property <int> inbox-unread;
+    // All, routines, Telegram, Discord.
+    in property <[int]> inbox-counts: [0, 0, 0, 0];
+    in-out property <int> inbox-filter;
+    in-out property <bool> inbox-read;
+    // Whether to ask Hermes again as well.
+    callback inbox-changed(bool);
+    callback inbox-mark(string, bool);
+    callback pin-agent(string, bool);
+    callback hide-agent(string, bool);
+    callback sidebar-resized;
+    // Whether the dragged chat was let go over the composer.
+    callback session-dropped(bool);
     in property <[SessionItem]> sessions;
     in property <[Row]> rows;
     in property <image> background-image;
@@ -1532,8 +1772,8 @@ export component AppWindow inherits Window {
     in property <length> context-x;
     in property <length> context-y;
     in-out property <[MenuItem]> context-items;
-    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && !root.agents-open && root.menu == ""
-        && root.context-y > composer-area.absolute-position.y && root.context-x > 270px;
+    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
+        && root.context-y > composer-area.absolute-position.y && root.context-x > root.sidebar-width;
 
     out property <length> chat-top: transcript.absolute-position.y;
     out property <length> chat-bottom: transcript.absolute-position.y + transcript.height;
@@ -1568,7 +1808,6 @@ export component AppWindow inherits Window {
     in property <string> model-confirm;
     in property <string> reasoning;
     in property <string> reasoning-label;
-    private property <string> assistant: root.profile-index >= 0 && root.profile-index < root.profiles.length ? root.profiles[root.profile-index] : "Hermes";
     private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
 
     in-out property <bool> software-renderer;
@@ -1590,7 +1829,7 @@ export component AppWindow inherits Window {
     in-out property <string> renaming;
     callback renamed(string, string);
     callback disconnect;
-    callback select-profile(int);
+    callback select-profile(string);
     callback search-changed;
     callback open-session(string);
     callback new-chat;
@@ -1683,7 +1922,7 @@ export component AppWindow inherits Window {
     callback clear-background;
     callback settings-changed;
 
-    changed profile-index => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed assistant => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
 
     public function apply-scheme() {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
@@ -1800,28 +2039,46 @@ export component AppWindow inherits Window {
         visible: root.signed-in;
 
         Rectangle {
-            width: 270px;
+            width: root.sidebar-width;
             background: Theme.sidebar;
             VerticalLayout {
                 spacing: 8px;
                 padding-top: 12px;
                 HorizontalLayout {
                     padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 8px;
-                    ComboBox {
+                    padding-right: 10px;
+                    spacing: 4px;
+                    Rectangle {
                         horizontal-stretch: 1;
-                        min-width: 80px;
-                        model: root.profiles;
-                        current-index <=> root.profile-index;
-                        selected => { root.select-profile(self.current-index); }
+                        HorizontalLayout {
+                            spacing: 9px;
+                            VerticalLayout { alignment: center; Avatar { width: 30px; picture: root.assistant-picture; has-picture: root.assistant-has-picture; initial: root.assistant-initial; } }
+                            Text { horizontal-stretch: 1; min-width: 0px; text: root.assistant; color: Theme.ink; font-size: 15px; font-weight: 650; overflow: elide; vertical-alignment: center; }
+                        }
                     }
-                    Chip { text: "New"; primary: true; height: 32px; clicked => { root.new-chat(); } }
+                    HeadButton {
+                        label: root.inbox-unread > 0 ? "Inbox, " + root.inbox-unread + " unread" : "Inbox";
+                        news: root.inbox-unread;
+                        current: root.page == "inbox";
+                        commands: "M6 16.5 V10.5 A6 6 0 0 1 18 10.5 V16.5 L19.5 18.5 H4.5 Z M10 21 H14 M12 4.5 V3";
+                        clicked => {
+                            root.page = root.page == "inbox" ? "" : "inbox";
+                            if root.page == "inbox" { root.inbox-changed(true); }
+                        }
+                    }
+                    HeadButton {
+                        label: "Agents";
+                        current: root.page == "bots";
+                        commands: "M7 8 H17 A2.5 2.5 0 0 1 19.5 10.5 V16.5 A2.5 2.5 0 0 1 17 19 H7 A2.5 2.5 0 0 1 4.5 16.5 V10.5 A2.5 2.5 0 0 1 7 8 Z M12 8 V4.5 M10.8 4 H13.2 M9 12.2 V14.2 M15 12.2 V14.2 M2.5 12 V15 M21.5 12 V15";
+                        clicked => { root.page = root.page == "bots" ? "" : "bots"; }
+                    }
                 }
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
-                    LineEdit { placeholder-text: "Search chats"; text <=> root.search; edited => { root.search-changed(); } }
+                    spacing: 8px;
+                    LineEdit { horizontal-stretch: 1; min-width: 60px; placeholder-text: "Search chats"; text <=> root.search; edited => { root.search-changed(); } }
+                    Chip { text: "New"; primary: true; height: 32px; clicked => { root.page = ""; root.new-chat(); } }
                 }
                 if root.search != "" && root.sessions.length == 0: Text {
                     text: "No chats found";
@@ -1834,13 +2091,15 @@ export component AppWindow inherits Window {
                     for item in root.sessions: SessionRow {
                         item: item;
                         editing: !item.header && item.id == root.renaming;
-                        clicked => { if item.header { root.toggle-group(item.title); } else if root.renaming == "" { root.open-session(item.id); } }
+                        clicked => { if item.header { root.toggle-group(item.title); } else if root.renaming == "" { root.page = ""; root.open-session(item.id); } }
+                        dropped => { root.session-dropped(Drag.x > root.sidebar-width && Drag.y >= composer-area.absolute-position.y); }
                         menu => { root.ask(false); Pointer.target("session", item.id); }
                         renamed(title) => { root.renamed(item.id, title); }
                     }
                 }
                 HorizontalLayout {
                     padding: 10px;
+                    spacing: 8px;
                     Chip { text: "Settings"; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
                 }
             }
@@ -1948,7 +2207,7 @@ export component AppWindow inherits Window {
                     if root.rows.length == 0 && !root.loading: VerticalLayout {
                         alignment: center;
                         spacing: 6px;
-                        Text { text: root.profiles.length > root.profile-index && root.profile-index >= 0 ? "Ask " + root.profiles[root.profile-index] : "New chat"; color: Theme.ink; font-size: 24px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Ask " + root.assistant; color: Theme.ink; font-size: 24px; font-weight: 700; horizontal-alignment: center; }
                         Text { text: "Ready whenever you are."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
                     }
                     if root.loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 14px; }
@@ -2296,8 +2555,8 @@ export component AppWindow inherits Window {
                     Rectangle {
                         background: Theme.solid;
                         border-radius: 20px;
-                        border-width: root.drop-active ? 2px : 1px;
-                        border-color: composer.has-focus || root.drop-active ? Theme.accent : Theme.line;
+                        border-width: root.drop-active || Drag.id != "" ? 2px : 1px;
+                        border-color: composer.has-focus || root.drop-active || Drag.id != "" ? Theme.accent : Theme.line;
                         HorizontalLayout {
                             padding: 8px;
                             padding-left: 8px;
@@ -2605,9 +2864,138 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Drags the edge of the chat list.
+    if root.signed-in: TouchArea {
+        x: root.sidebar-width - 4px;
+        width: 8px;
+        mouse-cursor: ew-resize;
+        moved => {
+            if self.pressed { root.sidebar-width = max(200px, min(440px, self.absolute-position.x + self.mouse-x)); }
+        }
+        pointer-event(event) => { if event.kind == PointerEventKind.up { root.sidebar-resized(); } }
+        Rectangle { x: 3px; width: 2px; background: parent.has-hover || parent.pressed ? Theme.accent.with-alpha(0.6) : transparent; }
+    }
+
+    if root.page == "inbox" && root.signed-in: Rectangle {
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
+        background: Theme.bg;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.page = ""; return accept; }
+                return reject;
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 24px;
+                padding-right: 20px;
+                spacing: 12px;
+                Text { text: "Inbox"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: root.inbox-unread == 0 ? "All caught up" : root.inbox-unread + " unread"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                Chip { text: root.inbox-read ? "Hide read" : "Show read"; height: 28px; clicked => { root.inbox-read = !root.inbox-read; root.inbox-changed(false); } }
+                Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 24px;
+                spacing: 8px;
+                alignment: start;
+                for name[index] in ["All", "Routines", "Telegram", "Discord"]: Chip {
+                    text: name + " (" + root.inbox-counts[index] + ")";
+                    primary: root.inbox-filter == index;
+                    height: 28px;
+                    clicked => { root.inbox-filter = index; root.inbox-changed(false); }
+                }
+            }
+            if root.inbox.length == 0: Text {
+                vertical-stretch: 1;
+                text: root.inbox-read ? "Nothing here yet" : "Nothing unread";
+                color: Theme.muted;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.inbox.length > 0: ListView {
+                vertical-stretch: 1;
+                for item in root.inbox: InboxCard {
+                    item: item;
+                    clicked => {
+                        root.page = "";
+                        root.open-session(item.id);
+                        if item.unread { root.inbox-mark(item.id, true); }
+                    }
+                    mark => { root.inbox-mark(item.id, item.unread); }
+                }
+            }
+        }
+    }
+
+    if root.page == "bots" && root.signed-in: Rectangle {
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
+        background: Theme.bg;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.page = ""; return accept; }
+                return reject;
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 24px;
+                padding-right: 20px;
+                spacing: 12px;
+                Text { text: "Agents"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: root.agent-count-shown + (root.agent-count-shown == 1 ? " agent" : " agents"); color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: agents-column.preferred-height;
+                agents-column := VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding: 20px;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 14px;
+                    AgentGrid {
+                        pairs: root.agent-cards;
+                        open(name) => { root.page = ""; root.select-profile(name); }
+                        pin(name, pinned) => { root.pin-agent(name, pinned); }
+                        hide(name, hidden) => { root.hide-agent(name, hidden); }
+                    }
+                    if root.hidden-agents > 0: HorizontalLayout {
+                        alignment: start;
+                        Chip {
+                            text: (root.hidden-shown ? "Close hidden agents (" : "Show hidden agents (") + root.hidden-agents + ")";
+                            clicked => { root.hidden-shown = !root.hidden-shown; }
+                        }
+                    }
+                    if root.hidden-agents > 0 && root.hidden-shown: AgentGrid {
+                        pairs: root.hidden-cards;
+                        open(name) => { root.hide-agent(name, false); }
+                        pin(name, pinned) => { root.pin-agent(name, pinned); }
+                        hide(name, hidden) => { root.hide-agent(name, hidden); }
+                    }
+                }
+            }
+        }
+    }
+
     if root.agents-open: Rectangle {
-        x: 270px;
-        width: root.width - 270px;
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
         background: Theme.bg;
         TouchArea { }
         FocusScope {
@@ -2799,6 +3187,23 @@ export component AppWindow inherits Window {
         }
     }
 
+    if Drag.id != "": drag-ghost := Rectangle {
+        private property <bool> over-composer: Drag.x > root.sidebar-width && Drag.y >= composer-area.absolute-position.y;
+        x: min(Drag.x + 12px, root.width - self.width - 8px);
+        y: min(Drag.y + 8px, root.height - self.height - 8px);
+        width: min(260px, ghost.preferred-width);
+        height: 32px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: over-composer ? Theme.accent : Theme.line;
+        background: Theme.solid;
+        clip: true;
+        ghost := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            Text { min-width: 0px; text: drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+        }
+    }
     if root.context-items.length > 0: TouchArea {
         pointer-event(event) => { if event.kind == PointerEventKind.down { root.context-items = []; } }
     }

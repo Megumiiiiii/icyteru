@@ -11,6 +11,7 @@ chats ask things, anything else streams Markdown with a tool call.
 GET /log returns every RPC method received.
 """
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -43,6 +44,7 @@ CARD = {}
 REPLIES = {}
 TITLES = {}
 PINS = set()
+READ = set()
 PROCESSES = []
 AGENTS = []
 INVENTORY = {"asked": 0}
@@ -93,7 +95,7 @@ MEDIA = [
     {"row_id": 9001, "role": "user", "timestamp": 1766750040, "content": "@file:/w/memory.txt\n\n@image:/w/kotak.png\n\n- itu file hasil seret\n\n--- Attached Context ---\n\n@file:/w/memory.txt (42 tokens)\n```\ncpu: 8.1 MB\n```"},
     {"row_id": 9002, "role": "assistant", "timestamp": 1766750100, "content": "Ini hasilnya, lanjutan dari @session:default/long.\n\nMEDIA:/w/setup.exe\n\nMEDIA:/w/hilang.png\n\nMEDIA:/w/clip.mp4\n\nMEDIA:/w/tone.mp3\n\nSelesai."},
 ]
-STORE = {"long": history(150), "short": history(1) + MEDIA}
+STORE = {"jadwal": [{"row_id": 1, "role": "user", "content": "Laporan", "timestamp": 1}, {"row_id": 2, "role": "assistant", "content": "CI hijau semua.", "timestamp": 2}], "long": history(150), "short": history(1) + MEDIA}
 if os.environ.get("MOCK_ROWS"):
     # Rows of a real chat, to look at.
     STORE["short"] = json.loads(pathlib.Path(os.environ["MOCK_ROWS"]).read_text())
@@ -320,12 +322,24 @@ async def socket(request):
         LOG.append(method)
         result = {}
         if method == "profiles.list":
-            result = {"profiles": [{"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}]}
+            result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}]}
+        elif method == "profiles.configure":
+            assert set(params["ui_meta"]) == {"hermes-bots"}
+            if params["name"] == "simpan":
+                assert params["ui_meta"]["hermes-bots"] == {"hidden": False}
+        elif method == "profiles.get_asset":
+            found = params["name"] == "default"
+            result = {"found": found, "data": "data:image/png;base64," + base64.b64encode(png(300, 200)).decode() if found else None}
+        elif method == "inbox.list":
+            result = {"items": [{"session_id": "jadwal", "job_id": "j", "job_name": "Laporan pagi", "delivered_at": time.time() - 7200,
+                                 "preview": "Tiga PR menunggu,\nCI hijau semua.", "unread": "jadwal" not in READ, "running": False}]}
+        elif method == "inbox.read":
+            (READ.add if params["read"] else READ.discard)(params["session_id"])
         elif method == "runtime.describe":
             result = {"session_create": {"sources": ["gui", "tui"], "parameters": ["source", "request_id", "client"]}}
         elif method == "session.list":
             rows = [{"id": key, "title": f"Obrolan {key}", "source": "gui", "model": "opencode/deepseek-v4.1-flash",
-                     "last_active": 100, "message_count": len(value)} for key, value in STORE.items()]
+                     "last_active": 100, "message_count": len(value)} for key, value in STORE.items() if key != "jadwal"]
             rows += [{"id": f"x{n}", "title": f"Sesi lama {n}", "source": "telegram", "last_active": 90 - n, "message_count": 2} for n in range(80)]
             rows.append({"id": "jadwal", "title": "Laporan pagi", "source": "cron", "last_active": 200, "message_count": 5})
             for row in rows:

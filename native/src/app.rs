@@ -9,22 +9,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
     agents,
-    client::{self, Command, Phase, Profile, Prompt, PromptKind, View},
+    client::{self, Command, Phase, Prompt, PromptKind, View},
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    inspector, media, platform,
+    inbox, inspector, media, platform,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
     sessions,
     settings::{self, Settings},
     transcript::{self, tool_family},
-    ui::{AppWindow, Choice, RowItem, SessionItem, Theme},
+    ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
 };
 
 pub type Shared = Rc<RefCell<State>>;
@@ -181,7 +181,17 @@ fn watch_window(window: &AppWindow, selection: Selection, keeper: crate::window:
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                     ElementState::Pressed => selection.press(pointer),
-                    ElementState::Released => selection.release(),
+                    ElementState::Released => {
+                        selection.release();
+                        // A dragged chat whose row was scrolled away never hears of this.
+                        let weak = weak.clone();
+                        slint::Timer::single_shot(Duration::from_millis(50), move || {
+                            let Some(window) = weak.upgrade() else { return };
+                            if !window.global::<Drag>().get_id().is_empty() {
+                                window.invoke_session_dropped(false);
+                            }
+                        });
+                    }
                 },
                 WindowEvent::CursorMoved { position, .. } if window.get_context_items().row_count() == 0 => {
                     let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
@@ -339,15 +349,6 @@ fn wire(
         }
     });
 
-    let (shared, tx) = (state.clone(), commands.clone());
-    window.on_select_profile(move |index| {
-        let mut state = shared.borrow_mut();
-        let Some(profile) = state.view.profiles.get(index as usize).map(|p| p.name.clone()) else { return };
-        state.settings.profile = profile.clone();
-        let _ = state.settings.save();
-        let _ = tx.send(Command::SelectProfile(profile));
-    });
-
     let tx = commands.clone();
     window.on_open_session(move |id| {
         let _ = tx.send(Command::Open(id.into()));
@@ -366,6 +367,7 @@ fn wire(
     connection::wire(window, state, commands);
     context::wire(window, state, commands, selection);
     inspector::wire(window, state, commands);
+    inbox::wire(window, state, commands);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
     let weak = window.as_weak();
@@ -541,14 +543,6 @@ fn open_artifact(source: &str) -> Result<(), String> {
     open::that_detached(&path).map_err(|e| e.to_string())
 }
 
-fn set_strings(model: &ModelRc<SharedString>, next: &[Profile]) -> Option<ModelRc<SharedString>> {
-    let same = model.row_count() == next.len() && model.iter().zip(next).all(|(a, b)| a == b.label.as_str());
-    (!same).then(|| {
-        let labels: Vec<SharedString> = next.iter().map(|p| p.label.as_str().into()).collect();
-        Rc::new(VecModel::from(labels)).into()
-    })
-}
-
 fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     let mut state = shared.borrow_mut();
     if view.phase == Phase::Ready
@@ -592,14 +586,20 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     if view.version != previous.version {
         window.set_version(format!("{}, Hermes {}", env!("CARGO_PKG_VERSION"), view.version).into());
     }
-    if let Some(profiles) = set_strings(&window.get_profiles(), &view.profiles) {
-        window.set_profiles(profiles);
-    }
-    if let Some(index) = view.profiles.iter().position(|p| p.name == view.profile) {
-        window.set_profile_index(index as i32);
+    if !Arc::ptr_eq(&view.avatars, &previous.avatars)
+        || view.profiles != previous.profiles
+        || view.profile != previous.profile
+    {
+        sessions::paint_profiles(window, &state);
     }
     if !Arc::ptr_eq(&view.sessions, &previous.sessions) || view.active != previous.active {
         sessions::paint(window, &state);
+    }
+    if !Arc::ptr_eq(&view.sessions, &previous.sessions)
+        || !Arc::ptr_eq(&view.inbox, &previous.inbox)
+        || view.active != previous.active
+    {
+        inbox::paint(window, &mut state);
     }
 
     state.turn_started = started;

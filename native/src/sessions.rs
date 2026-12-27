@@ -1,9 +1,9 @@
 //! The chat list: what it shows and in which order, its menu, and exporting a chat.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use regex_lite::Regex;
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     composer, media,
     settings::Settings,
     transcript::{Message, Role, Transcript},
-    ui::{AppWindow, SessionItem},
+    ui::{AppWindow, Drag, ProfileItem, SessionItem},
 };
 
 const GROUPS: [&str; 9] =
@@ -54,13 +54,16 @@ fn item(session: &Session, active: &str) -> SessionItem {
 
 fn arrange(sessions: &[Session], needle: &str, active: &str, settings: &Settings) -> Vec<SessionItem> {
     let needle = needle.trim().to_lowercase();
-    let found: Vec<&Session> = sessions
+    let mut found: Vec<&Session> = sessions
         .iter()
         .filter(|s| {
             let label = source_label(&s.source);
             [&s.title, &s.preview, &s.source, &label].iter().any(|text| text.to_lowercase().contains(&needle))
         })
         .collect();
+    // Pinned chats keep the order they were dragged to; the rest stays as it came.
+    let place = |s: &Session| settings.pins.iter().position(|id| *id == s.id).unwrap_or(usize::MAX);
+    found.sort_by_key(|s| if s.pinned { (0, place(s)) } else { (1, 0) });
     if !settings.grouped {
         return found.into_iter().map(|s| item(s, active)).collect();
     }
@@ -99,8 +102,8 @@ fn arrange(sessions: &[Session], needle: &str, active: &str, settings: &Settings
 }
 
 pub fn paint(window: &AppWindow, state: &State) {
-    // Rows must stay where they are while one of them is being renamed.
-    if !window.get_renaming().is_empty() {
+    // Rows must stay where they are while one of them is renamed or dragged.
+    if !window.get_renaming().is_empty() || !window.global::<Drag>().get_id().is_empty() {
         return;
     }
     let next = arrange(&state.view.sessions, &window.get_search(), &state.view.active, &state.settings);
@@ -112,6 +115,76 @@ pub fn paint(window: &AppWindow, state: &State) {
             state.sessions.set_row_data(index, item);
         }
     }
+}
+
+/// Put `id` next to `over` in the order of the pinned chats.
+fn move_pin(settings: &mut Settings, sessions: &[Session], id: &str, over: &str, after: bool) {
+    let shown = arrange(sessions, "", "", &Settings { grouped: false, ..settings.clone() });
+    let mut pins: Vec<String> = shown.iter().filter(|i| i.pinned).map(|i| i.id.to_string()).collect();
+    if id == over || !pins.iter().any(|p| p == id) {
+        return;
+    }
+    pins.retain(|p| p != id);
+    let Some(at) = pins.iter().position(|p| p == over) else { return };
+    pins.insert(at + usize::from(after), id.into());
+    // Pins of other agents keep their places.
+    pins.extend(
+        std::mem::take(&mut settings.pins).into_iter().filter(|p| !sessions.iter().any(|s| s.id == *p)),
+    );
+    settings.pins = pins;
+}
+
+/// A round picture in the exact size it is drawn in; clipping and scaling are
+/// both coarse without a GPU.
+fn round(picture: &image::RgbaImage, size: u32) -> slint::Image {
+    let mut small = image::imageops::resize(picture, size, size, image::imageops::FilterType::Triangle);
+    let radius = size as f32 / 2.0;
+    for (x, y, pixel) in small.enumerate_pixels_mut() {
+        let away = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
+        pixel[3] = (f32::from(pixel[3]) * (radius - away + 0.5).clamp(0.0, 1.0)) as u8;
+    }
+    slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(small.as_raw(), size, size))
+}
+
+pub fn paint_profiles(window: &AppWindow, state: &State) {
+    let view = &state.view;
+    let scale = window.window().scale_factor();
+    let picture = |name: &str, size: f32| {
+        view.avatars.get(name).map(|picture| round(picture, (size * scale).round() as u32))
+    };
+    let items = view.profiles.iter().map(|p| {
+        let model = p.model.rsplit('/').next().unwrap_or("");
+        let standard = if p.name == "default" { "Default" } else { "" };
+        let detail = [standard, model].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let shown = picture(&p.name, 46.0);
+        ProfileItem {
+            name: p.name.as_str().into(),
+            label: p.label.as_str().into(),
+            detail: detail.into(),
+            initial: p.label.chars().next().unwrap_or('H').to_uppercase().to_string().into(),
+            has_picture: shown.is_some(),
+            picture: shown.unwrap_or_default(),
+            current: p.name == view.profile,
+            pinned: p.pinned,
+            hidden: p.hidden,
+        }
+    });
+    let (hidden, shown): (Vec<_>, Vec<_>) = items.partition(|p| p.hidden);
+    let current = shown.iter().chain(&hidden).find(|p| p.current).cloned();
+    window.set_assistant(current.as_ref().map_or("Hermes".into(), |p| p.label.clone()));
+    window.set_assistant_initial(current.map_or("H".into(), |p| p.initial));
+    let small = picture(&view.profile, 30.0);
+    window.set_assistant_has_picture(small.is_some());
+    window.set_assistant_picture(small.unwrap_or_default());
+    // Cards stand in pairs.
+    let pairs = |items: Vec<ProfileItem>| {
+        let rows = items.chunks(2).map(|pair| ModelRc::from(Rc::new(VecModel::from(pair.to_vec()))));
+        ModelRc::from(Rc::new(VecModel::from(rows.collect::<Vec<_>>())))
+    };
+    window.set_agent_count_shown(shown.len() as i32);
+    window.set_hidden_agents(hidden.len() as i32);
+    window.set_agent_cards(pairs(shown));
+    window.set_hidden_cards(pairs(hidden));
 }
 
 /// What a right click on a chat offers.
@@ -236,6 +309,58 @@ impl Secrets {
 
 pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender<Command>) {
     window.set_group_chats(state.borrow().settings.grouped);
+    window.set_sidebar_width(state.borrow().settings.sidebar.clamp(200.0, 440.0));
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_sidebar_resized(move || {
+        let mut state = shared.borrow_mut();
+        state.settings.sidebar = weak.unwrap().get_sidebar_width();
+        let _ = state.settings.save();
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_session_dropped(move |on_composer| {
+        let window = weak.unwrap();
+        let drag = window.global::<Drag>();
+        let (id, over, after) = (drag.get_id(), drag.get_over(), drag.get_after());
+        drag.set_id("".into());
+        drag.set_over("".into());
+        if on_composer {
+            return composer::mention(&window, &shared, &id);
+        }
+        let mut state = shared.borrow_mut();
+        if !over.is_empty() {
+            let sessions = state.view.sessions.clone();
+            move_pin(&mut state.settings, &sessions, &id, &over, after);
+            let _ = state.settings.save();
+        }
+        paint(&window, &state);
+    });
+
+    let (shared, tx) = (state.clone(), commands.clone());
+    window.on_select_profile(move |name| {
+        let mut state = shared.borrow_mut();
+        state.settings.profile = name.to_string();
+        let _ = state.settings.save();
+        let _ = tx.send(Command::SelectProfile(name.into()));
+    });
+
+    let tx = commands.clone();
+    window.on_pin_agent(move |name, pinned| drop(tx.send(Command::PinProfile(name.into(), pinned))));
+
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_hide_agent(move |name, hidden| {
+        let _ = tx.send(Command::HideProfile(name.to_string(), hidden));
+        // The open agent leaves the list, so another one takes its place.
+        let view = &shared.borrow().view;
+        let next = view.profiles.iter().find(|p| !p.hidden && p.name != name.as_str());
+        if let (true, Some(next)) = (hidden && view.profile == name.as_str(), next) {
+            let (weak, next) = (weak.clone(), next.name.clone());
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                weak.unwrap().invoke_select_profile(next.into());
+            });
+        }
+    });
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_search_changed(move || paint(&weak.unwrap(), &shared.borrow()));
@@ -298,6 +423,24 @@ mod tests {
         let settings = Settings { grouped: true, folded: vec!["Telegram".into()], ..Settings::default() };
         assert_eq!(titles("", &settings), ["Telegram", "Local", "Satu"]);
         assert_eq!(titles("dua", &settings), ["Telegram", "Dua"]);
+    }
+
+    #[test]
+    fn pinned_chats_stay_where_they_were_dragged() {
+        let mut settings = Settings { pins: vec!["elsewhere".into()], ..Settings::default() };
+        let chats = sessions_from(&json!([
+            {"id": "a", "pinned": true}, {"id": "b", "pinned": true}, {"id": "c", "pinned": true}, {"id": "d"},
+        ]));
+        let ids = |settings: &Settings| -> Vec<String> {
+            arrange(&chats, "", "", settings).iter().map(|i| i.id.to_string()).collect()
+        };
+        move_pin(&mut settings, &chats, "c", "a", false);
+        assert_eq!(ids(&settings), ["c", "a", "b", "d"]);
+        move_pin(&mut settings, &chats, "c", "b", true);
+        assert_eq!(ids(&settings), ["a", "b", "c", "d"]);
+        // One that is not pinned has no place of its own.
+        move_pin(&mut settings, &chats, "d", "a", false);
+        assert_eq!(settings.pins, ["a", "b", "c", "elsewhere"]);
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod connection;
 pub mod context;
 pub mod decode;
 pub mod gateway;
+pub mod inbox;
 pub mod inspector;
 pub mod markdown;
 pub mod media;

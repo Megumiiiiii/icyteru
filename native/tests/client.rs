@@ -93,7 +93,7 @@ async fn a_whole_session_works() {
     app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     let view = app.until("session list", |v| v.phase == Phase::Ready && v.sessions.len() == 83).await;
     assert_eq!(view.profile, "default");
-    assert_eq!(view.profiles[0].label, "Ineffa");
+    assert_eq!(view.profiles.iter().find(|p| p.name == "default").unwrap().label, "Ineffa");
 
     app.send(Command::Open("long".into()));
     let view = app.until("history", |v| v.active == "long" && !v.messages.is_empty()).await;
@@ -464,4 +464,33 @@ async fn a_saved_login_keeps_trying_but_not_when_refused() {
     app.until("trying again", |v| v.phase == Phase::Connecting && v.saved && !v.notice.is_empty()).await;
     app.send(Command::Disconnect);
     app.until("given up", |v| v.phase == Phase::SignedOut).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_and_the_inbox_are_kept_in_order() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    let view = app.until("a delivery", |v| v.inbox.iter().any(|i| i.unread)).await;
+    assert!(view.profiles.iter().any(|p| p.name == "simpan" && p.hidden));
+
+    let view = app.until("a picture", |v| !v.avatars.is_empty()).await;
+    assert_eq!(view.avatars["default"].dimensions(), (144, 144));
+
+    app.send(Command::PinProfile("rin".into(), true));
+    app.until("rin first", |v| v.profiles[0].name == "rin").await;
+    app.send(Command::HideProfile("rin".into(), true));
+    app.send(Command::HideProfile("default".into(), true));
+    app.until("one must stay", |v| v.notice.contains("at least one")).await;
+    app.send(Command::HideProfile("simpan".into(), false));
+    app.until("shown again", |v| v.profiles.iter().any(|p| p.name == "simpan" && !p.hidden)).await;
+
+    app.send(Command::Open("jadwal".into()));
+    let view = app.until("the report", |v| last(v) == "CI hijau semua.").await;
+    assert_eq!(view.title, "Laporan pagi");
+    app.send(Command::ReadInbox("jadwal".into(), true));
+    app.until("read", |v| v.inbox.iter().all(|i| !i.unread)).await;
+    app.send(Command::LoadInbox);
+    app.send(Command::NewChat);
+    let view = app.until("a new chat", |v| v.active.is_empty()).await;
+    assert!(!view.inbox[0].unread);
 }

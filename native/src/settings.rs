@@ -2,7 +2,7 @@
 //!
 //! Every name here differs from the main app's, so the two never share state.
 
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,12 @@ pub struct Settings {
     pub grouped: bool,
     /// Groups of the chat list that are closed.
     pub folded: Vec<String>,
+    /// Pinned chats in the order they were dragged to.
+    pub pins: Vec<String>,
+    /// Width of the chat list.
+    pub sidebar: f32,
+    /// Up to when a Telegram or Discord chat was read, by profile and chat.
+    pub seen: HashMap<String, f64>,
     /// Of the audio and video player, 0 to 1.
     pub volume: f32,
 }
@@ -54,6 +60,9 @@ impl Default for Settings {
             links: true,
             grouped: false,
             folded: vec![],
+            pins: vec![],
+            sidebar: 270.0,
+            seen: HashMap::new(),
             volume: 1.0,
         }
     }

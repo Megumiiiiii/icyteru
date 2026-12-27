@@ -1,7 +1,7 @@
 //! The client actor: one task owns every piece of state, so a late answer can
 //! only be applied after its epoch is checked, and the UI just paints views.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use tokio::{
@@ -50,6 +50,22 @@ pub struct Profile {
     pub name: String,
     pub label: String,
     pub model: String,
+    pub pinned: bool,
+    pub hidden: bool,
+    active: f64,
+    /// Everything the apps store about it; it is only ever saved whole.
+    meta: Value,
+}
+
+/// What a scheduled job left in the Inbox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Delivery {
+    pub id: String,
+    pub name: String,
+    pub at: f64,
+    pub preview: String,
+    pub unread: bool,
+    pub running: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,6 +176,9 @@ pub struct View {
     pub notice: String,
     pub version: String,
     pub profiles: Arc<Vec<Profile>>,
+    pub inbox: Arc<Vec<Delivery>>,
+    /// Pictures of the profiles, by name.
+    pub avatars: Arc<HashMap<String, image::RgbaImage>>,
     pub profile: String,
     pub sessions: Arc<Vec<Session>>,
     pub active: String,
@@ -224,6 +243,11 @@ pub enum Command {
     Disconnect,
     SelectProfile(String),
     Pin(String, bool),
+    PinProfile(String, bool),
+    HideProfile(String, bool),
+    LoadInbox,
+    /// Mark a delivery read or unread.
+    ReadInbox(String, bool),
     Rename(String, String),
     /// Every stored row of a chat, for a file.
     ReadWhole(String, Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>),
@@ -298,6 +322,11 @@ enum Input {
     QueueSteered(String),
     /// A pin or a name was stored, or not.
     SessionSaved(Result<(), String>),
+    /// The profiles as they were, in case the change was refused.
+    ProfileSaved(Arc<Vec<Profile>>, Result<(), String>),
+    /// `None` from a gateway without an Inbox.
+    Inbox(String, Option<Vec<Delivery>>),
+    Avatar(String, image::RgbaImage),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
     Slash(u64, String, Draft, Result<(String, Option<String>), String>),
@@ -584,23 +613,73 @@ fn merge_sessions(pages: Vec<Vec<Session>>) -> Vec<Session> {
 }
 
 fn profiles_from(payload: &Value) -> Vec<Profile> {
-    rows_of(payload, &["profiles"])
+    let mut profiles: Vec<Profile> = rows_of(payload, &["profiles"])
         .iter()
         .filter_map(|row| {
             let name = row["name"].as_str().map(str::trim).filter(|n| !n.is_empty())?;
             let bots = &row["ui_meta"]["hermes-bots"];
-            if bots["hidden"] == true {
-                return None;
-            }
             let label = [&bots["title"], &row["display_name"], &row["bot_title"]]
                 .into_iter()
                 .filter_map(Value::as_str)
                 .map(str::trim)
                 .find(|l| !l.is_empty())
                 .unwrap_or(if name == "default" { "Hermes" } else { name });
-            Some(Profile { name: name.into(), label: label.into(), model: string(row, "model") })
+            let active = ["canonical_session", "last_session"]
+                .iter()
+                .find_map(|key| row[*key]["last_active"].as_f64())
+                .unwrap_or(0.0);
+            Some(Profile {
+                name: name.into(),
+                label: label.into(),
+                model: string(row, "model"),
+                pinned: bots["pinned"] == true,
+                hidden: bots["hidden"] == true,
+                active,
+                meta: if bots.is_object() { bots.clone() } else { json!({}) },
+            })
+        })
+        .collect();
+    sort_profiles(&mut profiles);
+    profiles
+}
+
+fn sort_profiles(profiles: &mut [Profile]) {
+    profiles.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.active.total_cmp(&a.active)));
+}
+
+fn deliveries_from(payload: &Value) -> Vec<Delivery> {
+    rows_of(payload, &["items"])
+        .iter()
+        .filter_map(|row| {
+            let id = row["session_id"].as_str().filter(|id| !id.is_empty())?;
+            let name = [&row["job_name"], &row["job_id"]]
+                .into_iter()
+                .filter_map(Value::as_str)
+                .find(|name| !name.trim().is_empty())
+                .unwrap_or("Routine");
+            Some(Delivery {
+                id: id.into(),
+                name: name.trim().into(),
+                at: row["delivered_at"].as_f64().unwrap_or(0.0),
+                preview: string(row, "preview"),
+                unread: row["unread"] == true,
+                running: row["running"] == true,
+            })
         })
         .collect()
+}
+
+/// The picture of a profile, no larger than it is ever shown.
+async fn avatar(conn: &Conn, name: &str) -> Option<image::RgbaImage> {
+    let asked = conn.rpc("profiles.get_asset", json!({ "name": name, "asset": "avatar" })).await.ok()?;
+    let encoded: String = asked["data"].as_str()?.split_once(";base64,")?.1.split_whitespace().collect();
+    let decode = move || {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+        let picture = image::load_from_memory(&bytes).ok()?;
+        Some(picture.resize_to_fill(144, 144, image::imageops::FilterType::Triangle).into_rgba8())
+    };
+    tokio::task::spawn_blocking(decode).await.ok()?
 }
 
 async fn establish(
@@ -628,7 +707,7 @@ async fn establish(
         profiles = conn.get_json("/api/profiles").await.map(|v| profiles_from(&v)).unwrap_or_default();
     }
     if profiles.is_empty() {
-        profiles.push(Profile { name: "default".into(), label: "Hermes".into(), model: String::new() });
+        profiles = profiles_from(&json!([{ "name": "default" }]));
     }
     Ok(Connected { conn, version, profiles, create_keys })
 }
@@ -1013,6 +1092,7 @@ impl Client {
                 if name != self.view.profile && self.view.profiles.iter().any(|p| p.name == name) {
                     self.view.profile = name;
                     self.view.sessions = Default::default();
+                    self.view.inbox = Default::default();
                     self.new_chat();
                     self.refresh_sessions();
                 }
@@ -1021,6 +1101,33 @@ impl Client {
                 if self.live.as_ref().is_none_or(|l| l.stored != id) {
                     self.open(id, false);
                 }
+            }
+            Command::PinProfile(name, pinned) => {
+                self.change_profile(name, "pinned", pinned, |profile| profile.pinned = pinned);
+            }
+            Command::HideProfile(name, hidden) => {
+                if hidden && self.view.profiles.iter().filter(|p| !p.hidden).count() < 2 {
+                    self.view.notice = "Keep at least one visible agent.".into();
+                } else {
+                    self.change_profile(name, "hidden", hidden, |profile| profile.hidden = hidden);
+                }
+            }
+            Command::LoadInbox => {
+                self.refresh_inbox();
+                return;
+            }
+            Command::ReadInbox(id, read) => {
+                let Some(conn) = self.conn.clone() else { return };
+                for item in Arc::make_mut(&mut self.view.inbox).iter_mut().filter(|i| i.id == id) {
+                    item.unread = !read;
+                }
+                let params = json!({ "session_id": id, "read": read, "profile": self.view.profile });
+                self.spawn(async move {
+                    Input::Notice(match conn.rpc("inbox.read", params).await {
+                        Ok(_) => String::new(),
+                        Err(error) => format!("Could not update the Inbox: {error}"),
+                    })
+                });
             }
             Command::Pin(id, pinned) => {
                 let Some(conn) = self.conn.clone() else { return };
@@ -1133,11 +1240,37 @@ impl Client {
         self.retries += 1;
     }
 
+    fn change_profile(&mut self, name: String, key: &str, value: bool, change: impl Fn(&mut Profile)) {
+        let Some(conn) = self.conn.clone() else { return };
+        let before = self.view.profiles.clone();
+        let mut profiles = before.to_vec();
+        let Some(profile) = profiles.iter_mut().find(|p| p.name == name) else { return };
+        change(profile);
+        profile.meta[key] = value.into();
+        let params = json!({ "name": name, "ui_meta": { "hermes-bots": profile.meta } });
+        sort_profiles(&mut profiles);
+        self.view.profiles = Arc::new(profiles);
+        self.spawn(async move {
+            Input::ProfileSaved(before, conn.rpc("profiles.configure", params).await.map(drop))
+        });
+    }
+
+    fn refresh_inbox(&mut self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let profile = self.view.profile.clone();
+        self.spawn(async move {
+            let params = json!({ "limit": 200, "profile": profile });
+            let items = conn.rpc("inbox.list", params).await.map(|body| deliveries_from(&body));
+            Input::Inbox(profile, items.ok())
+        });
+    }
+
     fn refresh_sessions(&mut self) {
         let Some(conn) = self.conn.clone() else { return };
         self.list_epoch += 1;
         let (epoch, profile) = (self.list_epoch, self.view.profile.clone());
         self.spawn(async move { Input::Sessions(epoch, list_sessions(conn, profile).await) });
+        self.refresh_inbox();
     }
 
     /// Forget the open chat and stop receiving its events.
@@ -1197,6 +1330,9 @@ impl Client {
         if let Some(row) = self.view.sessions.iter().find(|s| s.id == id) {
             self.view.title = row.title.clone();
             self.view.model = row.model.clone();
+        } else if let Some(item) = self.view.inbox.iter().find(|i| i.id == id) {
+            // The chat list leaves scheduled runs out.
+            self.view.title = item.name.clone();
         }
         self.live = Some(Live {
             live: id.clone(),
@@ -2153,6 +2289,20 @@ impl Client {
                     self.watch_steers();
                 }
             }
+            Input::ProfileSaved(before, result) => {
+                if let Err(error) = result {
+                    self.view.profiles = before;
+                    self.view.notice = format!("Could not change that agent: {error}");
+                }
+            }
+            Input::Avatar(name, picture) => {
+                Arc::make_mut(&mut self.view.avatars).insert(name, picture);
+            }
+            Input::Inbox(profile, items) => {
+                if let (Some(items), true) = (items, profile == self.view.profile) {
+                    self.view.inbox = Arc::new(items);
+                }
+            }
             Input::SessionSaved(result) => {
                 if let Err(error) = result {
                     self.view.notice = error;
@@ -2435,6 +2585,16 @@ impl Client {
             self.view.profile = home.name.clone();
         }
         self.view.profiles = Arc::new(ready.profiles);
+        for name in self.view.profiles.iter().map(|p| p.name.clone()) {
+            if let (Some(conn), false) = (self.conn.clone(), self.view.avatars.contains_key(&name)) {
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    if let Some(picture) = avatar(&conn, &name).await {
+                        let _ = tx.send(Input::Avatar(name, picture));
+                    }
+                });
+            }
+        }
         match self.live.as_mut().map(|l| std::mem::take(&mut l.stored)) {
             Some(id) => {
                 // The old subscription died with its socket.
