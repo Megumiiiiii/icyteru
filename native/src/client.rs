@@ -12,10 +12,12 @@ use tokio::{
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agents::{self, Child, LiveAgent, Task},
     connection::Card,
-    gateway::{Conn, Credentials, LOST, SocketEvent},
+    gateway::{self, Conn, Credentials, LOST, SocketEvent},
+    media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
-    transcript::{Media, Message, Role, Transcript},
+    transcript::{Media, Message, Role, Transcript, is_delegate},
 };
 
 const PAGE: usize = 120;
@@ -183,13 +185,22 @@ pub struct View {
     pub restore: Option<(u64, Arc<Draft>)>,
     pub connection: Option<Arc<Card>>,
     pub quotas: Arc<Vec<Quota>>,
+    pub tasks: Arc<Vec<Task>>,
+    /// Subagents at work, and the stored chats of all of them.
+    pub agents: Arc<Vec<LiveAgent>>,
+    pub children: Arc<Vec<Child>>,
 }
 
 /// Receives a file's contents, off the UI thread.
 pub type Fetched = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
 
+/// Receives the stored rows of a chat, off the UI thread.
+pub type FetchedRows = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
+
 pub enum Command {
     Fetch(String, Fetched),
+    /// The newest messages of another chat of this profile, without opening it.
+    ReadChat(String, FetchedRows),
     Connect {
         creds: Credentials,
         profile: String,
@@ -275,6 +286,9 @@ enum Input {
     Rows(u64, Result<History, String>),
     Remote(u64, Option<Vec<Prompt>>),
     PollRemote(u64),
+    /// Work beside the turn, and whether to look again later.
+    Side(u64, Side, bool),
+    PollSide(u64),
     RemoteAnswered(String, Result<(), String>),
     /// Quotas, whether more are on their way, and how often that was asked.
     Quotas(u64, (Vec<Quota>, bool), u8),
@@ -282,6 +296,13 @@ enum Input {
     ConnectionAnswered(String, bool, Result<(), String>),
     PollConnection(String),
     Notice(String),
+}
+
+/// What could be read; `None` keeps what is shown.
+struct Side {
+    tasks: Option<Vec<Task>>,
+    agents: Option<Vec<LiveAgent>>,
+    children: Option<Vec<Child>>,
 }
 
 /// A submitted prompt, kept so a dropped socket can repeat it under the same id.
@@ -363,6 +384,8 @@ struct Client {
     /// Prompts waiting in other chats, and those answered since the last poll.
     remote: Vec<Arc<Prompt>>,
     answered: Vec<String>,
+    /// The list of the subagents' stored chats has to be read again.
+    children_stale: bool,
     view: View,
     dirty: bool,
 }
@@ -395,6 +418,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         model_pick: None,
         remote: vec![],
         answered: vec![],
+        children_stale: true,
         view: View::default(),
         dirty: false,
     };
@@ -859,6 +883,20 @@ impl Client {
                 self.retries = 0;
                 self.connect(Duration::ZERO);
             }
+            Command::Fetch(url, done)
+                if [SITE_ICONS, VIDEO_THUMBS].iter().any(|from| url.starts_with(from)) =>
+            {
+                tokio::spawn(async move { done(gateway::picture(&url).await) });
+                return;
+            }
+            Command::ReadChat(id, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                let profile = self.live.as_ref().map(|l| l.profile.clone()).unwrap_or_default();
+                tokio::spawn(async move {
+                    done(latest_history(conn, id, profile).await.map(|history| history.rows));
+                });
+                return;
+            }
             Command::Fetch(path, done) => {
                 let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
                 tokio::spawn(async move { done(conn.media(&path).await) });
@@ -981,6 +1019,10 @@ impl Client {
         self.view.prompt = None;
         self.view.steer = None;
         self.view.connection = None;
+        self.view.tasks = Default::default();
+        self.view.agents = Default::default();
+        self.view.children = Default::default();
+        self.children_stale = true;
         self.view.model_confirm.clear();
         self.view.reasoning.clear();
         self.model_pick = None;
@@ -1468,6 +1510,43 @@ impl Client {
         });
     }
 
+    /// Look at background commands and subagents. `again` keeps looking until
+    /// another chat is opened.
+    fn poll_side(&mut self, again: bool) {
+        let Some(chat) = self.chat() else { return };
+        let epoch = self.chat_epoch;
+        let delegates =
+            self.transcript.messages.iter().flat_map(|m| &m.tools).any(|tool| is_delegate(&tool.name));
+        let children = delegates && std::mem::take(&mut self.children_stale);
+        self.spawn(async move {
+            let params = json!({ "session_id": chat.live, "profile": chat.profile });
+            let limit = Duration::from_secs(10);
+            let agents = async {
+                match delegates {
+                    true => chat.conn.rpc_within("subagent.list", params.clone(), limit).await.ok(),
+                    false => None,
+                }
+            };
+            let stored = async {
+                let path = format!(
+                    "/api/plugins/icyteru-push/subagents?parent={}&profile={}",
+                    encode(&chat.stored),
+                    encode(&chat.profile)
+                );
+                if children { chat.conn.get_json(&path).await.ok() } else { None }
+            };
+            // Older gateways know none of these; then nothing is shown.
+            let (tasks, agents, stored) =
+                tokio::join!(chat.conn.rpc_within("process.list", params.clone(), limit), agents, stored);
+            let side = Side {
+                tasks: tasks.ok().map(|body| agents::tasks_from(&body)),
+                agents: agents.map(|body| agents::live_from(&body)),
+                children: stored.map(|body| agents::children_from(&body)),
+            };
+            Input::Side(epoch, side, again)
+        });
+    }
+
     fn poll_remote(&self) {
         let Some(conn) = self.conn.clone() else { return };
         let epoch = self.conn_epoch;
@@ -1688,6 +1767,7 @@ impl Client {
                     if self.thoughts {
                         self.ask_thoughts();
                     }
+                    self.poll_side(true);
                     if let Some(sent) = self.resend.take() {
                         self.submit(sent, false);
                     }
@@ -1707,6 +1787,7 @@ impl Client {
                 if self.thoughts {
                     self.ask_thoughts();
                 }
+                self.poll_side(true);
                 self.refresh_sessions();
             }
             Input::Submitted(epoch, sent, result) if epoch == self.chat_epoch => match result {
@@ -1949,6 +2030,41 @@ impl Client {
                     return;
                 }
                 self.remote = prompts.into_iter().map(Arc::new).collect();
+            }
+            Input::Side(epoch, side, again) => {
+                if epoch != self.chat_epoch {
+                    return;
+                }
+                let before = (self.view.tasks.clone(), self.view.agents.clone(), self.view.children.clone());
+                if let Some(tasks) = side.tasks {
+                    self.view.tasks = Arc::new(tasks);
+                }
+                if let Some(agents) = side.agents {
+                    self.children_stale |= agents.len() != self.view.agents.len();
+                    self.view.agents = Arc::new(agents);
+                }
+                if let Some(children) = side.children {
+                    self.view.children = Arc::new(children);
+                }
+                if again {
+                    let working = self.transcript.streaming
+                        || !self.view.agents.is_empty()
+                        || self.view.tasks.iter().any(|task| task.state == agents::RUNNING);
+                    let wait = Duration::from_secs(if working { 3 } else { 10 });
+                    self.spawn(async move {
+                        sleep(wait).await;
+                        Input::PollSide(epoch)
+                    });
+                }
+                if before == (self.view.tasks.clone(), self.view.agents.clone(), self.view.children.clone()) {
+                    return;
+                }
+            }
+            Input::PollSide(epoch) => {
+                if epoch == self.chat_epoch {
+                    self.poll_side(true);
+                }
+                return;
             }
             Input::PollRemote(epoch) => {
                 if epoch == self.conn_epoch {
@@ -2200,6 +2316,14 @@ impl Client {
             _ if active => {
                 if matches!(kind, "tool.start" | "tool.complete") {
                     self.steer_read = true;
+                }
+                // Show at once what a call started or ended.
+                let name = payload["name"].as_str().unwrap_or("");
+                let finished = kind == "tool.complete"
+                    && (is_delegate(name) || matches!(name, "terminal" | "process_manage"));
+                if finished || matches!(kind, "subagent.start" | "subagent.complete") {
+                    self.children_stale |= finished && is_delegate(name) || kind == "subagent.complete";
+                    self.poll_side(false);
                 }
                 // A reply without another tool call never reads the steer.
                 if kind == "message.complete" && self.view.steer.is_some() && !self.steer_read {

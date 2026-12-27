@@ -711,6 +711,68 @@ pub fn tool_family(name: &str) -> &'static str {
     }
 }
 
+pub fn is_delegate(name: &str) -> bool {
+    key(name).contains("delegate")
+}
+
+/// One step of a todo list; the state is counted as in `agents`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Todo {
+    pub id: String,
+    pub text: String,
+    pub state: i32,
+    /// Below another step.
+    pub nested: bool,
+}
+
+/// The newest todo list among these calls. A call may carry only the steps it
+/// changed, so its result, the whole list, is read first.
+pub fn todos_of(tools: &[&Tool]) -> Option<Vec<Todo>> {
+    let named = |tool: &&&Tool| ["todo", "plan", "steps"].iter().any(|word| key(&tool.name).contains(word));
+    tools.iter().rev().filter(named).find_map(|tool| {
+        [&tool.result, &tool.args].into_iter().find_map(|raw| {
+            let value: Value = serde_json::from_str(raw).ok()?;
+            let list = ["todos", "items", "steps", "plan"].iter().find_map(|key| value[*key].as_array())?;
+            let steps = list.iter().enumerate().filter_map(|(index, step)| {
+                let text = ["content", "title", "text", "label", "task"]
+                    .iter()
+                    .find_map(|key| step[*key].as_str())?;
+                Some(Todo {
+                    id: step["id"].as_str().map_or_else(|| index.to_string(), str::to_string),
+                    text: one_line(text),
+                    state: match step["status"].as_str().unwrap_or("") {
+                        "completed" | "done" => 2,
+                        "in_progress" | "running" | "active" => 1,
+                        "cancelled" | "canceled" => 3,
+                        _ => 0,
+                    },
+                    nested: step["parent"].as_str().is_some_and(|parent| !parent.is_empty()),
+                })
+            });
+            let mut steps: Vec<Todo> = steps.filter(|step| !step.text.is_empty()).collect();
+            // Steps added later come last; show each below the one it belongs to.
+            let parents: Vec<(String, String)> = list
+                .iter()
+                .filter_map(|step| {
+                    Some((step["id"].as_str()?.to_string(), step["parent"].as_str()?.to_string()))
+                })
+                .collect();
+            for (id, parent) in &parents {
+                let place = |steps: &[Todo], id: &str| steps.iter().position(|step| step.id == id);
+                let Some(from) = place(&steps, id) else { continue };
+                let step = steps.remove(from);
+                let to = place(&steps, parent).map(|at| {
+                    let below = steps[at + 1..].iter();
+                    let family = |s: &&Todo| parents.iter().any(|(id, p)| *id == s.id && p == parent);
+                    at + 1 + below.take_while(family).count()
+                });
+                steps.insert(to.unwrap_or(from), step);
+            }
+            Some(steps).filter(|steps| !steps.is_empty())
+        })
+    })
+}
+
 /// Lines added and removed by a call that edited a file.
 pub fn tool_diff(tool: &Tool) -> (i32, i32) {
     if tool.running || !matches!(key(&tool.name).as_str(), "patch" | "writefile" | "editfile" | "applypatch")
@@ -971,5 +1033,35 @@ mod tests {
         let failed = tool("terminal", json!({"command": "x"}), r#"{"output": "", "exit_code": 2}"#);
         assert_eq!((tool_exit(&failed), tool_details(&failed).1.text.as_str()), (Some(2), ""));
         assert_eq!(tool_diff(&run), (0, 0));
+    }
+
+    #[test]
+    fn todo_steps_stand_below_their_parent() {
+        let tool = |name: &str, args: Value, result: &str| Tool {
+            id: "1".into(),
+            name: name.into(),
+            args: args.to_string(),
+            result: result.into(),
+            running: false,
+            at: 0,
+            started: 0.0,
+            finished: 0.0,
+        };
+        let whole = json!({"todos": [
+            {"id": "a", "content": "Satu", "status": "completed"}, {"id": "b", "content": "Dua", "status": "in_progress"},
+            {"id": "a2", "content": "Anak dua", "status": "pending", "parent": "a"}, {"id": "a1", "content": "Anak satu", "status": "cancelled", "parent": "a"}
+        ]});
+        let call = tool(
+            "todo_list",
+            json!({"todos": [{"id": "b", "content": "Dua", "status": "in_progress"}]}),
+            &whole.to_string(),
+        );
+        let steps = todos_of(&[&tool("terminal", json!({}), "x"), &call]).unwrap();
+        let seen: Vec<_> = steps.iter().map(|s| (s.id.as_str(), s.state, s.nested)).collect();
+        assert_eq!(seen, [("a", 2, false), ("a2", 0, true), ("a1", 3, true), ("b", 1, false)]);
+        let started =
+            tool("todo_list", json!({"todos": [{"id": "b", "content": "Dua", "status": "pending"}]}), "");
+        assert_eq!(todos_of(&[&started]).unwrap().len(), 1);
+        assert_eq!(todos_of(&[&tool("terminal", json!({}), "x")]), None);
     }
 }

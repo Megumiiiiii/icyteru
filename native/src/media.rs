@@ -23,6 +23,10 @@ pub struct Preview {
     bytes: Arc<Vec<u8>>,
 }
 
+/// The only places outside of the gateway pictures are loaded from.
+pub const SITE_ICONS: &str = "https://www.google.com/s2/favicons?sz=32&domain=";
+pub const VIDEO_THUMBS: &str = "https://i.ytimg.com/vi/";
+
 /// Counts previews, so a slow download cannot open over a later one.
 fn turn() -> u64 {
     thread_local!(static TURN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -305,7 +309,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
                     });
                     if let Some(state) = STATE.with(|slot| slot.borrow().clone()) {
                         let picture = pixels.map(slint::Image::from_rgba8);
-                        state.borrow_mut().rows.show_picture(&key, picture);
+                        let mut state = state.borrow_mut();
+                        state.inspector.show_picture(&key, picture.clone());
+                        state.rows.show_picture(&key, picture);
                     }
                 });
             });

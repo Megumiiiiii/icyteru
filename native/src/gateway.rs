@@ -138,6 +138,20 @@ async fn password_login(
     Ok(cookie)
 }
 
+/// A picture for a link preview. Never carries anything of the gateway's.
+pub async fn picture(url: &str) -> Result<Vec<u8>, String> {
+    const LIMIT: usize = 2_000_000;
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(reqwest::Client::new);
+    let response = client.get(url).timeout(Duration::from_secs(10)).send().await.map_err(network_error)?;
+    let response = response.error_for_status().map_err(network_error)?;
+    if response.content_length().is_some_and(|size| size > LIMIT as u64) {
+        return Err("That picture is too large.".into());
+    }
+    let bytes = response.bytes().await.map_err(network_error)?;
+    if bytes.len() > LIMIT { Err("That picture is too large.".into()) } else { Ok(bytes.to_vec()) }
+}
+
 impl Conn {
     /// Sign in, dial the socket, and wait briefly for `gateway.ready`.
     pub async fn connect(

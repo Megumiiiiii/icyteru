@@ -347,3 +347,26 @@ async fn other_chats_and_connections_are_answered() {
     app.send(Command::Answer(view.prompt.unwrap(), vec!["once".into()]));
     app.until("test answered", |v| v.prompt.is_none()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_beside_the_turn_is_followed() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Send(Draft { text: "team".into(), ..Draft::default() }));
+    let view = app.until("a subagent", |v| !v.agents.is_empty() && !v.children.is_empty()).await;
+    assert_eq!((view.agents[0].id.as_str(), view.agents[0].tools, view.agents[0].running), ("sa-0", 4, true));
+    let view = app.until("background commands", |v| v.tasks.len() == 3).await;
+    assert_eq!(view.tasks[1].note, "Failed, exit code 1");
+
+    // Its work can be read without leaving this chat.
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.send(Command::ReadChat("short".into(), Box::new(move |rows| drop(tx.send(rows)))));
+    let rows = tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10))).await.unwrap();
+    assert!(!rows.unwrap().unwrap().is_empty());
+
+    app.until("the reply", |v| !v.streaming && last(v).contains("youtube")).await;
+    app.send(Command::NewChat);
+    let view = app.until("an empty chat", |v| v.messages.is_empty()).await;
+    assert!(view.tasks.is_empty() && view.agents.is_empty() && view.children.is_empty());
+}

@@ -29,6 +29,8 @@ pub struct Settings {
     pub window: Option<crate::window::Place>,
     /// Show the model's reasoning between its calls.
     pub thoughts: bool,
+    /// Cards for the pages a reply points to.
+    pub links: bool,
     /// Of the audio and video player, 0 to 1.
     pub volume: f32,
 }
@@ -45,6 +47,7 @@ impl Default for Settings {
             software_renderer: true,
             window: None,
             thoughts: true,
+            links: true,
             volume: 1.0,
         }
     }

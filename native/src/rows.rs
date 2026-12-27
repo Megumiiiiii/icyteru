@@ -9,15 +9,16 @@ use std::{
 use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
+    agents::{self, Agent, Child, LiveAgent},
     client::Session,
     code,
     markdown::{self, Block},
     media,
     transcript::{
-        Detail, Media, Message, Role, Thought, Tool, now, split_media, tool_details, tool_diff, tool_exit,
-        tool_family, tool_label, tool_summary,
+        Detail, Media, Message, Role, Thought, Tool, now, split_media, todos_of, tool_details, tool_diff,
+        tool_exit, tool_family, tool_label, tool_summary,
     },
-    ui::{Cell, MediaState, Row, RowKind},
+    ui::{Cell, MediaState, Row, RowItem, RowKind},
 };
 
 fn row(kind: RowKind) -> Row {
@@ -38,6 +39,8 @@ fn row(kind: RowKind) -> Row {
         open: false,
         added: 0,
         removed: 0,
+        items: ModelRc::default(),
+        marks: ModelRc::default(),
     }
 }
 
@@ -148,7 +151,12 @@ fn block_row(block: Block) -> Row {
                 .map(|(title, _)| title.trim())
                 .filter(|title| !title.is_empty())
                 .unwrap_or(if lang == "svg" { "SVG image" } else { "HTML preview" });
-            Row { label: title.into(), text: text.into(), ..row(RowKind::Artifact) }
+            // A drawing needs no browser.
+            let picture = (lang == "svg" && text.len() < 200_000)
+                .then(|| slint::Image::load_from_svg_data(text.as_bytes()).ok())
+                .flatten()
+                .unwrap_or_default();
+            Row { label: title.into(), text: text.into(), picture, ..row(RowKind::Artifact) }
         }
         Block::TableRow { header, cells } => {
             let text = cells.iter().map(|(text, _)| markdown::plain(text)).collect::<Vec<_>>().join("\t");
@@ -161,7 +169,47 @@ fn block_row(block: Block) -> Row {
                 ..row(RowKind::Table)
             }
         }
+        Block::Chart(chart, folded) => Row {
+            label: chart.title.as_str().into(),
+            flag: folded,
+            open: !folded,
+            marks: ModelRc::from(Rc::new(VecModel::from(chart.marks()))),
+            ..row(RowKind::Chart)
+        },
         Block::Rule => row(RowKind::Rule),
+    }
+}
+
+/// A page a reply points to. Its picture is a thumbnail for a video, the site's
+/// icon for anything else.
+fn link_row(link: &str) -> Row {
+    let url = url::Url::parse(link).ok();
+    let host =
+        url.as_ref().and_then(|url| url.host_str()).unwrap_or("").trim_start_matches("www.").to_string();
+    let path = url.as_ref().map(|url| match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    });
+    let video = url.as_ref().and_then(|url| {
+        let first = url.path().trim_matches('/').to_string();
+        let id = match (host.as_str(), first.split_once('/')) {
+            ("youtu.be", None) => first,
+            ("youtube.com" | "m.youtube.com", None) if first == "watch" => {
+                url.query_pairs().find(|(key, _)| key == "v").map(|(_, id)| id.into_owned())?
+            }
+            ("youtube.com" | "m.youtube.com", Some(("shorts" | "live" | "embed", id))) => id.to_string(),
+            _ => return None,
+        };
+        let valid = id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        valid.then(|| format!("{}{id}/hqdefault.jpg", media::VIDEO_THUMBS))
+    });
+    Row {
+        text: link.into(),
+        label: if video.is_some() { "YouTube".into() } else { host.as_str().into() },
+        note: path.filter(|path| path != "/").unwrap_or_default().into(),
+        flag: video.is_some(),
+        key: video.unwrap_or_else(|| format!("{}{host}", media::SITE_ICONS)).into(),
+        ..row(RowKind::Link)
     }
 }
 
@@ -208,7 +256,12 @@ fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
             let (text, media) = split_media(&message.text[from..at], last && message.pending);
             from = at;
             let blocks = markdown::parse(&link_mentions(&text, sessions)).into_iter().map(block_row);
-            let rows: Vec<Row> = blocks.chain(media.iter().map(|media| media_row(media, false))).collect();
+            // A half-written address would point nowhere.
+            let links = if message.pending { vec![] } else { markdown::links(&text) };
+            let rows: Vec<Row> = blocks
+                .chain(links.iter().map(|link| link_row(link)))
+                .chain(media.iter().map(|media| media_row(media, false)))
+                .collect();
             if !rows.is_empty() {
                 out.push(Piece::Shown(rows));
             }
@@ -238,15 +291,22 @@ fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
         let error = Row { text: message.error.as_str().into(), ..row(RowKind::Error) };
         out.push(Piece::Shown(vec![error]));
     }
+    let mut charts = 0;
     for piece in &mut out {
         if let Piece::Shown(rows) = piece {
-            rows.iter_mut().for_each(|row| row.id = message.id.as_str().into());
+            for row in rows.iter_mut() {
+                row.id = message.id.as_str().into();
+                if row.kind == RowKind::Chart {
+                    charts += 1;
+                    row.key = format!("chart:{}:{charts}", message.id).into();
+                }
+            }
         }
     }
     out
 }
 
-fn duration(seconds: f64) -> String {
+pub fn duration(seconds: f64) -> String {
     match seconds.max(0.0).round() as u64 {
         1 => "1 sec".into(),
         s @ 0..60 => format!("{s} secs"),
@@ -406,6 +466,9 @@ pub struct Source {
     pub sessions: Arc<Vec<Session>>,
     pub streaming: bool,
     pub thoughts: bool,
+    pub links: bool,
+    pub live: Arc<Vec<LiveAgent>>,
+    pub children: Arc<Vec<Child>>,
 }
 
 /// Keeps the visible model in step with the transcript, touching only rows
@@ -417,6 +480,10 @@ pub struct Rows {
     /// Groups, calls and thoughts that were folded or unfolded by hand.
     open: HashMap<String, bool>,
     source: Source,
+    /// Lists inside rows, kept as long as nothing in them changes.
+    lists: HashMap<String, (Vec<RowItem>, ModelRc<RowItem>)>,
+    /// Every subagent of the chat, oldest first.
+    pub agents: Vec<Agent>,
 }
 
 impl Default for Rows {
@@ -427,13 +494,100 @@ impl Default for Rows {
             pictures: VecDeque::new(),
             open: HashMap::new(),
             source: Source::default(),
+            lists: HashMap::new(),
+            agents: vec![],
         }
+    }
+}
+
+/// Where the picture of a row is loaded from.
+fn picture_of(row: &Row) -> Option<&str> {
+    match row.kind {
+        RowKind::Media => Some(&row.text),
+        RowKind::Link => Some(&row.key),
+        _ => None,
+    }
+}
+
+/// The todo list and the subagents of one turn, shown at its end.
+fn turn_cards(
+    tools: &[&Tool],
+    source: &Source,
+    current: bool,
+    open: &HashMap<String, bool>,
+    agents: &mut Vec<Agent>,
+) -> Vec<(Row, Vec<RowItem>)> {
+    let mut out = Vec::new();
+    // Named after the first call, so a fold survives the calls that follow.
+    let first = |found: &dyn Fn(&Tool) -> bool| {
+        tools.iter().find(|tool| found(tool)).map_or("", |tool| tool.id.as_str())
+    };
+    if let Some(steps) = todos_of(tools) {
+        let done = steps.iter().filter(|step| step.state >= agents::DONE).count();
+        let key = format!("todo:{}", first(&|tool| todos_of(&[tool]).is_some()));
+        let next =
+            steps.iter().find(|s| s.state == agents::RUNNING).or_else(|| steps.iter().find(|s| s.state == 0));
+        let card = Row {
+            label: "Tasks".into(),
+            note: format!("{done} of {}", steps.len()).into(),
+            text: next.map(|step| step.text.as_str()).unwrap_or("All done").into(),
+            flag: done < steps.len(),
+            open: open.get(&key).copied().unwrap_or(current),
+            added: done as i32,
+            removed: steps.len() as i32,
+            key: key.into(),
+            ..row(RowKind::Todo)
+        };
+        let items = steps.into_iter().map(|step| RowItem {
+            id: step.id.into(),
+            label: step.text.into(),
+            state: step.state,
+            depth: step.nested.into(),
+            ..RowItem::default()
+        });
+        out.push((card, items.collect()));
+    }
+    let team = agents::of_turn(tools, &source.live, &source.children);
+    if !team.is_empty() {
+        let running = team.iter().filter(|agent| agent.state == agents::RUNNING).count();
+        let noun = if team.len() == 1 { "subagent" } else { "subagents" };
+        let calls: i64 = team.iter().map(|agent| agent.tools).sum();
+        let key = format!("agents:{}", first(&|tool| crate::transcript::is_delegate(&tool.name)));
+        let card = Row {
+            label: format!("{} {noun}", team.len()).into(),
+            note: match (running, calls) {
+                (0, 0) => "Finished".into(),
+                (0, calls) => format!("Finished, {calls} tools").into(),
+                (running, _) => format!("{running} working").into(),
+            },
+            flag: running > 0,
+            open: open.get(&key).copied().unwrap_or(true),
+            key: key.into(),
+            ..row(RowKind::Agents)
+        };
+        out.push((card, team.iter().map(agent_item).collect()));
+        agents.extend(team);
+    }
+    out
+}
+
+pub fn agent_item(agent: &Agent) -> RowItem {
+    RowItem {
+        id: agent.id.as_str().into(),
+        label: agent.goal.split_whitespace().take(40).collect::<Vec<_>>().join(" ").into(),
+        note: match agent.tools {
+            0 => agent.note.as_str().into(),
+            1 => format!("{}, 1 tool", agent.note).into(),
+            count => format!("{}, {count} tools", agent.note).into(),
+        },
+        state: agent.state,
+        ..RowItem::default()
     }
 }
 
 impl Rows {
     fn set_media(&mut self, path: &str, state: MediaState, picture: slint::Image) {
-        let wanted = |row: &Row| row.kind == RowKind::Media && row.text == path;
+        let wanted = |row: &Row| picture_of(row) == Some(path);
         let shown =
             self.cache.values_mut().flat_map(|entry| entry.1.iter_mut()).filter_map(|piece| match piece {
                 Piece::Shown(rows) => Some(rows.iter_mut()),
@@ -480,8 +634,8 @@ impl Rows {
         self.refresh();
     }
 
-    pub fn show_thoughts(&mut self, show: bool) {
-        self.source.thoughts = show;
+    pub fn show(&mut self, thoughts: bool, links: bool) {
+        (self.source.thoughts, self.source.links) = (thoughts, links);
         self.refresh();
     }
 
@@ -491,6 +645,8 @@ impl Rows {
     }
 
     fn gather(&mut self, source: &Source) -> Vec<Row> {
+        let (mut lists, mut team) = (std::mem::take(&mut self.lists), Vec::new());
+        let mut kept = HashMap::new();
         let mut cache = HashMap::with_capacity(source.messages.len());
         for message in &source.messages {
             let key = Arc::as_ptr(message);
@@ -499,8 +655,10 @@ impl Rows {
                 let mut pieces = pieces(message, &source.sessions);
                 for piece in &mut pieces {
                     let Piece::Shown(rows) = piece else { continue };
-                    for row in rows.iter_mut().filter(|row| row.kind == RowKind::Media) {
-                        if let Some((_, picture)) = self.pictures.iter().find(|(path, _)| *path == row.text) {
+                    for row in rows.iter_mut() {
+                        let known =
+                            self.pictures.iter().find(|(path, _)| Some(path.as_str()) == picture_of(row));
+                        if let Some((_, picture)) = known {
                             row.picture = picture.clone();
                             row.state = MediaState::Ready;
                         }
@@ -525,11 +683,25 @@ impl Rows {
         };
         let mut groups: Vec<(usize, Group)> = Vec::new();
         let mut footer: Option<&Row> = None;
+        let mut calls: Vec<&Tool> = Vec::new();
+        let mut finish = |calls: &mut Vec<&Tool>, current: bool, out: &mut Vec<Row>| {
+            for (mut card, items) in turn_cards(calls, source, current, &self.open, &mut team) {
+                let key = card.key.to_string();
+                let same = lists.remove(&key).filter(|(old, _)| *old == items);
+                let entry = same.unwrap_or_else(|| (items.clone(), Rc::new(VecModel::from(items)).into()));
+                card.items = entry.1.clone();
+                kept.insert(key, entry);
+                out.push(card);
+            }
+            calls.clear();
+        };
         let mut group: Option<usize> = None;
         for (index, message) in source.messages.iter().enumerate() {
             if message.role == Role::User {
+                finish(&mut calls, false, &mut out);
                 out.extend(footer.take().cloned());
             }
+            calls.extend(&message.tools);
             for piece in &self.cache[&Arc::as_ptr(message)].1 {
                 match piece {
                     piece if is_act(piece) => {
@@ -546,7 +718,10 @@ impl Rows {
                     }
                     Piece::Shown(rows) => {
                         group = None;
-                        out.extend(rows.iter().cloned());
+                        for row in rows.iter().filter(|row| source.links || row.kind != RowKind::Link) {
+                            let open = self.open.get(row.key.as_str()).copied().unwrap_or(row.open);
+                            out.push(Row { open, ..row.clone() });
+                        }
                     }
                     Piece::Footer(row) => footer = Some(row.as_ref()),
                     _ => {}
@@ -556,8 +731,11 @@ impl Rows {
                 group = None;
             }
             let over = !source.streaming || last_user.is_some_and(|last| index < last);
-            if index + 1 == source.messages.len() && over {
-                out.extend(footer.take().cloned());
+            if index + 1 == source.messages.len() {
+                finish(&mut calls, true, &mut out);
+                if over {
+                    out.extend(footer.take().cloned());
+                }
             }
         }
         let running = groups.len().checked_sub(1).filter(|index| {
@@ -570,6 +748,7 @@ impl Rows {
             group.rows(running == Some(index), &self.open, &mut rows);
             out.splice(*at..*at, rows);
         }
+        (self.lists, self.agents) = (kept, team);
         out
     }
 
@@ -692,7 +871,7 @@ mod tests {
         assert_eq!(all[all.len() - 3..], [Group, Text, Copy]);
         assert!(rows.model.row_data(2).unwrap().open);
 
-        rows.show_thoughts(false);
+        rows.show(false, false);
         assert!(!kinds(&rows).contains(&Thought));
     }
 
@@ -711,5 +890,39 @@ mod tests {
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Mention, RowKind::Mention, RowKind::Time]);
         assert_eq!(rows.model.row_data(1).unwrap().label, "Rencana [baru]");
         assert_eq!(badge("a.tar.gz"), "GZ");
+    }
+
+    #[test]
+    fn a_turn_ends_with_its_tasks_and_agents() {
+        let mut t = Transcript::default();
+        let mut rows = Rows::default();
+        t.push_user("local-1".into(), "kerjakan", vec![]);
+        let todo = |status: &str| json!({"todos": [{"id": "a", "content": "Satu", "status": status}, {"id": "b", "content": "Dua"}]});
+        t.apply("tool.start", &json!({"tool_id": "1", "name": "todo_list", "args": todo("in_progress")}));
+        t.apply("tool.start", &json!({"tool_id": "2", "name": "delegate_task", "args": {"goal": "Cari"}}));
+        show(&mut rows, &t);
+        use RowKind::*;
+        assert_eq!(kinds(&rows), [User, Time, Group, Todo, Agents]);
+        let card = rows.model.row_data(3).unwrap();
+        assert_eq!((card.note.as_str(), card.text.as_str(), card.open), ("0 of 2", "Satu", true));
+        // Unchanged lists stay the same model, so nothing is built again.
+        show(&mut rows, &t);
+        assert!(rows.model.row_data(3).unwrap().items == card.items);
+        assert_eq!(rows.agents[0].goal, "Cari");
+
+        t.apply(
+            "tool.complete",
+            &json!({"tool_id": "1", "name": "todo_list", "result": todo("completed").to_string()}),
+        );
+        t.apply("message.complete", &json!({"text": "Lihat https://a.id/b"}));
+        t.push_user("local-2".into(), "lagi", vec![]);
+        rows.update(Source { messages: t.messages.clone(), links: true, ..Source::default() });
+        assert_eq!(kinds(&rows), [User, Time, Group, Text, Link, Todo, Agents, Copy, User, Time]);
+        let card = rows.model.row_data(5).unwrap();
+        assert_eq!((card.note.as_str(), card.open), ("1 of 2", false));
+        let link = rows.model.row_data(4).unwrap();
+        assert_eq!((link.label.as_str(), link.note.as_str()), ("a.id", "/b"));
+        let video = link_row("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3");
+        assert!(video.flag && video.key.ends_with("/dQw4w9WgXcQ/hqdefault.jpg"));
     }
 }

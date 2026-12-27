@@ -1,4 +1,6 @@
+pub mod agents;
 pub mod app;
+pub mod chart;
 pub mod client;
 pub mod code;
 pub mod composer;
@@ -6,6 +8,7 @@ pub mod connection;
 pub mod context;
 pub mod decode;
 pub mod gateway;
+pub mod inspector;
 pub mod markdown;
 pub mod media;
 pub mod ops;

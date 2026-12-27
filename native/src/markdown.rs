@@ -4,6 +4,7 @@
 //! (headings, lists, tables, code) is resolved here and every inline run is
 //! re-emitted as escaped Markdown that its parser always accepts.
 
+use crate::chart::Chart;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,9 +30,12 @@ pub enum Block {
         header: bool,
         cells: Vec<(String, f32)>,
     },
+    /// A chart, and whether it waits below its table to be asked for.
+    Chart(Chart, bool),
     Rule,
 }
 
+const CHARTS: [&str; 5] = ["hermes-ui", "hermes_ui", "hermesui", "haui", "vivid"];
 const ARTIFACTS: [&str; 4] = ["html-preview", "widget", "html", "svg"];
 
 fn escape(text: &str, out: &mut String) {
@@ -90,7 +94,52 @@ impl Writer {
     }
 }
 
+/// Bare addresses, outside of code and of links already made, as links.
+fn autolink(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.contains("https://") && !source.contains("http://") {
+        return source.into();
+    }
+    let (mut out, mut fence) = (String::with_capacity(source.len() + 16), None);
+    for line in source.split_inclusive('\n') {
+        let start = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|mark| start.starts_with(mark));
+        match (fence, mark) {
+            (None, Some(mark)) => fence = Some(mark),
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            _ => {}
+        }
+        let mut rest = line;
+        let mut ticks = 0;
+        while let Some(at) = rest.find("http").filter(|_| fence.is_none() && mark.is_none()) {
+            let (before, from) = rest.split_at(at);
+            ticks += before.matches('`').count();
+            let bare = before.is_empty() && out.ends_with(['\n', ' ']) || out.is_empty() && before.is_empty();
+            let bare = bare
+                || before.ends_with([' ', '\t', '|', '*', ':'])
+                || before.ends_with('(') && !before.ends_with("](");
+            let end =
+                from.find(|c: char| c.is_whitespace() || "<>[]|\"'`*".contains(c)).unwrap_or(from.len());
+            let mut url = from[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '_', '~']);
+            if url.ends_with(')') && !url.contains('(') {
+                url = url.trim_end_matches(')');
+            }
+            let web = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+            out.push_str(before);
+            if bare && ticks % 2 == 0 && web.is_some_and(|host| !host.is_empty()) {
+                out.push_str(&format!("<{url}>"));
+                rest = &from[url.len()..];
+            } else {
+                out.push_str("http");
+                rest = &from[4..];
+            }
+        }
+        out.push_str(rest);
+    }
+    out.into()
+}
+
 pub fn parse(source: &str) -> Vec<Block> {
+    let source = &autolink(source);
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut w = Writer::default();
     let mut code: Option<(String, String)> = None;
@@ -169,6 +218,12 @@ pub fn parse(source: &str) -> Vec<Block> {
                 TagEnd::CodeBlock => {
                     if let Some((lang, text)) = code.take() {
                         let text = text.trim_end_matches('\n').to_string();
+                        let charts =
+                            CHARTS.contains(&lang.as_str()).then(|| Chart::from_block(&text)).flatten();
+                        if let Some(charts) = charts {
+                            w.blocks.extend(charts.into_iter().map(|chart| Block::Chart(chart, false)));
+                            continue;
+                        }
                         w.blocks.push(if ARTIFACTS.contains(&lang.as_str()) {
                             Block::Artifact { lang, text }
                         } else {
@@ -249,11 +304,29 @@ fn push_table(blocks: &mut Vec<Block>, rows: Vec<(bool, Vec<String>)>) {
         }
     }
     let total: f32 = widths.iter().sum();
+    let cells: Vec<Vec<String>> =
+        rows.iter().map(|(_, cells)| cells.iter().map(|cell| plain(cell)).collect()).collect();
+    let chart = Chart::from_table(&cells);
     for (header, mut cells) in rows {
         cells.resize(columns, String::new());
         let cells = cells.into_iter().zip(&widths).map(|(cell, width)| (cell, width / total)).collect();
         blocks.push(Block::TableRow { header, cells });
     }
+    blocks.extend(chart.map(|chart| Block::Chart(chart, true)));
+}
+
+/// Web pages a reply points to, outside of code: at most three, each once.
+pub fn links(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for event in Parser::new(&autolink(source)) {
+        let Event::Start(Tag::Link { dest_url: url, .. }) = event else { continue };
+        let valid =
+            url::Url::parse(&url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some());
+        if valid && out.len() < 3 && !out.iter().any(|old| *old == *url) {
+            out.push(url.to_string());
+        }
+    }
+    out
 }
 
 /// The text a reader sees for a block's inline Markdown.
@@ -345,6 +418,28 @@ mod tests {
             assert_renderable(&parse(source));
         }
         assert!(matches!(&parse("```js\nlet x")[0], Block::Code { text, .. } if text == "let x"));
+    }
+
+    #[test]
+    fn pages_are_found_outside_of_code() {
+        let source = "Lihat https://a.id/x_y?z=1. dan [b](https://b.id) `https://kode.id`\n\n```\nhttps://blok.id\n```\n\nhttps://a.id/x_y?z=1 http://c.id";
+        assert_eq!(links(source), ["https://a.id/x_y?z=1", "https://b.id"]);
+        let linked = "(https://a.id/b), **https://c.id/** a@http.id ![x](https://d.id) | https://e.id/w_(x) |\nhttps://f.id";
+        assert_eq!(
+            autolink(linked),
+            "(<https://a.id/b>), **<https://c.id/>** a@http.id ![x](https://d.id) | <https://e.id/w_(x)> |\n<https://f.id>"
+        );
+        assert_renderable(&parse(linked));
+    }
+
+    #[test]
+    fn numbers_in_a_table_offer_a_chart() {
+        let blocks = parse("| App | RAM |\n|---|---|\n| A | **1** |\n| B | 2 |\n| C | 3 |");
+        assert!(matches!(blocks.last(), Some(Block::Chart(_, true))));
+        let blocks = parse(
+            "```hermes-ui\n{\"type\":\"chart\",\"labels\":[\"a\",\"b\"],\"series\":[{\"values\":[1,2]}]}\n```",
+        );
+        assert!(matches!(&blocks[..], [Block::Chart(_, false)]));
     }
 
     #[test]

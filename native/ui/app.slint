@@ -2,9 +2,18 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart }
 
 export enum MediaState { idle, ready, failed }
+
+// One line of a todo list, of a turn's subagents, or of the background commands.
+// States: 0 waiting, 1 running, 2 done, 3 failed or dropped.
+export struct RowItem { id: string, label: string, note: string, detail: string, state: int, depth: int }
+
+export enum MarkKind { tick, label, bar, segment, dot, legend }
+
+// A piece of a chart, placed between 0 and 1. A segment ends at `w`, `h`.
+export struct Mark { kind: MarkKind, x: float, y: float, w: float, h: float, series: int, text: string }
 
 export struct Row {
     kind: RowKind,
@@ -27,6 +36,8 @@ export struct Row {
     note: string,
     added: int,
     removed: int,
+    items: [RowItem],
+    marks: [Mark],
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool }
@@ -394,6 +405,154 @@ component JumpButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// How far a step, a subagent or a command is.
+component StateMark inherits Rectangle {
+    in property <int> state;
+    width: 16px;
+    height: 16px;
+    if root.state == 0: Rectangle { width: 13px; height: 13px; border-radius: 6.5px; border-width: 1.3px; border-color: Theme.muted; }
+    if root.state == 1: Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.accent.with-alpha(0.25);
+        Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.accent; }
+    }
+    if root.state >= 2: Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: (root.state == 2 ? Theme.added : Theme.danger).with-alpha(0.2);
+        Path {
+            width: 8px;
+            height: 8px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: root.state == 2 ? Theme.added : Theme.danger;
+            stroke-width: 1.5px;
+            commands: root.state == 2 ? "M1.2 5.4 L4 8.2 L8.8 2.2" : "M2 2 L8 8 M8 2 L2 8";
+        }
+    }
+}
+
+// The top line of a card inside the chat; a click folds or unfolds it.
+component CardHead inherits TouchArea {
+    in property <string> title;
+    in property <string> note;
+    in property <bool> open;
+    in property <bool> working;
+    height: 36px;
+    mouse-cursor: pointer;
+    accessible-role: button;
+    accessible-label: title + ", " + note;
+    accessible-expandable: true;
+    accessible-expanded: open;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 9px;
+        Text { text: root.title; color: Theme.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+        Text { horizontal-stretch: 1; min-width: 0px; text: root.note; color: root.working ? Theme.accent : Theme.muted; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+        @children
+        Caret { open: root.open; ink: root.has-hover ? Theme.ink : Theme.muted; }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.solid.with-alpha(Theme.has-background ? 0.86 : 1);
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+component AgentLine inherits Rectangle {
+    in property <RowItem> item;
+    in property <bool> current;
+    callback clicked;
+    height: 40px;
+    border-radius: 8px;
+    background: current ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: item.label + ", " + item.note;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 9px;
+        VerticalLayout { alignment: center; StateMark { state: root.item.state; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { min-width: 0px; text: root.item.label; color: Theme.ink; font-size: 13px; overflow: elide; }
+            Text { min-width: 0px; text: root.item.note; color: root.item.state == 1 ? Theme.accent : root.item.state == 3 ? Theme.danger : Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Chart inherits Rectangle {
+    in property <[Mark]> marks;
+    private property <length> left: 46px;
+    private property <length> plot-width: self.width - 62px;
+    private property <length> plot-height: self.height - 40px;
+    private property <string> tip;
+    public pure function ink(series: int) -> color {
+        return series == 0 ? Theme.accent : series == 1 ? #58b8c9 : series == 2 ? #e59a5c : #7fc27d;
+    }
+    height: 210px;
+    for mark in root.marks: spot := Rectangle {
+        property <length> px: root.left + mark.x * root.plot-width;
+        property <length> py: 12px + mark.y * root.plot-height;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        if mark.kind == MarkKind.tick: Rectangle { x: root.left; y: parent.py; width: root.plot-width; height: 1px; background: Theme.line; }
+        if mark.kind == MarkKind.tick: Text { x: 0px; y: parent.py - 8px; width: root.left - 7px; text: mark.text; color: Theme.muted; font-size: 11px; horizontal-alignment: right; overflow: elide; }
+        if mark.kind == MarkKind.label: Text { x: max(0px, min(root.width - self.width, parent.px - self.width / 2)); y: root.height - 20px; width: min(self.preferred-width, mark.w * root.plot-width); text: mark.text; color: Theme.muted; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+        if mark.kind == MarkKind.bar: Rectangle {
+            x: parent.px + 1px;
+            y: parent.py;
+            width: max(3px, mark.w * root.plot-width - 2px);
+            height: max(2px, mark.h * root.plot-height);
+            border-radius: min(3px, self.height / 2);
+            background: root.ink(mark.series).with-alpha(bar-touch.has-hover ? 1 : 0.85);
+            bar-touch := TouchArea { changed has-hover => { root.tip = self.has-hover ? mark.text : ""; } }
+        }
+        if mark.kind == MarkKind.segment: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            stroke: root.ink(mark.series);
+            stroke-width: 2px;
+            MoveTo { x: spot.px / 1px; y: spot.py / 1px; }
+            LineTo { x: (root.left + mark.w * root.plot-width) / 1px; y: (12px + mark.h * root.plot-height) / 1px; }
+        }
+        if mark.kind == MarkKind.dot: Rectangle {
+            x: parent.px - 3.5px;
+            y: parent.py - 3.5px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.ink(mark.series);
+            TouchArea { x: -5px; y: -5px; width: 17px; height: 17px; changed has-hover => { root.tip = self.has-hover ? mark.text : ""; } }
+        }
+    }
+    if root.tip != "": Rectangle {
+        x: root.width - self.width - 4px;
+        y: 0px;
+        width: tip-text.preferred-width + 18px;
+        height: 24px;
+        border-radius: 6px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.line;
+        tip-text := Text { text: root.tip; color: Theme.ink; font-size: 12px; }
+    }
+}
+
 // The kind of a file, as a small tile.
 component Badge inherits Rectangle {
     in property <string> text;
@@ -425,6 +584,7 @@ component MessageRow inherits TouchArea {
     callback open-media(string);
     callback save-media(string, string);
     callback toggle(string, bool);
+    callback inspect(string);
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> column: min(root.width - 40px, 820px);
@@ -643,6 +803,12 @@ component MessageRow inherits TouchArea {
             border-radius: 14px;
             border-width: 1px;
             border-color: Theme.line;
+            VerticalLayout {
+            if root.entry.picture.width > 0: Image {
+                height: min(360px, max(40px, root.column * root.entry.picture.height / root.entry.picture.width));
+                source: root.entry.picture;
+                image-fit: contain;
+            }
             HorizontalLayout {
                 padding: 12px;
                 padding-left: 16px;
@@ -656,6 +822,7 @@ component MessageRow inherits TouchArea {
                 }
                 Chip { text: "Copy source"; clicked => { root.copy(root.entry.text); } }
                 Chip { text: "Open"; primary: true; clicked => { root.open-artifact(root.entry.label, root.entry.text); } }
+            }
             }
         }
         if root.entry.kind == RowKind.table: VerticalLayout {
@@ -774,6 +941,142 @@ component MessageRow inherits TouchArea {
                     font-size: 13px;
                     wrap: word-wrap;
                     overflow: elide;
+                }
+            }
+        }
+        if root.entry.kind == RowKind.todo: Card {
+            VerticalLayout {
+                CardHead {
+                    title: root.entry.label;
+                    note: root.entry.open ? root.entry.note : root.entry.note + " · " + root.entry.text;
+                    open: root.entry.open;
+                    working: root.entry.flag;
+                    clicked => { root.toggle(root.entry.key, root.entry.open); }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 90px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.line;
+                            Rectangle { x: 0; width: parent.width * root.entry.added / max(1, root.entry.removed); border-radius: 2px; background: root.entry.flag ? Theme.accent : Theme.added; }
+                        }
+                    }
+                }
+                if root.entry.open: VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-bottom: 12px;
+                    spacing: 7px;
+                    for step in root.entry.items: HorizontalLayout {
+                        padding-left: step.depth * 24px;
+                        spacing: 9px;
+                        VerticalLayout { alignment: start; padding-top: 1px; StateMark { state: step.state; } }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: step.label;
+                            color: step.state == 1 ? Theme.ink : step.state == 0 ? Theme.ink.with-alpha(0.85) : Theme.muted;
+                            font-size: 13px;
+                            font-weight: step.state == 1 ? 600 : 400;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+        if root.entry.kind == RowKind.agents: Card {
+            VerticalLayout {
+                CardHead {
+                    title: root.entry.label;
+                    note: root.entry.note;
+                    open: root.entry.open;
+                    working: root.entry.flag;
+                    clicked => { root.toggle(root.entry.key, root.entry.open); }
+                }
+                if root.entry.open: VerticalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-bottom: 6px;
+                    for agent in root.entry.items: AgentLine { item: agent; clicked => { root.inspect(agent.id); } }
+                }
+            }
+        }
+        if root.entry.kind == RowKind.link: HorizontalLayout {
+            alignment: start;
+            init => { if root.entry.state == MediaState.idle { root.load-media(root.entry.key); } }
+            link-card := Card {
+                width: min(root.column, 380px);
+                clip: true;
+                border-color: link-touch.has-hover ? Theme.accent : Theme.line;
+                accessible-role: button;
+                accessible-label: "Open " + root.entry.text;
+                accessible-action-default => { root.open-link(root.entry.text); }
+                VerticalLayout {
+                    if root.entry.flag && root.entry.state != MediaState.failed: Rectangle {
+                        height: 200px;
+                        background: Theme.code;
+                        Image { width: 100%; height: 100%; source: root.entry.picture; image-fit: cover; }
+                        Rectangle {
+                            width: 54px;
+                            height: 38px;
+                            border-radius: 11px;
+                            background: #e60017;
+                            Path { width: 14px; height: 16px; viewbox-width: 14; viewbox-height: 16; fill: #ffffff; commands: "M1 1 L13 8 L1 15 Z"; }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        if !root.entry.flag: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                if root.entry.state == MediaState.ready: Image { width: 16px; height: 16px; source: root.entry.picture; }
+                                if root.entry.state != MediaState.ready: ToolGlyph { family: "globe"; width: 16px; height: 16px; }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { min-width: 0px; text: root.entry.label; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                            if root.entry.note != "": Text { min-width: 0px; text: root.entry.note; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+                        }
+                        VerticalLayout { alignment: center; Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; stroke: Theme.muted; stroke-width: 1.4px; commands: "M2 8 L8 2 M3.2 2 H8 V6.8"; } }
+                    }
+                }
+                link-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-link(root.entry.text); } }
+            }
+        }
+        if root.entry.kind == RowKind.chart: VerticalLayout {
+            if root.entry.flag: HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Chip { text: root.entry.open ? "Hide chart" : "View as chart"; height: 26px; border-radius: 8px; clicked => { root.toggle(root.entry.key, root.entry.open); } }
+            }
+            if root.entry.open: VerticalLayout {
+                padding-top: root.entry.flag ? 8px : 0px;
+                Card {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        if root.entry.label != "": Text { text: root.entry.label; color: Theme.ink; font-size: 13.5px; font-weight: 600; wrap: word-wrap; }
+                        chart := Chart { marks: root.entry.marks; }
+                        HorizontalLayout {
+                            alignment: start;
+                            for mark in root.entry.marks: HorizontalLayout {
+                                if mark.kind == MarkKind.legend: HorizontalLayout {
+                                    spacing: 6px;
+                                    padding-right: 14px;
+                                    VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 3px; background: chart.ink(mark.series); } }
+                                    Text { text: mark.text; color: Theme.muted; font-size: 12px; }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -949,7 +1252,7 @@ export component AppWindow inherits Window {
     in property <length> context-x;
     in property <length> context-y;
     in-out property <[MenuItem]> context-items;
-    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && root.menu == ""
+    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && !root.agents-open && root.menu == ""
         && root.context-y > composer-area.absolute-position.y && root.context-x > 270px;
 
     out property <length> chat-top: transcript.absolute-position.y;
@@ -1033,6 +1336,27 @@ export component AppWindow inherits Window {
     private property <int> reveal-from;
     private property <int> reveal-to;
     in-out property <bool> show-thoughts;
+    in-out property <bool> show-links;
+    in property <[RowItem]> tasks;
+    in property <string> tasks-label;
+    private property <bool> tasks-folded;
+    // The command shown in full.
+    private property <string> task-open;
+    in property <int> agent-count;
+    in property <int> agents-working;
+    in-out property <bool> agents-open;
+    in property <[RowItem]> agents;
+    in property <[Row]> agent-rows;
+    in property <string> agent-id;
+    in property <string> agent-title;
+    in property <string> agent-detail;
+    in property <bool> agent-loading;
+    callback inspect(string);
+    callback agents-close;
+    callback agent-toggle(string, bool);
+    // Bumped to show the beginning of another subagent's work.
+    private property <int> agent-turns;
+    public function agent-top() { root.agent-turns += 1; }
     callback player-toggle;
     callback player-seek(float);
     // The volume, and whether it was let go of.
@@ -1228,6 +1552,12 @@ export component AppWindow inherits Window {
                     padding-right: 20px;
                     spacing: 12px;
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                    if root.agent-count > 0: Chip {
+                        text: root.agents-working > 0 ? root.agents-working + " working" : root.agent-count + (root.agent-count == 1 ? " subagent" : " subagents");
+                        height: 28px;
+                        primary: root.agents-working > 0;
+                        clicked => { root.inspect(""); }
+                    }
                     Chip {
                         text: root.reasoning-label;
                         height: 28px;
@@ -1288,6 +1618,7 @@ export component AppWindow inherits Window {
                             load-media(path) => { root.load-media(path); }
                             open-media(path) => { root.open-media(path); }
                             save-media(path, name) => { root.save-media(path, name); }
+                            inspect(id) => { root.inspect(id); }
                             toggle(key, open) => {
                                 // Work that goes on is followed to its newest step.
                                 let following = root.follow && row.kind == RowKind.group && row.flag;
@@ -1316,7 +1647,7 @@ export component AppWindow inherits Window {
                         Text { text: "Ready whenever you are."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
                     }
                     if root.loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 14px; }
-                    if !root.follow && root.rows.length > 0: JumpButton {
+                    if !root.follow && root.rows.length > 0 && root.below > 40px: JumpButton {
                         x: (parent.width - self.width) / 2;
                         y: parent.height - self.height - 12px;
                         working: root.streaming;
@@ -1346,9 +1677,56 @@ export component AppWindow inherits Window {
                     padding-top: 6px;
                     Text { text: root.steer-note; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
                 }
+                if root.tasks.length > 0: HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 8px;
+                    Card {
+                        VerticalLayout {
+                            CardHead {
+                                title: root.tasks.length == 1 ? "Background task" : "Background tasks";
+                                note: root.tasks-label;
+                                open: !root.tasks-folded;
+                                clicked => { root.tasks-folded = !root.tasks-folded; }
+                            }
+                            if !root.tasks-folded: task-scroll := Flickable {
+                                height: min(168px, task-list.preferred-height);
+                                content-height: task-list.preferred-height;
+                                task-list := VerticalLayout {
+                                    width: task-scroll.width;
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    padding-bottom: 6px;
+                                    for task in root.tasks: Rectangle {
+                                        property <bool> open: root.task-open == task.id;
+                                        border-radius: 8px;
+                                        background: task-touch.has-hover ? Theme.line : transparent;
+                                        accessible-role: button;
+                                        accessible-label: task.label + ", " + task.note;
+                                        accessible-action-default => { task-touch.clicked(); }
+                                        HorizontalLayout {
+                                            padding: 6px;
+                                            padding-left: 8px;
+                                            padding-right: 10px;
+                                            spacing: 9px;
+                                            VerticalLayout { alignment: start; padding-top: 1px; StateMark { state: task.state; } }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 1px;
+                                                Text { min-width: 0px; text: task.label; color: Theme.ink; font-family: Theme.mono; font-size: 12.5px; wrap: open ? TextWrap.char-wrap : TextWrap.no-wrap; overflow: elide; }
+                                                Text { min-width: 0px; text: task.detail != "" ? task.note + " · " + task.detail : task.note; color: task.state == 3 ? Theme.danger : Theme.muted; font-size: 11.5px; wrap: open ? TextWrap.word-wrap : TextWrap.no-wrap; overflow: elide; }
+                                            }
+                                        }
+                                        task-touch := TouchArea { mouse-cursor: pointer; clicked => { root.task-open = open ? "" : task.id; } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if root.streaming && !root.answering: HorizontalLayout {
-                    padding-left: 24px;
-                    padding-top: 4px;
+                    padding-left: 28px;
+                    padding-top: 9px;
                     Text { text: root.status; color: Theme.muted; font-size: 13px; overflow: elide; }
                 }
 
@@ -1902,6 +2280,11 @@ export component AppWindow inherits Window {
                     checked <=> root.show-thoughts;
                     toggled => { root.settings-changed(); }
                 }
+                CheckBox {
+                    text: "Show cards for links in replies";
+                    checked <=> root.show-links;
+                    toggled => { root.settings-changed(); }
+                }
                 HorizontalLayout {
                     alignment: start;
                     Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
@@ -1914,6 +2297,76 @@ export component AppWindow inherits Window {
                     Chip { text: "Sign out"; clicked => { root.settings-open = false; root.disconnect(); } }
                     Rectangle { horizontal-stretch: 1; }
                     Chip { text: "Done"; primary: true; clicked => { root.settings-open = false; } }
+                }
+            }
+        }
+    }
+
+    if root.agents-open: Rectangle {
+        x: 270px;
+        width: root.width - 270px;
+        background: Theme.bg;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.agents-close(); return accept; }
+                return reject;
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+                Text { text: "Subagents"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: (root.agents-working > 0 ? root.agents-working + " working, " : "") + root.agent-count + " in this chat"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                Chip { text: "Back to chat"; height: 28px; clicked => { root.agents-close(); } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: 230px;
+                    padding: 8px;
+                    ListView {
+                        for agent in root.agents: AgentLine {
+                            item: agent;
+                            current: agent.id == root.agent-id;
+                            clicked => { root.inspect(agent.id); }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.line; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 3px;
+                        Text { min-width: 0px; text: root.agent-title; color: Theme.ink; font-size: 14px; font-weight: 600; overflow: elide; }
+                        Text { min-width: 0px; text: root.agent-loading ? root.agent-detail + " · Loading its work…" : root.agent-detail; color: Theme.muted; font-size: 12.5px; overflow: elide; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    agent-work := ListView {
+                        vertical-stretch: 1;
+                        private property <int> turns: root.agent-turns;
+                        changed turns => { self.content-y = 0px; }
+                        for row[index] in root.agent-rows: MessageRow {
+                            entry: row;
+                            // Below zero: selecting across rows belongs to the chat.
+                            index: -2 - index;
+                            copy(text) => { root.copy(text); }
+                            open-link(link) => { root.open-link(link); }
+                            open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                            load-media(path) => { root.load-media(path); }
+                            open-media(path) => { root.open-media(path); }
+                            save-media(path, name) => { root.save-media(path, name); }
+                            toggle(key, open) => { root.agent-toggle(key, open); }
+                        }
+                    }
                 }
             }
         }

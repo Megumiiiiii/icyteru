@@ -39,6 +39,9 @@ DROP_SUBMIT = {"armed": False}
 APPROVALS = []
 CLARIFIES = []
 CARD = {}
+# Work beside the turn: background commands and running subagents.
+PROCESSES = []
+AGENTS = []
 INVENTORY = {"asked": 0}
 SOCKETS = []
 
@@ -212,6 +215,28 @@ async def socket(request):
                 await asyncio.sleep(20)
                 await event("tool.complete", {"tool_id": "s99", "name": "terminal", "result": "ok"}, session)
             answer = "Sudah selesai, semuanya aman."
+        elif text == "team":
+            todos = [{"id": "a", "content": "Cari penyebab scroll yang loncat", "status": "completed"},
+                     {"id": "b", "content": "Benerin pil grup dan blok Input/Output", "status": "in_progress"},
+                     {"id": "c", "content": "Build dan kirim installer", "status": "pending"},
+                     {"id": "b1", "content": "Warna sintaks", "status": "completed", "parent": "b"},
+                     {"id": "b2", "content": "Kartu subagent dan background task dengan judul yang cukup panjang sampai harus turun ke baris kedua supaya kelihatan rapi atau tidak", "status": "pending", "parent": "b"}]
+            goals = ["Riset harga tiket Jakarta ke Tokyo bulan depan", "Cek log gateway"]
+            call = {"tasks": [{"goal": goal} for goal in goals]}
+            sent = {"status": "dispatched", "goals": goals, "subagent_ids": ["sa-0", "sa-1"]}
+            AGENTS[:] = [{"subagent_id": "sa-0", "goal": goals[0], "status": "running", "last_tool": "web_search", "tool_count": 4, "model": "opencode/glm-5", "started_at": time.time()}]
+            PROCESSES[:] = [{"session_id": "p1", "command": "cd ~/icyteru/native && cargo build --release 2>&1 | tail -3 && echo selesai semuanya", "status": "running", "pid": 4242, "started_epoch": time.time(), "output_preview": "Compiling slint\nCompiling icyteru-native"},
+                            {"session_id": "p2", "command": "npm test", "status": "exited", "exit_code": 1, "started_epoch": time.time(), "output_preview": "2 failed"},
+                            {"session_id": "p0", "command": "lama", "status": "exited", "exit_code": 0, "started_epoch": 5}]
+            for step, (name, args, result) in enumerate([("todo_list", {"todos": todos[1:2], "merge": True}, {"todos": todos}), ("delegate_task", call, sent)]):
+                await event("tool.start", {"tool_id": f"m{step}", "name": name, "args": args}, session)
+                await asyncio.sleep(0.1)
+                await event("tool.complete", {"tool_id": f"m{step}", "name": name, "result": json.dumps(result)}, session)
+                rows.append({"role": "assistant", "content": "", "timestamp": time.time(),
+                             "tool_calls": [{"id": f"m{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
+                rows.append({"role": "tool", "tool_call_id": f"m{step}", "content": json.dumps(result), "timestamp": time.time()})
+            await asyncio.sleep(3)
+            answer = "Dua subagent lagi jalan.\n\n| Bulan | RAM | CPU |\n|---|---|---|\n| Jan | 120 | 40 |\n| Feb | 80 | 35 |\n| Mar | 38 | 12 |\n\nLihat https://slint.dev/docs?x=1 dan https://www.youtube.com/watch?v=dQw4w9WgXcQ"
         elif text == "slow":
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()
@@ -350,6 +375,10 @@ async def socket(request):
             else:
                 MODEL.update(model=pick["model"], provider=pick["provider"])
                 result = {"status": "ok", **MODEL}
+        elif method == "process.list":
+            result = {"processes": PROCESSES}
+        elif method == "subagent.list":
+            result = {"subagents": AGENTS}
         elif method == "model.options":
             result = {**MODEL, "providers": [
                 {"name": "OpenCode Go", "slug": "opencode-go", "models": ["deepseek-v4.1-flash", "glm-5"]},
@@ -358,7 +387,8 @@ async def socket(request):
             effort = EFFORT.get(params.get("session_id"))
             result = {"value": effort or "medium", "explicit": bool(effort), "global": "medium"}
         elif method == "config.set":
-            EFFORT[params["session_id"]] = params["value"]
+            if params["key"] != "show_reasoning":
+                EFFORT[params["session_id"]] = params["value"]
             result = {"value": params["value"]}
         elif method == "slash.exec":
             assert set(params) == {"session_id", "command"}
@@ -394,6 +424,12 @@ async def media(request):
     if sample.is_file():
         return web.Response(body=sample.read_bytes())
     return web.Response(body=png(640, 360) if path.endswith(".png") else b"isi berkas")
+
+
+async def children(_):
+    return web.json_response({"subagents": [
+        {"id": "short", "title": "Subagent: Riset harga tiket Jakarta ke Tokyo bu…", "started_at": time.time()},
+        {"id": "x1", "title": "Subagent: KONTEKS", "started_at": time.time()}]})
 
 
 async def pending(request):
@@ -440,6 +476,7 @@ app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)
 app.router.add_get("/api/plugins/icyteru-push/media", media)
 app.router.add_get("/api/plugins/icyteru-push/pending-approvals", pending)
+app.router.add_get("/api/plugins/icyteru-push/subagents", children)
 app.router.add_get("/api/plugins/icyteru-push/pending-clarify", pending)
 app.router.add_post("/api/plugins/icyteru-push/answer-approval", answer_approval)
 app.router.add_post("/api/plugins/icyteru-push/answer-clarify", answer_clarify)

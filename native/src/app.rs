@@ -13,16 +13,17 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
+    agents,
     client::{self, Command, Phase, Profile, Prompt, PromptKind, Session, View},
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    media, platform,
+    inspector, media, platform,
     rows::{CHAT_LINK, Rows, Source},
     select::Selection,
     settings::{self, Settings},
-    transcript::tool_family,
-    ui::{AppWindow, Choice, SessionItem, Theme},
+    transcript::{self, tool_family},
+    ui::{AppWindow, Choice, RowItem, SessionItem, Theme},
 };
 
 pub type Shared = Rc<RefCell<State>>;
@@ -33,6 +34,8 @@ pub struct State {
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
+    pub inspector: inspector::Inspector,
+    tasks: Rc<VecModel<RowItem>>,
     turn_started: Option<Instant>,
     notice_timer: slint::Timer,
     pub rows: Rows,
@@ -44,6 +47,7 @@ pub struct State {
     selected: BTreeSet<usize>,
     /// Kept only until the gateway accepts them.
     unsaved: Option<Credentials>,
+    commands: Option<mpsc::UnboundedSender<Command>>,
 }
 
 pub fn run() -> Result<(), String> {
@@ -68,6 +72,8 @@ pub fn run() -> Result<(), String> {
         connection: Default::default(),
         preview: None,
         player: None,
+        inspector: Default::default(),
+        tasks: Default::default(),
         turn_started: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
@@ -78,6 +84,7 @@ pub fn run() -> Result<(), String> {
         answers: vec![],
         selected: BTreeSet::new(),
         unsaved: None,
+        commands: Some(commands.clone()),
     }));
     prepare(&window, &state);
     let place = state.borrow().settings.window;
@@ -115,6 +122,13 @@ pub fn run() -> Result<(), String> {
             let mut state = shared.borrow_mut();
             window.set_status(status_line(&state.view, state.turn_started).into());
             state.rows.refresh();
+            paint_tasks(&window, &state);
+        }
+        if window.get_agents_open() {
+            let mut state = shared.borrow_mut();
+            if let Some(tx) = state.commands.clone() {
+                inspector::paint(&window, &mut state, &tx);
+            }
         }
     });
 
@@ -127,6 +141,7 @@ pub fn run() -> Result<(), String> {
     }
     let result = window.run().map_err(|e| e.to_string());
     state.borrow_mut().player = None;
+    state.borrow_mut().commands = None;
     drop(commands);
     runtime.shutdown_timeout(Duration::from_millis(300));
     result
@@ -227,6 +242,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     window.invoke_apply_scheme();
     window.set_software_renderer(state.settings.software_renderer);
     window.set_show_thoughts(state.settings.thoughts);
+    window.set_show_links(state.settings.links);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
@@ -343,6 +359,8 @@ fn wire(
     media::wire(window, state, commands);
     connection::wire(window, state, commands);
     context::wire(window, state, commands, selection);
+    inspector::wire(window, state, commands);
+    window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
     let weak = window.as_weak();
     window.on_copy(move |text| {
@@ -472,8 +490,10 @@ fn wire(
         if state.settings.thoughts != window.get_show_thoughts() {
             state.settings.thoughts = window.get_show_thoughts();
             let _ = tx.send(Command::ShowThoughts(state.settings.thoughts));
-            state.rows.show_thoughts(window.get_show_thoughts());
         }
+        state.settings.links = window.get_show_links();
+        let (thoughts, links) = (state.settings.thoughts, state.settings.links);
+        state.rows.show(thoughts, links);
         if let Err(error) = state.settings.save() {
             window.set_notice(format!("Could not save settings: {error}").into());
         }
@@ -575,8 +595,24 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     composer::paint(window, &mut state, &previous);
     let (messages, has_more, epoch) = (state.view.messages.clone(), state.view.has_more, state.view.epoch);
     let sessions = state.view.sessions.clone();
-    let (streaming, thoughts) = (state.view.streaming, state.settings.thoughts);
-    let added = state.rows.update(Source { messages, has_more, sessions, streaming, thoughts });
+    let source = Source {
+        messages,
+        has_more,
+        sessions,
+        streaming: state.view.streaming,
+        thoughts: state.settings.thoughts,
+        links: state.settings.links,
+        live: state.view.agents.clone(),
+        children: state.view.children.clone(),
+    };
+    let added = state.rows.update(source);
+    if epoch != previous.epoch {
+        inspector::close(window, &mut state);
+    }
+    if let Some(tx) = state.commands.clone() {
+        inspector::paint(window, &mut state, &tx);
+    }
+    paint_tasks(window, &state);
     let opened = epoch != previous.epoch || (previous.messages.is_empty() && !state.view.messages.is_empty());
     if state.view.connection != previous.connection {
         let card = state.view.connection.clone();
@@ -601,6 +637,31 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         window.invoke_show_row(added as i32);
     } else {
         window.invoke_rows_changed();
+    }
+}
+
+/// Background commands: those at work, and those this turn started.
+fn paint_tasks(window: &AppWindow, state: &State) {
+    let since = state.turn_started.map(|at| transcript::now() - at.elapsed().as_secs_f64() - 5.0);
+    let recent = |task: &&agents::Task| {
+        task.state == agents::RUNNING || since.is_some_and(|since| task.started >= since)
+    };
+    let shown: Vec<&agents::Task> = state.view.tasks.iter().filter(recent).collect();
+    let running = shown.iter().filter(|task| task.state == agents::RUNNING).count();
+    window.set_tasks_label(format!("{running} of {} running", shown.len()).into());
+    let next: Vec<RowItem> = shown
+        .into_iter()
+        .map(|task| RowItem {
+            id: task.id.as_str().into(),
+            label: task.command.split_whitespace().collect::<Vec<_>>().join(" ").into(),
+            note: task.note.as_str().into(),
+            detail: task.detail.as_str().into(),
+            state: task.state,
+            ..RowItem::default()
+        })
+        .collect();
+    if !state.tasks.iter().eq(next.iter().cloned()) {
+        state.tasks.set_vec(next);
     }
 }
 
