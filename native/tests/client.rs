@@ -377,7 +377,26 @@ async fn a_new_chat_starts_in_the_chosen_project() {
     app.send(Command::NewChat);
     app.until("the next one too", |v| v.active.is_empty() && v.place.name == "kirame").await;
     app.send(Command::SetProject(String::new()));
-    app.until("none", |v| v.place == client::Place::default()).await;
+    let view = app.until("none", |v| v.place == client::Place::default()).await;
+
+    let known = view.projects.unwrap();
+    assert_eq!(client::suggest_folder(&known, " Bot Baru! v2 "), "/home/u/bot-baru-v2");
+    assert_eq!(client::suggest_folder(&[], "Bot"), "~/bot");
+    assert_eq!(client::suggest_folder(&known, " !"), "");
+    let make = |name: &str, folder: &str| Command::MakeProject { name: name.into(), folder: folder.into() };
+    app.send(make("Dobel", "/home/u/evmlp"));
+    let view = app.until("refused", |v| !v.making.error.is_empty()).await;
+    assert_eq!(view.making.error, "That folder already belongs to a project.");
+    app.send(make("Root", "/root/x"));
+    app.until("no folder", |v| v.making.error.contains("not writable")).await;
+    app.send(make("Bot Baru", "/home/u/bot-baru"));
+    let view = app.until("made", |v| v.making.done == 1 && v.place.name == "Bot Baru").await;
+    assert!(view.active.is_empty() && view.making.error.is_empty() && !view.making.busy);
+    app.send(Command::SetReasoning("high".into()));
+    app.until("started there", |v| {
+        !v.active.is_empty() && v.place.name == "Bot Baru" && v.place.branch == "main"
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

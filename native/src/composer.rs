@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::State,
-    client::{Command, QueueState, View},
+    client::{self, Command, QueueState, View},
     media,
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
     rows,
@@ -379,6 +379,12 @@ pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
     window.set_branch(view.place.branch.as_str().into());
     window.set_chat_started(!view.active.is_empty());
     window.set_projects_loaded(view.projects.is_some());
+    window.set_project_busy(view.making.busy);
+    window.set_project_error(view.making.error.as_str().into());
+    if view.making.done != previous.making.done && window.get_menu() == "new-project" {
+        window.set_menu("".into());
+        window.invoke_focus_composer();
+    }
     if view.projects != previous.projects || view.place != previous.place {
         let items = view.projects.iter().flat_map(|all| all.iter()).map(|project| ProjectItem {
             name: project.name.as_str().into(),
@@ -595,6 +601,16 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     });
     let tx = commands.clone();
     window.on_open_projects(move || drop(tx.send(Command::LoadProjects)));
+    let shared = state.clone();
+    window.on_suggest_folder(move |name| {
+        let state = shared.borrow();
+        let known = state.view.projects.as_deref().map_or(&[][..], Vec::as_slice);
+        client::suggest_folder(known, &name).into()
+    });
+    let tx = commands.clone();
+    window.on_make_project(move |name, folder| {
+        drop(tx.send(Command::MakeProject { name: name.into(), folder: folder.into() }));
+    });
     let tx = commands.clone();
     window.on_pick_project(move |path| drop(tx.send(Command::SetProject(path.into()))));
     let tx = commands.clone();

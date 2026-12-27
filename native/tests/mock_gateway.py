@@ -153,13 +153,25 @@ async def rename(request):
     return web.json_response({"ok": True})
 
 
+MADE, FOLDERS = [], set()
+
+
+async def mkdir(request):
+    path = (await request.json())["path"]
+    if path.startswith("/root"):
+        return web.json_response({"detail": "Directory is not writable"}, status=403)
+    FOLDERS.add(path)
+    return web.json_response({"ok": True, "path": path})
+
+
 PLACES = {"short": "/home/u/repo-lepas"}
 
 
 def place(key):
     path = PLACES.get(key, "/home/u")
     name = path.rsplit("/", 1)[1]
-    known = name in ("kirame", "evmlp")
+    name = next((p["name"] for p in MADE if p["primary_path"] == path), name)
+    known = name in ("kirame", "evmlp") or any(p["name"] == name for p in MADE)
     return {"cwd": path, "branch": "" if name == "u" else "main", "project": {"name": name, "primary_path": path} if known else None}
 
 
@@ -401,7 +413,15 @@ async def socket(request):
         elif method == "projects.list":
             result = {"active_id": None, "projects": [
                 {"id": f"p{n}", "name": name, "primary_path": f"/home/u/{name}", "archived": name == "lama", "agents": agents}
-                for n, (name, agents) in enumerate([("kirame", ["default"]), ("evmlp", []), ("lama", []), ("rahasia", ["rin"])])]}
+                for n, (name, agents) in enumerate([("kirame", ["default"]), ("evmlp", []), ("lama", []), ("rahasia", ["rin"])])] + MADE}
+        elif method == "projects.create":
+            path, = params["folders"]
+            assert path in FOLDERS, "the folder comes first"
+            if path == "/home/u/evmlp":
+                await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "error": {"code": 5063, "message": "folder already belongs to project 'evmlp' (p1)"}})
+                continue
+            MADE.append({"id": "baru", "name": params["name"], "primary_path": path, "agents": [params["profile"]]})
+            result = {"project": MADE[-1]}
         elif method == "session.cwd.set":
             PLACES[params["session_id"]] = params["cwd"]
             result = place(params["session_id"])
@@ -591,6 +611,7 @@ app.router.add_get("/api/sessions/{id}/mutation-snapshot", revision)
 app.router.add_patch("/api/sessions/{id}", rename)
 app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
 app.router.add_get("/api/cron/jobs", jobs)
+app.router.add_post("/api/files/mkdir", mkdir)
 app.router.add_post("/api/cron/jobs/{id}/trigger", trigger)
 app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)

@@ -232,6 +232,7 @@ component Range inherits Rectangle {
 }
 
 component Field inherits Rectangle {
+    forward-focus: input;
     in property <string> placeholder;
     in-out property <string> text;
     callback edited;
@@ -2181,6 +2182,10 @@ export component AppWindow inherits Window {
     in property <bool> projects-loaded;
     callback open-projects;
     callback pick-project(string);
+    in property <bool> project-busy;
+    in property <string> project-error;
+    callback suggest-folder(string) -> string;
+    callback make-project(string, string);
     private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
 
     in-out property <bool> software-renderer;
@@ -3129,7 +3134,7 @@ export component AppWindow inherits Window {
         x: root.sidebar-width + root.gutter;
         y: root.height - composer-area.height - self.height + 6px;
         width: 300px;
-        height: min(12px + (root.projects.length == 0 ? 44px : root.projects.length * 44px) + (root.chat-started ? 0px : 34px), root.height - composer-area.height - 10px);
+        height: min(12px + (root.projects.length == 0 ? 44px : root.projects.length * 44px) + (root.chat-started ? 0px : 34px) + 43px, root.height - composer-area.height - 10px);
         background: Theme.solid;
         border-radius: 14px;
         border-width: 1px;
@@ -3154,6 +3159,51 @@ export component AppWindow inherits Window {
                     current: project.current;
                     clicked => { root.menu = ""; root.pick-project(project.path); }
                 }
+            }
+            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.line; } }
+            MenuRow { text: "+  New project"; clicked => { root.menu = "new-project"; } }
+        }
+    }
+
+    if root.menu == "new-project": Rectangle {
+        property <bool> own-folder;
+        property <bool> ready: name-field.text != "" && folder-field.text != "" && !root.project-busy;
+        function create() { if self.ready { root.make-project(name-field.text, folder-field.text); } }
+        x: root.sidebar-width + root.gutter;
+        y: root.height - composer-area.height - self.height + 6px;
+        width: 340px;
+        height: project-form.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        init => { name-field.focus(); }
+        project-form := VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Text { text: "New project"; color: Theme.ink; font-size: 14.5px; font-weight: 600; }
+            name-field := Field {
+                placeholder: "Name";
+                edited => { if !own-folder { folder-field.text = root.suggest-folder(self.text); } }
+                accepted => { create(); }
+            }
+            folder-field := Field {
+                placeholder: "Folder on the Hermes computer";
+                edited => { own-folder = self.text != ""; }
+                accepted => { create(); }
+            }
+            Text {
+                text: root.project-error != "" ? root.project-error : "The folder is created if it is not there yet.";
+                color: root.project-error != "" ? Theme.danger : Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Chip { text: "Back"; quiet: true; clicked => { root.menu = "project"; root.open-projects(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: root.project-busy ? "Creating…" : "Create"; primary: true; enabled: ready; clicked => { create(); } }
             }
         }
     }

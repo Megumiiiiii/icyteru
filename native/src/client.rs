@@ -86,6 +86,59 @@ pub struct Project {
     pub path: String,
 }
 
+/// A project that is being made, and how the last try ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Making {
+    pub busy: bool,
+    pub error: String,
+    /// Counts the projects made, so the form closes once for each.
+    pub done: u64,
+}
+
+/// Where a project of this name would go: beside the others.
+pub fn suggest_folder(projects: &[Project], name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        match c {
+            c if c.is_alphanumeric() || c == '_' => slug.push(c),
+            _ if !slug.is_empty() && !slug.ends_with('-') => slug.push('-'),
+            _ => {}
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        return String::new();
+    }
+    let mut parents: HashMap<&str, usize> = HashMap::new();
+    for project in projects {
+        // The separator stays on, as it differs between systems.
+        if let Some(end) = project.path.rfind(['/', '\\']) {
+            *parents.entry(&project.path[..=end]).or_default() += 1;
+        }
+    }
+    let usual = parents.into_iter().max_by_key(|(parent, count)| (*count, std::cmp::Reverse(parent.len())));
+    format!("{}{slug}", usual.map_or("~/", |(parent, _)| parent))
+}
+
+async fn make_project(conn: &Conn, profile: &str, name: &str, folder: &str) -> Result<Project, String> {
+    // Hermes only writes down where a project is, and a chat needs the folder to be there.
+    conn.post_json("/api/files/mkdir", &json!({ "path": folder }))
+        .await
+        .map_err(|error| format!("Could not create the folder: {error}"))?;
+    let params = json!({ "profile": profile, "name": name, "folders": [folder] });
+    let made = conn.rpc("projects.create", params).await.map_err(|error| {
+        match error.contains("already belongs to project") {
+            true => "That folder already belongs to a project.".into(),
+            false => format!("Could not create the project: {error}"),
+        }
+    })?;
+    let row = &made["project"];
+    match string(row, "primary_path") {
+        path if path.is_empty() => Err("Hermes did not return the new project.".into()),
+        path => Ok(Project { name: string(row, "name"), path }),
+    }
+}
+
 /// Where the open chat works, or the next one will.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
@@ -264,6 +317,7 @@ pub struct View {
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     pub place: Place,
+    pub making: Making,
     pub alerts: Arc<Vec<Alert>>,
     /// What Hermes learned from the open chat, and when.
     pub reviews: Vec<(f64, String)>,
@@ -337,6 +391,11 @@ pub enum Command {
     HideProfile(String, bool),
     LoadInbox,
     LoadProjects,
+    /// Make a project and work in it.
+    MakeProject {
+        name: String,
+        folder: String,
+    },
     /// Work in the project at this path; empty for none, before a chat has started.
     SetProject(String),
     /// Run a scheduled job now, on top of its schedule.
@@ -425,6 +484,7 @@ enum Input {
     Jobs(String, Result<Vec<Job>, String>),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
+    ProjectMade(u64, String, Result<Project, String>),
     JobStarted(String, Result<(), String>),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
@@ -1359,7 +1419,26 @@ impl Client {
                 }
             }
             Command::SetReasoning(level) => self.set_reasoning(level),
-            Command::LoadProjects => self.load_projects(),
+            Command::LoadProjects => {
+                self.view.making.error.clear();
+                self.load_projects();
+            }
+            Command::MakeProject { name, folder } => {
+                let (name, folder) = (name.trim().to_string(), folder.trim().to_string());
+                if self.view.making.busy || name.is_empty() || folder.is_empty() {
+                    return;
+                }
+                let Some(conn) = self.conn.clone() else {
+                    self.view.making.error = OFFLINE.into();
+                    return self.touch();
+                };
+                self.view.making = Making { busy: true, error: String::new(), ..self.view.making };
+                let (epoch, profile) = (self.chat_epoch, self.view.profile.clone());
+                self.spawn(async move {
+                    let result = make_project(&conn, &profile, &name, &folder).await;
+                    Input::ProjectMade(epoch, profile, result)
+                });
+            }
             Command::SetProject(path) => self.set_project(path),
             Command::Stop => self.stop(),
             Command::LoadEarlier => self.load_earlier(),
@@ -2575,6 +2654,25 @@ impl Client {
                     self.view.notice = format!("Could not load the projects: {error}");
                     Vec::new()
                 })));
+            }
+            Input::ProjectMade(epoch, profile, result) => {
+                self.view.making.busy = false;
+                match result {
+                    Ok(project) => {
+                        self.view.making.done += 1;
+                        if profile == self.view.profile {
+                            let mut all = self.view.projects.as_deref().cloned().unwrap_or_default();
+                            all.push(project.clone());
+                            self.view.projects = Some(Arc::new(all));
+                            self.load_projects();
+                        }
+                        // Another chat may have been opened meanwhile; that one stays where it is.
+                        if epoch == self.chat_epoch {
+                            self.set_project(project.path);
+                        }
+                    }
+                    Err(error) => self.view.making.error = error,
+                }
             }
             Input::Moved(epoch, result) if epoch == self.chat_epoch => match result {
                 Ok(info) => self.adopt_place(&info),
