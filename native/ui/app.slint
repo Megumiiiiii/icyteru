@@ -49,6 +49,8 @@ export struct ProfileItem { name: string, label: string, detail: string, initial
 
 export struct InboxItem { id: string, title: string, source: string, time: string, preview: string, unread: bool, running: bool }
 
+export struct ProjectItem { name: string, path: string, current: bool }
+
 export struct JobItem { id: string, name: string, schedule: string, next: string, active: bool, running: bool, failed: bool }
 
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
@@ -541,6 +543,62 @@ component CopyButton inherits Rectangle {
 }
 
 // A button that is only a drawing; whoever shows it can name it on hover.
+// Shows a choice in the composer and opens its menu. Gives way when there is little room.
+component PickButton inherits Rectangle {
+    in property <string> label;
+    in property <string> text;
+    in property <string> detail;
+    in property <string> commands;
+    in property <bool> open;
+    in property <bool> faint;
+    in property <length> most: 230px;
+    // Never shortened.
+    in property <bool> firm;
+    callback clicked;
+    height: 32px;
+    min-width: firm ? self.preferred-width : 44px;
+    preferred-width: min(root.most, content.preferred-width);
+    max-width: self.preferred-width;
+    border-radius: 9px;
+    background: open || touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: label + ": " + text;
+    accessible-action-default => { touch.clicked(); }
+    content := HorizontalLayout {
+        width: 100%;
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 6px;
+        if root.commands != "": VerticalLayout {
+            alignment: center;
+            Path {
+                width: 15px;
+                height: 15px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: Theme.muted;
+                stroke-width: 1.4px;
+                commands: root.commands;
+            }
+        }
+        Text { min-width: 0px; text: root.text; color: root.faint && !touch.has-hover ? Theme.muted : Theme.ink; font-size: 13px; overflow: elide; vertical-alignment: center; }
+        if root.detail != "": Text { min-width: 0px; text: root.detail; color: Theme.muted; font-size: 12px; overflow: elide; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                width: 8px;
+                height: 8px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                stroke: Theme.muted;
+                stroke-width: 1.2px;
+                commands: "M1.5 3.5 L5 7 L8.5 3.5";
+            }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // Sends, or stops what is running.
 component SendButton inherits Rectangle {
     in property <bool> stop;
@@ -2116,6 +2174,13 @@ export component AppWindow inherits Window {
     in property <string> model-confirm;
     in property <string> reasoning;
     in property <string> reasoning-label;
+    in property <string> place;
+    in property <string> branch;
+    in property <bool> chat-started;
+    in property <[ProjectItem]> projects;
+    in property <bool> projects-loaded;
+    callback open-projects;
+    callback pick-project(string);
     private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
 
     in-out property <bool> software-renderer;
@@ -2454,27 +2519,13 @@ export component AppWindow inherits Window {
                     padding-left: 20px;
                     padding-right: 20px;
                     spacing: 12px;
-                    Text { horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                    Text { height: 28px; horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
                     if root.agent-count > 0: Chip {
                         text: root.agents-working > 0 ? root.agents-working + " working" : root.agent-count + (root.agent-count == 1 ? " subagent" : " subagents");
                         height: 28px;
                         quiet: true;
                         primary: root.agents-working > 0;
                         clicked => { root.inspect(""); }
-                    }
-                    Chip {
-                        text: root.reasoning-label;
-                        quiet: true;
-                        height: 28px;
-                        clicked => { root.menu = root.menu == "reasoning" ? "" : "reasoning"; }
-                    }
-                    Chip {
-                        text: root.model != "" ? root.model : "Model";
-                        quiet: true;
-                        height: 28px;
-                        clicked => {
-                            if root.menu == "model" { root.menu = ""; } else { root.menu = "model"; root.open-models(); }
-                        }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
@@ -3009,11 +3060,35 @@ export component AppWindow inherits Window {
                             }
                             }
                             HorizontalLayout {
+                                spacing: 4px;
                                 VerticalLayout {
                                     alignment: end;
                                     HeadButton { label: "Attach files"; commands: "M12 5 V19 M5 12 H19"; clicked => { root.attach(); } }
                                 }
+                                PickButton {
+                                    label: "Project";
+                                    commands: "M3 7 V17.5 A1.5 1.5 0 0 0 4.5 19 H19.5 A1.5 1.5 0 0 0 21 17.5 V9 A1.5 1.5 0 0 0 19.5 7.5 H11.5 L9.3 5.2 H4.5 A1.5 1.5 0 0 0 3 6.7 Z";
+                                    text: root.place != "" ? root.place : "No project";
+                                    faint: root.place == "";
+                                    detail: root.width - root.sidebar-width > 620px ? root.branch : "";
+                                    open: root.menu == "project";
+                                    clicked => { root.menu = "project"; root.open-projects(); }
+                                }
                                 Rectangle { horizontal-stretch: 1; }
+                                PickButton {
+                                    label: "Model";
+                                    text: root.model != "" ? root.model : "Model";
+                                    open: root.menu == "model";
+                                    clicked => { root.menu = "model"; root.open-models(); }
+                                }
+                                PickButton {
+                                    label: "Reasoning";
+                                    text: root.reasoning-label;
+                                    faint: true;
+                                    firm: true;
+                                    open: root.menu == "reasoning";
+                                    clicked => { root.menu = "reasoning"; }
+                                }
                                 SendButton {
                                     stop: root.streaming && !root.has-draft;
                                     enabled: root.online;
@@ -3050,9 +3125,42 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.menu == "project": Rectangle {
+        x: root.sidebar-width + root.gutter;
+        y: root.height - composer-area.height - self.height + 6px;
+        width: 300px;
+        height: min(12px + (root.projects.length == 0 ? 44px : root.projects.length * 44px) + (root.chat-started ? 0px : 34px), root.height - composer-area.height - 10px);
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        VerticalLayout {
+            padding: 6px;
+            // A chat that has started always works somewhere.
+            if !root.chat-started: MenuRow { text: "No project"; current: root.place == ""; clicked => { root.menu = ""; root.pick-project(""); } }
+            if root.projects.length == 0: Text {
+                height: 44px;
+                text: root.projects-loaded ? "Hermes has no projects yet" : "Loading projects…";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.projects.length > 0: ListView {
+                for project in root.projects: MenuRow {
+                    text: project.name;
+                    detail: project.path;
+                    current: project.current;
+                    clicked => { root.menu = ""; root.pick-project(project.path); }
+                }
+            }
+        }
+    }
+
     if root.menu == "reasoning": Rectangle {
-        x: root.width - self.width - 16px;
-        y: 48px;
+        x: root.width - self.width - root.gutter;
+        y: root.height - composer-area.height - self.height + 6px;
         width: 220px;
         height: reasoning-rows.preferred-height;
         background: Theme.solid;
@@ -3076,10 +3184,10 @@ export component AppWindow inherits Window {
     }
 
     if root.menu == "model": Rectangle {
-        x: root.width - self.width - 16px;
-        y: 48px;
+        x: root.width - self.width - root.gutter;
+        y: root.height - composer-area.height - self.height + 6px;
         width: 360px;
-        height: min(520px, root.height - 70px);
+        height: min(520px, root.height - composer-area.height - 10px);
         background: Theme.solid;
         border-radius: 14px;
         border-width: 1px;

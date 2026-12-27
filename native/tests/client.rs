@@ -273,6 +273,15 @@ async fn chat_controls_work() {
     let view = app.until("switched", |v| v.model == "mahal" && v.provider == "anthropic").await;
     assert_eq!(view.reasoning, "high");
 
+    assert_eq!((view.place.name.as_str(), view.place.project.as_str()), ("repo-lepas", ""));
+    app.send(Command::LoadProjects);
+    let view = app.until("projects", |v| v.projects.is_some()).await;
+    let names: Vec<_> = view.projects.unwrap().iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names, ["evmlp", "kirame"]);
+    app.send(Command::SetProject("/home/u/evmlp".into()));
+    let view = app.until("moved", |v| v.place.name == "evmlp").await;
+    assert_eq!((view.place.project.as_str(), view.place.branch.as_str()), ("/home/u/evmlp", "main"));
+
     app.send(Command::Send("/status now".into()));
     app.until("command output", |v| v.notice == "ran status now").await;
     app.send(Command::Send("vault".into()));
@@ -349,6 +358,26 @@ async fn other_chats_and_connections_are_answered() {
     let view = app.until("test approval", |v| v.prompt.is_some()).await;
     app.send(Command::Answer(view.prompt.unwrap(), vec!["once".into()]));
     app.until("test answered", |v| v.prompt.is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_starts_in_the_chosen_project() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::NewChat);
+    app.send(Command::LoadProjects);
+    app.until("projects", |v| v.projects.is_some()).await;
+    app.send(Command::SetProject("/home/u/kirame".into()));
+    app.until("chosen", |v| v.active.is_empty() && v.place.name == "kirame").await;
+    app.send(Command::SetReasoning("high".into()));
+    // The branch comes from the gateway, so the chat was really made there.
+    app.until("created", |v| !v.active.is_empty() && v.place.name == "kirame" && v.place.branch == "main")
+        .await;
+    app.send(Command::NewChat);
+    app.until("the next one too", |v| v.active.is_empty() && v.place.name == "kirame").await;
+    app.send(Command::SetProject(String::new()));
+    app.until("none", |v| v.place == client::Place::default()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

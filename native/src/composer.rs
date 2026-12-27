@@ -12,7 +12,7 @@ use crate::{
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
     rows,
     transcript::Role,
-    ui::{AppWindow, FileChip, ModelRow, QueueItem, SlashItem},
+    ui::{AppWindow, FileChip, ModelRow, ProjectItem, QueueItem, SlashItem},
 };
 
 const COMMANDS: [(&str, &str); 6] = [
@@ -375,6 +375,18 @@ pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
     let effort = if view.reasoning.is_empty() { &view.global_reasoning } else { &view.reasoning };
     window.set_reasoning(if effort.is_empty() { "medium" } else { effort }.into());
     window.set_reasoning_label(effort_label(effort).into());
+    window.set_place(view.place.name.as_str().into());
+    window.set_branch(view.place.branch.as_str().into());
+    window.set_chat_started(!view.active.is_empty());
+    window.set_projects_loaded(view.projects.is_some());
+    if view.projects != previous.projects || view.place != previous.place {
+        let items = view.projects.iter().flat_map(|all| all.iter()).map(|project| ProjectItem {
+            name: project.name.as_str().into(),
+            path: project.path.as_str().into(),
+            current: project.path == view.place.project,
+        });
+        window.set_projects(model(items.collect()));
+    }
     window.set_model_confirm(view.model_confirm.as_str().into());
     if !view.model_confirm.is_empty() && previous.model_confirm.is_empty() {
         window.set_menu("model".into());
@@ -581,6 +593,10 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     window.on_confirm_model(move |yes| {
         let _ = tx.send(Command::ConfirmModel(yes));
     });
+    let tx = commands.clone();
+    window.on_open_projects(move || drop(tx.send(Command::LoadProjects)));
+    let tx = commands.clone();
+    window.on_pick_project(move |path| drop(tx.send(Command::SetProject(path.into()))));
     let tx = commands.clone();
     window.on_pick_reasoning(move |level| {
         let _ = tx.send(Command::SetReasoning(level.into()));

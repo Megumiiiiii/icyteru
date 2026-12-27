@@ -79,6 +79,54 @@ pub struct Alert {
     pub gone: bool,
 }
 
+/// A workspace Hermes knows by name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub path: String,
+}
+
+/// Where the open chat works, or the next one will.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    /// The project's name, or that of a repository outside of any project.
+    pub name: String,
+    /// The folder of the project; empty outside of one.
+    pub project: String,
+    pub branch: String,
+}
+
+impl Place {
+    fn from_info(info: &Value) -> Option<Place> {
+        let folder = info["cwd"].as_str()?;
+        let (project, branch) = (&info["project"], string(info, "branch"));
+        let name = match string(project, "name") {
+            // Without a repository it is only where the gateway happens to run.
+            name if name.is_empty() && !branch.is_empty() => {
+                folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").into()
+            }
+            name => name,
+        };
+        Some(Place { name, project: string(project, "primary_path"), branch })
+    }
+}
+
+/// The projects shared with this profile, by name.
+fn projects_from(payload: &Value, profile: &str) -> Vec<Project> {
+    let mut projects: Vec<Project> = rows_of(payload, &["projects"])
+        .iter()
+        .filter(|row| row["archived"] != true)
+        .filter(|row| {
+            let agents = strings(&row["agents"]);
+            agents.is_empty() || agents.iter().any(|agent| agent == profile)
+        })
+        .map(|row| Project { name: string(row, "name"), path: string(row, "primary_path") })
+        .filter(|project| !project.path.is_empty())
+        .collect();
+    projects.sort_by_key(|project| project.name.to_lowercase());
+    projects
+}
+
 /// A scheduled job.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
@@ -213,6 +261,9 @@ pub struct View {
     pub profiles: Arc<Vec<Profile>>,
     pub inbox: Arc<Vec<Delivery>>,
     pub jobs: Arc<Vec<Job>>,
+    /// Unknown until asked for.
+    pub projects: Option<Arc<Vec<Project>>>,
+    pub place: Place,
     pub alerts: Arc<Vec<Alert>>,
     /// What Hermes learned from the open chat, and when.
     pub reviews: Vec<(f64, String)>,
@@ -285,6 +336,9 @@ pub enum Command {
     PinProfile(String, bool),
     HideProfile(String, bool),
     LoadInbox,
+    LoadProjects,
+    /// Work in the project at this path; empty for none, before a chat has started.
+    SetProject(String),
     /// Run a scheduled job now, on top of its schedule.
     RunJob(String),
     /// Mark a delivery read or unread.
@@ -369,6 +423,8 @@ enum Input {
     Inbox(String, Option<Vec<Delivery>>),
     Avatar(String, image::RgbaImage),
     Jobs(String, Result<Vec<Job>, String>),
+    Projects(String, Result<Vec<Project>, String>),
+    Moved(u64, Result<Value, String>),
     JobStarted(String, Result<(), String>),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
@@ -474,6 +530,8 @@ struct Client {
     retries: usize,
     create_keys: Option<(Vec<String>, Vec<String>)>,
     live: Option<Live>,
+    /// Where new chats start.
+    next_place: Place,
     transcript: Transcript,
     cursor: String,
     loaded: usize,
@@ -520,6 +578,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         retries: 0,
         create_keys: None,
         live: None,
+        next_place: Place::default(),
         transcript: Transcript::default(),
         cursor: String::new(),
         loaded: 0,
@@ -1187,6 +1246,7 @@ impl Client {
                 self.reset();
                 self.creds = None;
                 self.boot.clear();
+                self.next_place = Place::default();
                 self.view = View { alerts: std::mem::take(&mut self.view.alerts), ..View::default() };
             }
             Command::SelectProfile(name) => {
@@ -1195,6 +1255,8 @@ impl Client {
                     self.view.sessions = Default::default();
                     self.view.inbox = Default::default();
                     self.view.jobs = Default::default();
+                    self.view.projects = None;
+                    self.next_place = Place::default();
                     self.new_chat();
                     self.refresh_sessions();
                 }
@@ -1297,6 +1359,8 @@ impl Client {
                 }
             }
             Command::SetReasoning(level) => self.set_reasoning(level),
+            Command::LoadProjects => self.load_projects(),
+            Command::SetProject(path) => self.set_project(path),
             Command::Stop => self.stop(),
             Command::LoadEarlier => self.load_earlier(),
             Command::Answer(prompt, answers) => self.answer(prompt, answers),
@@ -1456,6 +1520,7 @@ impl Client {
     fn new_chat(&mut self) {
         self.leave_chat();
         self.view.title = "New chat".into();
+        self.view.place = self.next_place.clone();
         self.view.model = self
             .view
             .profiles
@@ -1470,6 +1535,9 @@ impl Client {
         let Some(conn) = self.conn.clone() else { return };
         let kept = keep.then(|| std::mem::take(&mut self.transcript));
         self.leave_chat();
+        if !keep {
+            self.view.place = Place::default();
+        }
         if let Some(mut kept) = kept {
             kept.settle();
             self.transcript = kept;
@@ -1923,6 +1991,36 @@ impl Client {
         });
     }
 
+    fn load_projects(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let profile = self.view.profile.clone();
+        self.spawn(async move {
+            let result = conn.rpc("projects.list", json!({ "profile": profile })).await;
+            let projects = result.map(|body| projects_from(&body, &profile));
+            Input::Projects(profile, projects)
+        });
+    }
+
+    fn set_project(&mut self, path: String) {
+        let Some(chat) = self.chat() else {
+            let known = self.view.projects.iter().flat_map(|all| all.iter()).find(|p| p.path == path);
+            self.next_place = known.map_or_else(Place::default, |project| Place {
+                name: project.name.clone(),
+                project: project.path.clone(),
+                branch: String::new(),
+            });
+            return self.view.place = self.next_place.clone();
+        };
+        if path.is_empty() {
+            return;
+        }
+        let epoch = self.chat_epoch;
+        self.spawn(async move {
+            let params = json!({ "session_id": chat.live, "cwd": path });
+            Input::Moved(epoch, chat.conn.rpc("session.cwd.set", params).await)
+        });
+    }
+
     fn create_params(&self) -> Value {
         let mut params = json!({ "source": "gui" });
         if let Some((sources, keys)) = &self.create_keys {
@@ -1945,6 +2043,10 @@ impl Client {
             }
         }
         params["profile"] = self.view.profile.clone().into();
+        if !self.next_place.project.is_empty() {
+            params["cwd"] = self.next_place.project.clone().into();
+            params["cwd_explicit"] = true.into();
+        }
         params
     }
 
@@ -2468,6 +2570,19 @@ impl Client {
                 Err(error) => self.view.notice = format!("Could not load the schedules: {error}"),
                 _ => {}
             },
+            Input::Projects(profile, projects) if profile == self.view.profile => {
+                self.view.projects = Some(Arc::new(projects.unwrap_or_else(|error| {
+                    self.view.notice = format!("Could not load the projects: {error}");
+                    Vec::new()
+                })));
+            }
+            Input::Moved(epoch, result) if epoch == self.chat_epoch => match result {
+                Ok(info) => self.adopt_place(&info),
+                Err(error) if error.contains("busy") => {
+                    self.view.notice = "Wait until this turn ends, then change the project.".into();
+                }
+                Err(error) => self.view.notice = format!("Could not change the project: {error}"),
+            },
             Input::JobStarted(name, result) => match result {
                 Ok(()) => {
                     self.alert("", SUCCESS, &format!("Started: {name}"), "", Some(BRIEF));
@@ -2794,7 +2909,14 @@ impl Client {
         self.refresh_sessions();
     }
 
+    fn adopt_place(&mut self, info: &Value) {
+        if let Some(place) = Place::from_info(info) {
+            self.view.place = place;
+        }
+    }
+
     fn attach(&mut self, body: &Value) {
+        self.adopt_place(&body["info"]);
         let Some(live) = &mut self.live else {
             let id = body["session_id"].as_str().or_else(|| body["id"].as_str()).unwrap_or("").to_string();
             self.live = Some(Live {
@@ -2931,6 +3053,9 @@ impl Client {
                 self.show_connection(payload);
             }
             "session.info" => {
+                if active {
+                    self.adopt_place(payload);
+                }
                 let Some(running) = payload["running"].as_bool() else { return };
                 if active {
                     if running {

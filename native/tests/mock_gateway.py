@@ -153,6 +153,16 @@ async def rename(request):
     return web.json_response({"ok": True})
 
 
+PLACES = {"short": "/home/u/repo-lepas"}
+
+
+def place(key):
+    path = PLACES.get(key, "/home/u")
+    name = path.rsplit("/", 1)[1]
+    known = name in ("kirame", "evmlp")
+    return {"cwd": path, "branch": "" if name == "u" else "main", "project": {"name": name, "primary_path": path} if known else None}
+
+
 async def jobs(request):
     soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=9)
     rows = [{"id": f"p{i}", "name": f"Lama {i}", "schedule_display": "every 30m", "enabled": False, "state": "paused"} for i in range(3)]
@@ -382,10 +392,20 @@ async def socket(request):
         elif method == "session.create":
             key = f"new{len(STORE)}"
             STORE[key] = []
+            assert bool(params.get("cwd")) == bool(params.get("cwd_explicit"))
+            PLACES[key] = params.get("cwd", "/home/u")
             result = {"session_id": key, "stored_session_id": key}
         elif method == "session.resume":
             result = {"session_id": params["session_id"], "subscription_id": "s", "running": params["session_id"] in RUNNING, "messages_omitted": True,
-                      "execution_generation": 3, "revision": 1}
+                      "execution_generation": 3, "revision": 1, "info": place(params["session_id"])}
+        elif method == "projects.list":
+            result = {"active_id": None, "projects": [
+                {"id": f"p{n}", "name": name, "primary_path": f"/home/u/{name}", "archived": name == "lama", "agents": agents}
+                for n, (name, agents) in enumerate([("kirame", ["default"]), ("evmlp", []), ("lama", []), ("rahasia", ["rin"])])]}
+        elif method == "session.cwd.set":
+            PLACES[params["session_id"]] = params["cwd"]
+            result = place(params["session_id"])
+            await event("session.info", result, params["session_id"])
         elif method == "approval.respond":
             assert params["execution_generation"] == 3 and "reason" not in params
             APPROVALS[:] = [a for a in APPROVALS if a["request_id"] != params["prompt_id"]]
