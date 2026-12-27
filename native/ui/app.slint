@@ -2025,6 +2025,19 @@ component SignIn inherits Rectangle {
     }
 }
 
+export component Tray inherits SystemTrayIcon {
+    callback show-window;
+    callback quit;
+    icon: @image-url("../assets/icon.png");
+    tooltip: "Icyteru Native";
+    clicked => { root.show-window(); }
+    Menu {
+        MenuItem { title: "Show Icyteru Native"; activated => { root.show-window(); } }
+        MenuSeparator { }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Icyteru Native";
     icon: @image-url("../assets/icon.png");
@@ -2037,6 +2050,18 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
 
     in property <bool> signed-in;
+    in property <bool> on-windows;
+    in-out property <bool> stay;
+    in-out property <bool> autostart;
+    in-out property <bool> toasts-on;
+    in property <bool> updates;
+    in property <string> update-version;
+    in property <string> update-note;
+    in property <bool> update-busy;
+    callback check-update;
+    callback install-update;
+    in-out property <bool> explorer;
+    callback system-changed;
     in property <bool> busy;
     in property <bool> waiting;
     in property <bool> online;
@@ -2507,6 +2532,13 @@ export component AppWindow inherits Window {
                     padding: 10px;
                     spacing: 8px;
                     Chip { text: "Settings"; quiet: true; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+                    if root.update-version != "": Chip {
+                        text: root.update-note != "" ? root.update-note : "Update";
+                        primary: true;
+                        enabled: !root.update-busy;
+                        max-width: root.sidebar-width / 2;
+                        clicked => { root.install-update(); }
+                    }
                 }
             }
         }
@@ -3533,8 +3565,24 @@ export component AppWindow inherits Window {
                             Chip { text: "Test notification"; clicked => { root.settings-open = false; root.test-notice(); } }
                             Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
                         }
+                        if root.on-windows: Rectangle { height: 1px; background: Theme.line; }
+                        if root.on-windows: Heading { text: "Windows"; }
+                        if root.on-windows: Toggle { text: "Keep running in the tray when the window is closed"; checked <=> root.stay; toggled => { root.system-changed(); } }
+                        if root.on-windows: Toggle { text: "Start with Windows, in the tray"; checked <=> root.autostart; toggled => { root.system-changed(); } }
+                        if root.on-windows: Toggle { text: "Windows notifications for replies, approvals and system news"; checked <=> root.toasts-on; toggled => { root.system-changed(); } }
+                        if root.on-windows: Toggle { text: "\"Send to Icyteru Native\" when right-clicking a file"; checked <=> root.explorer; toggled => { root.system-changed(); } }
                         Rectangle { height: 1px; background: Theme.line; }
                         Text { text: "Icyteru Native " + root.version + "\nDrawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                        if root.updates: HorizontalLayout {
+                            spacing: 10px;
+                            Chip {
+                                text: root.update-version != "" ? "Update to " + root.update-version : "Check for updates";
+                                primary: root.update-version != "";
+                                enabled: !root.update-busy;
+                                clicked => { if root.update-version != "" { root.install-update(); } else { root.check-update(); } }
+                            }
+                            Text { horizontal-stretch: 1; min-width: 0px; text: root.update-note; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; vertical-alignment: center; }
+                        }
                         AboutSlint { height: 90px; }
                     }
                 }

@@ -400,6 +400,47 @@ async fn a_new_chat_starts_in_the_chosen_project() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn news_of_other_chats_arrives_and_can_be_opened() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    let creds = creds("smoke");
+    let happen = |what: serde_json::Value| {
+        let post = reqwest::Client::new().post(format!("{}/happen", creds.url));
+        post.header("Cookie", "hermes_session_at=smoke").json(&what).send()
+    };
+    // Asked for before there is a connection, like a click that starts the app.
+    app.send(Command::Visit { session: "short".into(), profile: "default".into() });
+    app.send(Command::Connect { creds: creds.clone(), profile: String::new(), saved: false });
+    app.until("visited", |v| v.active == "short").await;
+    // Long enough for the first look, which only learns the time.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    happen(serde_json::json!([
+        ["anak", "reply", "Subagent selesai"],
+        ["short", "reply", "Satu"],
+        ["short", "reply", "Dua"],
+        ["rin1", "approval", "rm -rf build"],
+        ["hilang", "reply", "Tanpa chat"],
+    ]))
+    .await
+    .unwrap();
+    let view = app.until("news", |v| !v.news.is_empty()).await;
+    let news: Vec<_> = view
+        .news
+        .iter()
+        .map(|n| (n.number, n.session.as_str(), n.profile.as_str(), n.title.as_str(), n.body.as_str()))
+        .collect();
+    assert_eq!(
+        news,
+        [
+            (1, "short", "default", "Obrolan short", "Dua"),
+            (2, "rin1", "rin", "Approval needed: Chat Rin", "rm -rf build"),
+            (3, "", "", "Icyteru", "Tanpa chat"),
+        ]
+    );
+    app.send(Command::Visit { session: "rin1".into(), profile: "rin".into() });
+    app.until("the other agent", |v| v.profile == "rin").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn work_beside_the_turn_is_followed() {
     let Some((_mock, mut app, creds)) = start().await else { return };
     app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });

@@ -23,7 +23,7 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 # Both come with slint itself; named here to wrap its backend (src/platform.rs).
 i-slint-backend-winit = "=1.19.1"
 i-slint-core = "=1.19.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "charset", "http2", "system-proxy"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "url"] }
 futures-util = "0.3"
@@ -44,12 +44,14 @@ dirs = "6"
 unicode-width = "0.2"
 regex-lite = "0.1"
 cpal = "0.18"
+minisign-verify = "0.2"
 
 [build-dependencies]
 slint-build = "=1.19.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Registry", "Win32_System_Variant"] }
+slint = { version = "=1.19.1", default-features = false, features = ["system-tray"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Registry", "Win32_System_Variant"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

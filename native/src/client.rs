@@ -79,6 +79,66 @@ pub struct Alert {
     pub gone: bool,
 }
 
+/// Something that happened in a chat, open or not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct News {
+    /// Counts up, so a reader knows which ones are new.
+    pub number: u64,
+    pub session: String,
+    pub profile: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// What happened since then, by the gateway's clock. Without a time it only
+/// finds out what the time is, so old news stays old.
+async fn news(conn: &Conn, since: Option<f64>, profiles: Vec<String>) -> Option<(f64, Vec<News>)> {
+    /// After a long time away the latest are enough.
+    const MOST: usize = 3;
+    let path = format!("/api/plugins/icyteru-push/events?since={}", since.unwrap_or(0.0));
+    let body = conn.get_json(&path).await.ok()?;
+    let rows = rows_of(&body, &["events"]);
+    let latest = rows.iter().filter_map(|row| row["at"].as_f64()).fold(since.unwrap_or(0.0), f64::max);
+    let mut found: Vec<News> = Vec::new();
+    if since.is_none() {
+        return Some((latest, found));
+    }
+    for row in rows.iter().rev() {
+        let session = string(row, "session_id");
+        if found.len() == MOST || found.iter().any(|news| news.session == session) {
+            continue;
+        }
+        let mut news =
+            News { session, body: string(row, "body"), title: string(row, "title"), ..News::default() };
+        let mut chat = None;
+        for profile in &profiles {
+            let path = format!("/api/sessions/{}?profile={}", encode(&news.session), encode(profile));
+            if let Ok(detail) = conn.get_json(&path).await {
+                let detail = if detail["session"].is_object() { detail["session"].clone() } else { detail };
+                chat = Some((profile.clone(), detail));
+                break;
+            }
+        }
+        match chat {
+            // Subagents and jobs answer to someone else.
+            Some((_, chat)) if NOT_CHATS.contains(&chat["source"].as_str().unwrap_or("")) => continue,
+            Some((profile, chat)) => {
+                news.profile = profile;
+                let name = string(&chat, "title");
+                match row["kind"] == "reply" {
+                    true if !name.is_empty() => news.title = name,
+                    false if !name.is_empty() => news.title = format!("{}: {name}", news.title),
+                    _ => {}
+                }
+            }
+            None => news.session.clear(),
+        }
+        found.push(news);
+    }
+    found.reverse();
+    Some((latest, found))
+}
+
 /// A workspace Hermes knows by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
@@ -316,6 +376,8 @@ pub struct View {
     pub jobs: Arc<Vec<Job>>,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
+    /// The latest few, newest last.
+    pub news: Arc<Vec<News>>,
     pub place: Place,
     pub making: Making,
     pub alerts: Arc<Vec<Alert>>,
@@ -390,6 +452,11 @@ pub enum Command {
     PinProfile(String, bool),
     HideProfile(String, bool),
     LoadInbox,
+    /// Open a chat of any agent, as soon as there is a connection.
+    Visit {
+        session: String,
+        profile: String,
+    },
     LoadProjects,
     /// Make a project and work in it.
     MakeProject {
@@ -484,6 +551,8 @@ enum Input {
     Jobs(String, Result<Vec<Job>, String>),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
+    News(u64, Option<(f64, Vec<News>)>),
+    PollNews(u64),
     ProjectMade(u64, String, Result<Project, String>),
     JobStarted(String, Result<(), String>),
     /// The newest stored rows, to see which steers were read.
@@ -592,6 +661,10 @@ struct Client {
     live: Option<Live>,
     /// Where new chats start.
     next_place: Place,
+    /// The gateway's time of the last news.
+    news_since: Option<f64>,
+    /// The chat and agent to open once connected.
+    visit: Option<(String, String)>,
     transcript: Transcript,
     cursor: String,
     loaded: usize,
@@ -639,6 +712,8 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         create_keys: None,
         live: None,
         next_place: Place::default(),
+        news_since: None,
+        visit: None,
         transcript: Transcript::default(),
         cursor: String::new(),
         loaded: 0,
@@ -1271,6 +1346,7 @@ impl Client {
             Command::Connect { creds, profile, saved } => {
                 self.reset();
                 self.boot.clear();
+                self.news_since = None;
                 self.lost_at = None;
                 self.view = View {
                     phase: Phase::Connecting,
@@ -1306,6 +1382,7 @@ impl Client {
                 self.reset();
                 self.creds = None;
                 self.boot.clear();
+                self.news_since = None;
                 self.next_place = Place::default();
                 self.view = View { alerts: std::mem::take(&mut self.view.alerts), ..View::default() };
             }
@@ -1335,6 +1412,10 @@ impl Client {
                 } else {
                     self.change_profile(name, "hidden", hidden, |profile| profile.hidden = hidden);
                 }
+            }
+            Command::Visit { session, profile } => {
+                self.visit = Some((session, profile));
+                self.visit();
             }
             Command::LoadInbox => {
                 self.refresh_inbox();
@@ -1554,6 +1635,23 @@ impl Client {
             let path = format!("/api/cron/jobs?profile={}", encode(&profile));
             Input::Jobs(profile, conn.get_json(&path).await.map(|body| jobs_from(&body)))
         });
+    }
+
+    fn visit(&mut self) {
+        let Some((session, profile)) = self.visit.take_if(|_| self.conn.is_some()) else { return };
+        if profile != self.view.profile && self.view.profiles.iter().any(|p| p.name == profile) {
+            self.command(Command::SelectProfile(profile));
+        }
+        self.command(Command::Open(session));
+    }
+
+    fn poll_news(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        let (epoch, since) = (self.conn_epoch, self.news_since);
+        let mut profiles: Vec<String> = self.view.profiles.iter().map(|p| p.name.clone()).collect();
+        // Most news is about the agent in use.
+        profiles.sort_by_key(|name| *name != self.view.profile);
+        self.spawn(async move { Input::News(epoch, news(&conn, since, profiles).await) });
     }
 
     fn refresh_sessions(&mut self) {
@@ -2869,6 +2967,33 @@ impl Client {
                 }
                 return;
             }
+            Input::News(epoch, result) => {
+                if epoch != self.conn_epoch {
+                    return;
+                }
+                self.spawn(async move {
+                    sleep(Duration::from_secs(4)).await;
+                    Input::PollNews(epoch)
+                });
+                let Some((latest, found)) = result else { return };
+                self.news_since = Some(latest);
+                if found.is_empty() {
+                    return;
+                }
+                let all = Arc::make_mut(&mut self.view.news);
+                for news in found {
+                    let number = all.last().map_or(1, |last| last.number + 1);
+                    all.push(News { number, ..news });
+                }
+                let extra = all.len().saturating_sub(10);
+                all.drain(..extra);
+            }
+            Input::PollNews(epoch) => {
+                if epoch == self.conn_epoch {
+                    self.poll_news();
+                }
+                return;
+            }
             Input::PollRemote(epoch) => {
                 if epoch == self.conn_epoch {
                     self.poll_remote();
@@ -3004,7 +3129,9 @@ impl Client {
         }
         self.poll_queue();
         self.poll_remote();
+        self.poll_news();
         self.refresh_sessions();
+        self.visit();
     }
 
     fn adopt_place(&mut self, info: &Value) {

@@ -49,6 +49,10 @@ pub struct Settings {
     /// GPU drivers keep tens of megabytes per process, so the CPU is the default.
     pub software_renderer: bool,
     pub window: Option<crate::window::Place>,
+    /// Closing the window leaves the app running in the tray.
+    pub stay: bool,
+    /// Notifications of the system for what happens while the user is elsewhere.
+    pub toasts: bool,
     /// Show the model's reasoning between its calls.
     pub thoughts: bool,
     /// Cards for the pages a reply points to.
@@ -87,6 +91,8 @@ impl Default for Settings {
             favorites: vec![],
             software_renderer: true,
             window: None,
+            stay: false,
+            toasts: true,
             thoughts: true,
             links: true,
             grouped: false,
@@ -100,11 +106,12 @@ impl Default for Settings {
     }
 }
 
+pub fn home() -> Option<PathBuf> {
+    std::env::var_os(HOME).map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))
+}
+
 fn path() -> Option<PathBuf> {
-    let home = std::env::var_os(HOME)
-        .map(PathBuf::from)
-        .or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))?;
-    Some(home.join("settings.json"))
+    Some(home()?.join("settings.json"))
 }
 
 impl Settings {

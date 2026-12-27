@@ -11,18 +11,23 @@ pub mod decode;
 pub mod gateway;
 pub mod inbox;
 pub mod inspector;
+pub mod instance;
 pub mod markdown;
 pub mod media;
 pub mod ops;
 pub mod platform;
 pub mod player;
+pub mod registry;
 pub mod rows;
 pub mod scene;
 pub mod select;
 pub mod sessions;
 pub mod settings;
 pub mod theme;
+pub mod toast;
 pub mod transcript;
+pub mod tray;
+pub mod update;
 pub mod window;
 
 pub mod ui {

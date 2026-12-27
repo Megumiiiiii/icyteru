@@ -23,7 +23,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayName=Icyteru Native
 UninstallDisplayIcon={app}\icyteru-native.exe
-CloseApplications=yes
+; With the tray option the app only hides when it is asked to close.
+CloseApplications=force
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -32,8 +33,23 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "..\target\release\icyteru-native.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Icyteru Native"; Filename: "{app}\icyteru-native.exe"
-Name: "{userdesktop}\Icyteru Native"; Filename: "{app}\icyteru-native.exe"; Tasks: desktopicon
+Name: "{group}\Icyteru Native"; Filename: "{app}\icyteru-native.exe"; AppUserModelID: "dev.megumii.icyteru.native"
+Name: "{userdesktop}\Icyteru Native"; Filename: "{app}\icyteru-native.exe"; AppUserModelID: "dev.megumii.icyteru.native"; Tasks: desktopicon
+
+; The app writes these itself; the uninstaller takes them away.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\icyteru-native"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\dev.megumii.icyteru.native"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\IcyteruNative"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Icyteru Native"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\icyteru-native.exe"; Description: "Launch Icyteru Native"; Flags: nowait postinstall skipifsilent
+; An update that the app started brings the app back.
+Filename: "{app}\icyteru-native.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

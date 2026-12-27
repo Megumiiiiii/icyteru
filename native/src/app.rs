@@ -17,14 +17,18 @@ use crate::{
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    inbox, inspector, media, platform,
+    inbox, inspector,
+    instance::{self, Request},
+    media, platform, registry,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
     sessions,
     settings::{self, Settings},
-    theme,
+    theme, toast,
     transcript::{self, tool_family},
+    tray,
     ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
+    update,
 };
 
 pub type Shared = Rc<RefCell<State>>;
@@ -52,10 +56,21 @@ pub struct State {
     selected: BTreeSet<usize>,
     /// Kept only until the gateway accepts them.
     unsaved: Option<Credentials>,
-    commands: Option<mpsc::UnboundedSender<Command>>,
+    pub commands: Option<mpsc::UnboundedSender<Command>>,
+    /// Number of the last news that was announced.
+    pub news_seen: u64,
 }
 
 pub fn run() -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let request = Request::from_args(std::env::args().skip(1));
+    let Some(listener) = runtime.block_on(async { instance::claim(&request) }) else {
+        return Ok(());
+    };
     let settings = Settings::load();
     let software = settings.software_renderer && !std::env::args().any(|a| a == "--gpu");
     let start =
@@ -64,11 +79,6 @@ pub fn run() -> Result<(), String> {
     let window = start(renderer).map_err(|e| format!("Could not open the window ({renderer}): {e}"))?;
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
     let (commands, receiver) = mpsc::unbounded_channel();
 
     let state = Rc::new(RefCell::new(State {
@@ -93,6 +103,7 @@ pub fn run() -> Result<(), String> {
         selected: BTreeSet::new(),
         unsaved: None,
         commands: Some(commands.clone()),
+        news_seen: 0,
     }));
     prepare(&window, &state);
     let place = state.borrow().settings.window;
@@ -116,6 +127,22 @@ pub fn run() -> Result<(), String> {
             }
         });
     }));
+
+    registry::introduce();
+    update::wire(&window, runtime.handle());
+    let tray = tray::wire(&window, &state)?;
+    if let Some(listener) = listener {
+        runtime.spawn(instance::listen(listener, |request| {
+            let _ = slint::invoke_from_event_loop(move || {
+                let target = UI.with(|ui| ui.borrow().clone());
+                if let Some((window, state)) = target
+                    && let Some(window) = window.upgrade()
+                {
+                    tray::answer(&window, &state, request);
+                }
+            });
+        }));
+    }
 
     // Compression reports no progress, only time.
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -153,7 +180,14 @@ pub fn run() -> Result<(), String> {
         let _ = commands.send(Command::Connect { creds, profile, saved: true });
     }
     let _ = commands.send(Command::ShowThoughts(state.borrow().settings.thoughts));
-    let result = window.run().map_err(|e| e.to_string());
+    let hidden = request.hidden;
+    if !hidden {
+        window.show().map_err(|e| e.to_string())?;
+        tray::answer(&window, &state, request);
+    }
+    let result = slint::run_event_loop_until_quit().map_err(|e| e.to_string());
+    let _ = window.hide();
+    drop(tray);
     state.borrow_mut().player = None;
     state.borrow_mut().commands = None;
     drop(commands);
@@ -282,7 +316,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     window.set_software_renderer(state.settings.software_renderer);
     window.set_show_thoughts(state.settings.thoughts);
     window.set_show_links(state.settings.links);
-    window.set_version(env!("CARGO_PKG_VERSION").into());
+    window.set_version(update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")).into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
     theme::paint(window, &mut state);
@@ -549,7 +583,10 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     };
     window.set_status(status_line(view, started).into());
     if view.version != previous.version {
-        window.set_version(format!("{}, Hermes {}", env!("CARGO_PKG_VERSION"), view.version).into());
+        window.set_version(
+            format!("{}, Hermes {}", update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")), view.version)
+                .into(),
+        );
     }
     if !Arc::ptr_eq(&view.avatars, &previous.avatars)
         || view.profiles != previous.profiles
@@ -566,8 +603,11 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         || !Arc::ptr_eq(&view.alerts, &previous.alerts)
         || view.active != previous.active
     {
-        alerts::update(&mut state);
+        alerts::update(window, &mut state);
         inbox::paint(window, &mut state);
+    }
+    if !Arc::ptr_eq(&state.view.news, &previous.news) {
+        toast::update(window, &mut state);
     }
 
     state.turn_started = started;

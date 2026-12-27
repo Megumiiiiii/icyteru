@@ -9,7 +9,9 @@ use crate::{
     client::{Alert, INFO},
     inbox,
     settings::Notice,
+    toast,
     transcript::now,
+    tray,
     ui::{AppWindow, Toast},
 };
 
@@ -58,7 +60,7 @@ fn id_of(alert: &Alert, started: f64) -> String {
 }
 
 /// Take over what is new, and take away what Hermes withdrew.
-pub fn update(state: &mut State) {
+pub fn update(window: &AppWindow, state: &mut State) {
     let alerts = state.view.alerts.clone();
     let started = state.started;
     for alert in alerts.iter() {
@@ -74,6 +76,10 @@ pub fn update(state: &mut State) {
         let notice = Notice { id: id.clone(), text, detail, level: alert.level, at: alert.at, read: false };
         if !alert.gone {
             state.alerts.show(&notice, false);
+            if state.settings.toasts && !tray::looking(window) {
+                let _ = toast::show(&notice.text, &notice.detail, "", "");
+                tray::call(window);
+            }
             if let Some(stay) = alert.stay {
                 state.alerts.leave.push((id, Instant::now() + stay));
             }
@@ -145,6 +151,13 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         state.alerts.show(&notice, false);
         state.settings.notices.insert(0, notice);
         state.settings.notices.truncate(KEPT);
-        inbox::paint(&weak.unwrap(), &mut state);
+        let window = weak.unwrap();
+        inbox::paint(&window, &mut state);
+        // Shown even though the window is in front: that is what was asked for.
+        if let Err(error) =
+            toast::show("This is a test notification", "A click brings Icyteru Native back.", "", "")
+        {
+            window.set_notice(format!("Windows did not show the notification: {error}").into());
+        }
     });
 }

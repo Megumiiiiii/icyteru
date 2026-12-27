@@ -153,6 +153,29 @@ async def rename(request):
     return web.json_response({"ok": True})
 
 
+EVENTS = [{"at": 1000.5, "title": "Icyteru", "body": "Kabar lama", "session_id": "short", "kind": "reply"}]
+
+
+async def events(request):
+    return web.json_response({"events": [e for e in EVENTS if e["at"] > float(request.query.get("since", 0))]})
+
+
+async def happen(request):
+    """Lets a test make news: [[session, kind, body], ...]."""
+    for session, kind, body in await request.json():
+        title = "Icyteru" if kind == "reply" else "Approval needed"
+        EVENTS.append({"at": EVENTS[-1]["at"] + 1, "title": title, "body": body, "session_id": session, "kind": kind})
+    return web.json_response({"ok": True})
+
+
+async def detail(request):
+    known = {"short": ("default", "local", "Obrolan short"), "anak": ("default", "subagent", "Subagent"), "rin1": ("rin", "telegram", "Chat Rin")}
+    profile, source, title = known.get(request.match_info["id"], ("", "", ""))
+    if profile != request.query.get("profile"):
+        return web.json_response({"detail": "Session not found"}, status=404)
+    return web.json_response({"id": request.match_info["id"], "source": source, "title": title})
+
+
 MADE, FOLDERS = [], set()
 
 
@@ -611,6 +634,9 @@ app.router.add_get("/api/sessions/{id}/mutation-snapshot", revision)
 app.router.add_patch("/api/sessions/{id}", rename)
 app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
 app.router.add_get("/api/cron/jobs", jobs)
+app.router.add_get("/api/plugins/icyteru-push/events", events)
+app.router.add_post("/happen", happen)
+app.router.add_get("/api/sessions/{id}", detail)
 app.router.add_post("/api/files/mkdir", mkdir)
 app.router.add_post("/api/cron/jobs/{id}/trigger", trigger)
 app.router.add_get("/api/ws", socket)

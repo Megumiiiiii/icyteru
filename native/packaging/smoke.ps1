@@ -13,7 +13,7 @@ Start-Sleep 4
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 foreach ($mode in 'cpu', 'gpu') {
-  $app = if ($mode -eq 'gpu') { Start-Process $exe -ArgumentList '--gpu' -PassThru } else { Start-Process $exe -PassThru }
+  $app = if ($mode -eq 'gpu') { Start-Process $exe -ArgumentList '--gpu' -PassThru } else { Start-Process $exe -RedirectStandardError dist/app.log -PassThru }
   Start-Sleep 10
   $app.Refresh()
   if ($app.HasExited) {
@@ -28,8 +28,39 @@ foreach ($mode in 'cpu', 'gpu') {
   $bitmap = New-Object Drawing.Bitmap $area.Width, $area.Height
   [Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
   $bitmap.Save("$PWD\dist\screen-$mode.png")
+  if ($mode -eq 'cpu') {
+    # A second start hands over and leaves.
+    $second = Start-Process $exe -PassThru
+    if (-not $second.WaitForExit(15000)) { throw 'A second instance stayed.' }
+    if (@(Get-Process icyteru-native).Count -ne 1) { throw 'There is not exactly one instance.' }
+
+    $open = (Get-Item 'HKCU:\Software\Classes\icyteru-native\shell\open\command').GetValue('')
+    if ($open -ne "`"$exe`" `"%1`"") { throw "The link opens: $open" }
+
+    $news = '[["short","reply","A reply for the notification"]]'
+    Invoke-WebRequest -UseBasicParsing -Method Post -Headers @{ Cookie = 'hermes_session_at=smoke' } -ContentType 'application/json' -Body $news http://127.0.0.1:9231/happen | Out-Null
+    Start-Sleep 8
+    $toast = Get-Content dist/app.log | Select-String '^toast'
+    if (-not $toast) { throw "No notification was sent: $(Get-Content -Raw dist/app.log)" }
+    "notification: $toast" | Tee-Object -Append dist/memory.txt
+    $screen = New-Object Drawing.Bitmap $area.Width, $area.Height
+    [Drawing.Graphics]::FromImage($screen).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $screen.Save("$PWD\dist\screen-toast.png")
+
+    # The link of a notification opens its chat in the running instance.
+    Start-Process 'icyteru-native://open?session=short&profile=default'
+    Start-Sleep 5
+    if (@(Get-Process icyteru-native).Count -ne 1) { throw 'The link did not reach the running instance.' }
+    $log = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9231/log).Content
+    if ($log -notmatch 'session.resume') { throw "The link did not open the chat: $log" }
+  }
   Stop-Process $app
 }
 $calls = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9231/log).Content
 Stop-Process $mock
 if ($calls -notmatch 'session.list') { throw "The app never signed in: $calls" }
+
+# Nothing of it stays in the registry.
+Start-Process "$env:LOCALAPPDATA\Programs\Icyteru Native\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+Start-Sleep 3
+if (Test-Path 'HKCU:\Software\Classes\icyteru-native') { throw 'The uninstaller left the link behind.' }
