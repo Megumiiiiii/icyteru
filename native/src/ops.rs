@@ -338,6 +338,17 @@ impl Chat {
         }
     }
 
+    /// Go on in another folder; returns where the chat is now.
+    pub async fn move_to(&self, folder: &str) -> Result<Value, String> {
+        let (revision, generation) = self.fences().await?;
+        let params = json!({
+            "session_id": self.live, "request_id": format!("workspace:{}", id()), "operation": "workspace",
+            "payload": { "cwd": folder }, "expected_revision": revision, "expected_generation": generation
+        });
+        self.rpc("session.mutate", params).await?;
+        Ok(self.resume().await?["info"].take())
+    }
+
     pub async fn set_reasoning(&self, level: &str) -> Result<String, String> {
         let params = json!({
             "session_id": self.live, "key": "reasoning", "value": level, "scope": "session"

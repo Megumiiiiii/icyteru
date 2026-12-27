@@ -176,6 +176,16 @@ async def detail(request):
     return web.json_response({"id": request.match_info["id"], "source": source, "title": title})
 
 
+# Checked against the real gateway (gateway/session_*.py); anything else must fail here as it does there.
+SERVED = set("""
+approval.respond clarify.respond client.capabilities command.dispatch config.get config.set connection.respond
+connectors.operation.status gateway.ping inbox.list inbox.read model.options onboarding.skip process.list
+profiles.configure profiles.get_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
+prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
+session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
+subagent.list image.attach_bytes file.attach
+""".split())
+
 MADE, FOLDERS = [], set()
 
 
@@ -399,6 +409,10 @@ async def socket(request):
             continue
         method, params = frame["method"], frame.get("params", {})
         LOG.append(method)
+        if method not in SERVED:
+            message = f"unknown method: {method} — not available on this Hermes backend"
+            await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "error": {"code": -32601, "message": message}})
+            continue
         result = {}
         if method == "profiles.list":
             result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}]}
@@ -445,10 +459,11 @@ async def socket(request):
                 continue
             MADE.append({"id": "baru", "name": params["name"], "primary_path": path, "agents": [params["profile"]]})
             result = {"project": MADE[-1]}
-        elif method == "session.cwd.set":
-            PLACES[params["session_id"]] = params["cwd"]
-            result = place(params["session_id"])
-            await event("session.info", result, params["session_id"])
+        elif method == "session.mutate" and params["operation"] == "workspace":
+            assert params["expected_revision"] == 1 and params["expected_generation"] == 3 and params["request_id"]
+            PLACES[params["session_id"]] = params["payload"]["cwd"]
+            result = {"status": "ok"}
+            await event("session.info", place(params["session_id"]), params["session_id"])
         elif method == "approval.respond":
             assert params["execution_generation"] == 3 and "reason" not in params
             APPROVALS[:] = [a for a in APPROVALS if a["request_id"] != params["prompt_id"]]

@@ -2188,14 +2188,11 @@ impl Client {
             });
             return self.view.place = self.next_place.clone();
         };
-        if path.is_empty() {
+        if path.is_empty() || path == self.view.place.project {
             return;
         }
         let epoch = self.chat_epoch;
-        self.spawn(async move {
-            let params = json!({ "session_id": chat.live, "cwd": path });
-            Input::Moved(epoch, chat.conn.rpc("session.cwd.set", params).await)
-        });
+        self.spawn(async move { Input::Moved(epoch, chat.move_to(&path).await) });
     }
 
     fn create_params(&self) -> Value {

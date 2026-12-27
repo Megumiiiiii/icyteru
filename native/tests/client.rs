@@ -397,6 +397,10 @@ async fn a_new_chat_starts_in_the_chosen_project() {
         !v.active.is_empty() && v.place.name == "Bot Baru" && v.place.branch == "main"
     })
     .await;
+    // Still without a message, but the chat exists now and has to be moved.
+    app.send(Command::SetProject("/home/u/kirame".into()));
+    let view = app.until("moved before the first message", |v| v.place.name == "kirame").await;
+    assert_eq!(view.notice, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]
