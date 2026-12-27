@@ -330,7 +330,7 @@ struct History {
 enum Input {
     Socket(u64, SocketEvent),
     Connected(u64, Result<Connected, String>),
-    Sessions(u64, Result<Vec<Session>, String>),
+    Sessions(u64, Result<(Vec<Session>, bool), String>),
     History(u64, Result<History, String>),
     Earlier(u64, Result<History, String>),
     Resumed(u64, Result<Value, String>),
@@ -756,7 +756,8 @@ async fn establish(
 
 /// The socket lists at most 200 rows, most of which may be scheduled runs. This
 /// route can leave those out, so chats further back are found as well.
-async fn stored_chats(conn: &Conn, profile: &str) -> Vec<Vec<Session>> {
+/// Also tells whether every page arrived.
+async fn stored_chats(conn: &Conn, profile: &str) -> (Vec<Vec<Session>>, bool) {
     const LIMIT: usize = 100;
     let mut pages = Vec::new();
     for page in 0..10 {
@@ -766,13 +767,13 @@ async fn stored_chats(conn: &Conn, profile: &str) -> Vec<Vec<Session>> {
             NOT_CHATS.join(","),
             encode(profile)
         );
-        let Ok(body) = conn.get_json(&path).await else { break };
+        let Ok(body) = conn.get_json(&path).await else { return (pages, false) };
         pages.push(sessions_from(&body));
         if rows_of(&body, &["sessions"]).len() < LIMIT {
             break;
         }
     }
-    pages
+    (pages, true)
 }
 
 async fn rename_session(conn: &Conn, id: &str, profile: &str, title: &str) -> Result<(), String> {
@@ -811,7 +812,8 @@ async fn whole_history(conn: &Conn, id: &str, profile: &str) -> Result<Vec<Value
     Ok(pages.into_iter().rev().flatten().collect())
 }
 
-async fn list_sessions(conn: Arc<Conn>, profile: String) -> Result<Vec<Session>, String> {
+/// The chats, and whether that is all of them.
+async fn list_sessions(conn: Arc<Conn>, profile: String) -> Result<(Vec<Session>, bool), String> {
     // The stored picker omits chats that are still live, so both pages are needed.
     let (older, stored, live) = tokio::join!(
         stored_chats(&conn, &profile),
@@ -822,20 +824,23 @@ async fn list_sessions(conn: Arc<Conn>, profile: String) -> Result<Vec<Session>,
         conn.rpc("session.list", json!({ "limit": 200, "picker": true, "profile": profile })),
     );
     // Later pages win: only the live one knows what is running.
-    let mut pages = older;
+    let (mut pages, mut complete) = older;
     let known = pages.len();
     let mut failure = String::new();
     for page in [stored, live] {
         match page {
             Ok(value) => pages.push(sessions_from(&value)),
-            Err(error) => failure = error,
+            Err(error) => {
+                failure = error;
+                complete = false;
+            }
         }
     }
     if pages.len() == known {
         let plain = conn.rpc("session.list", json!({ "limit": 200 })).await.map_err(|_| failure)?;
         pages.push(sessions_from(&plain));
     }
-    Ok(merge_sessions(pages))
+    Ok((merge_sessions(pages), complete))
 }
 
 async fn history_page(
@@ -2154,7 +2159,19 @@ impl Client {
                 self.connected(result);
             }
             Input::Sessions(epoch, result) if epoch == self.list_epoch => match result {
-                Ok(rows) => self.view.sessions = Arc::new(rows),
+                Ok((mut rows, complete)) => {
+                    // A page that failed must not make its chats vanish, nor may the open one.
+                    let open = self.live.as_ref().map(|live| live.stored.clone()).unwrap_or_default();
+                    let missing = |old: &&Session| {
+                        (!complete || old.id == open) && !rows.iter().any(|row| row.id == old.id)
+                    };
+                    let kept: Vec<Session> = self.view.sessions.iter().filter(missing).cloned().collect();
+                    if !kept.is_empty() {
+                        rows.extend(kept.into_iter().map(|old| Session { running: false, ..old }));
+                        rows = merge_sessions(vec![rows]);
+                    }
+                    self.view.sessions = Arc::new(rows);
+                }
                 Err(error) => self.view.notice = format!("Could not load the chat list: {error}"),
             },
             Input::History(epoch, result) if epoch == self.chat_epoch => {

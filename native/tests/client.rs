@@ -452,6 +452,14 @@ async fn chats_are_listed_pinned_renamed_and_read() {
     assert_eq!(view.sessions[0].title, "Nama baru");
     app.until("the old name", |v| v.sessions.iter().any(|s| s.title == "Sesi lama 3")).await;
 
+    // The page with this chat fails from now on; it stays in the list all the same.
+    app.send(Command::Rename("x5".into(), "gagal".into()));
+    app.until("stored", |v| v.sessions.iter().any(|s| s.title == "gagal")).await;
+    app.send(Command::NewChat);
+    app.send(Command::Send("smoke".into()));
+    let view = app.until("a fresh list", |v| v.sessions.iter().any(|s| s.id.starts_with("new"))).await;
+    assert!(has(&view, "tua"));
+
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.send(Command::ReadWhole("long".into(), Box::new(move |rows| drop(tx.send(rows)))));
     assert_eq!(rx.await.unwrap().unwrap().len(), 600);

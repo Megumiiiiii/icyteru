@@ -29,6 +29,15 @@ pub struct Notice {
 pub struct Settings {
     pub profile: String,
     pub dark: bool,
+    /// Empty in settings from before there were themes; `dark` decides then.
+    pub theme: String,
+    pub custom: crate::theme::Custom,
+    /// How filled the panels of the liquid themes are.
+    pub tint: f32,
+    /// Of the chosen background, in pixels.
+    pub blur: f32,
+    pub font: String,
+    pub zoom: f32,
     pub background: String,
     pub glass: f32,
     /// Sent prompts, newest first.
@@ -63,6 +72,12 @@ impl Default for Settings {
         Self {
             profile: String::new(),
             dark: true,
+            theme: String::new(),
+            custom: Default::default(),
+            tint: 0.15,
+            blur: 0.0,
+            font: String::new(),
+            zoom: 1.0,
             background: String::new(),
             glass: 0.3,
             history: vec![],

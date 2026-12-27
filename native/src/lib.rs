@@ -17,9 +17,11 @@ pub mod ops;
 pub mod platform;
 pub mod player;
 pub mod rows;
+pub mod scene;
 pub mod select;
 pub mod sessions;
 pub mod settings;
+pub mod theme;
 pub mod transcript;
 pub mod window;
 

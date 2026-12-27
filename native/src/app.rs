@@ -3,7 +3,6 @@
 use std::{
     cell::RefCell,
     collections::BTreeSet,
-    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -23,6 +22,7 @@ use crate::{
     select::Selection,
     sessions,
     settings::{self, Settings},
+    theme,
     transcript::{self, tool_family},
     ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
 };
@@ -37,6 +37,7 @@ pub struct State {
     pub player: Option<crate::player::Player>,
     pub inspector: inspector::Inspector,
     pub alerts: alerts::Alerts,
+    pub backdrop: theme::Backdrop,
     /// When the app was started; tells its alerts from earlier ones.
     pub started: f64,
     tasks: Rc<VecModel<RowItem>>,
@@ -78,6 +79,7 @@ pub fn run() -> Result<(), String> {
         player: None,
         inspector: Default::default(),
         alerts: Default::default(),
+        backdrop: Default::default(),
         started: transcript::now(),
         tasks: Default::default(),
         turn_started: None,
@@ -98,7 +100,7 @@ pub fn run() -> Result<(), String> {
     let selection = Selection::new(&window, &state);
     state.borrow_mut().selection = Some(selection.clone());
     let keeper = crate::window::Keeper::new(&window, &state);
-    watch_window(&window, selection.clone(), keeper);
+    watch_window(&window, &state, selection.clone(), keeper);
     wire(&window, &state, &commands, &selection);
 
     // The state is UI-thread only; the hop below always lands on that thread.
@@ -160,7 +162,7 @@ pub fn run() -> Result<(), String> {
 }
 
 /// Raw window events: which way the wheel turned, and dropped files.
-fn watch_window(window: &AppWindow, selection: Selection, keeper: crate::window::Keeper) {
+fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper: crate::window::Keeper) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
         winit::{
@@ -171,7 +173,22 @@ fn watch_window(window: &AppWindow, selection: Selection, keeper: crate::window:
     let weak = window.as_weak();
     let mut control = false;
     let mut pointer = slint::LogicalPosition::default();
+    let shared = state.clone();
+    let mut fresh = true;
     window.window().on_winit_window_event(move |handle, event| {
+        // The title bar and the scale can only be set once the window exists, and
+        // the system may change both later.
+        if std::mem::take(&mut fresh)
+            || matches!(event, WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_))
+        {
+            let (weak, shared) = (weak.clone(), shared.clone());
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let Some(window) = weak.upgrade() else { return };
+                let mut state = shared.borrow_mut();
+                theme::zoom(&window, &state);
+                theme::paint(&window, &mut state);
+            });
+        }
         match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => keeper.changed(),
             WindowEvent::CloseRequested => keeper.save(),
@@ -254,54 +271,20 @@ fn watch_window(window: &AppWindow, selection: Selection, keeper: crate::window:
 }
 
 fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
-    let state = state.borrow();
+    let mut state = state.borrow_mut();
     let theme = window.global::<Theme>();
-    theme.set_dark(state.settings.dark);
-    crate::code::set_dark(state.settings.dark);
     theme.set_glass(state.settings.glass);
+    theme.set_tint(state.settings.tint);
+    window.set_blur(state.settings.blur);
     #[cfg(not(windows))]
     theme.set_mono("monospace".into());
-    window.invoke_apply_scheme();
     window.set_software_renderer(state.settings.software_renderer);
     window.set_show_thoughts(state.settings.thoughts);
     window.set_show_links(state.settings.links);
     window.set_version(env!("CARGO_PKG_VERSION").into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
-    if !state.settings.background.is_empty() {
-        load_background(window, PathBuf::from(&state.settings.background));
-    }
-}
-
-/// Decode off the UI thread and keep only as many pixels as a window needs:
-/// a 4K wallpaper would otherwise hold 33 MB on its own.
-fn load_background(window: &AppWindow, path: PathBuf) {
-    let weak = window.as_weak();
-    std::thread::spawn(move || {
-        let decoded = decode_background(&path);
-        let _ = weak.upgrade_in_event_loop(move |window| match decoded {
-            Ok(pixels) => {
-                window.set_background_image(slint::Image::from_rgb8(pixels));
-                window.global::<Theme>().set_has_background(true);
-            }
-            Err(error) => window.set_notice(format!("Could not open that background: {error}").into()),
-        });
-    });
-}
-
-fn decode_background(path: &Path) -> Result<slint::SharedPixelBuffer<slint::Rgb8Pixel>, String> {
-    let image = image::ImageReader::open(path)
-        .and_then(|r| r.with_guessed_format())
-        .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| e.to_string())?;
-    let image = if image.width() > 1920 || image.height() > 1200 {
-        image.resize(1920, 1200, image::imageops::FilterType::Triangle)
-    } else {
-        image
-    };
-    let image = image.into_rgb8();
-    Ok(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height()))
+    theme::paint(window, &mut state);
 }
 
 fn wire(
@@ -369,6 +352,7 @@ fn wire(
 
     composer::wire(window, state, commands);
     sessions::wire(window, state, commands);
+    theme::wire(window, state);
     media::wire(window, state, commands);
     connection::wire(window, state, commands);
     context::wire(window, state, commands, selection);
@@ -470,37 +454,10 @@ fn wire(
         paint_prompt(&window, &state);
     });
 
-    let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_pick_background(move || {
-        let picked = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file();
-        if let Some(path) = picked {
-            let mut state = shared.borrow_mut();
-            state.settings.background = path.to_string_lossy().into_owned();
-            let _ = state.settings.save();
-            load_background(&weak.unwrap(), path);
-        }
-    });
-
-    let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_clear_background(move || {
-        let window = weak.unwrap();
-        window.global::<Theme>().set_has_background(false);
-        window.set_background_image(slint::Image::default());
-        let mut state = shared.borrow_mut();
-        state.settings.background.clear();
-        let _ = state.settings.save();
-    });
-
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_settings_changed(move || {
         let window = weak.unwrap();
         let mut state = shared.borrow_mut();
-        let dark = window.global::<Theme>().get_dark();
-        if state.settings.dark != dark {
-            state.settings.dark = dark;
-            state.rows.recolor(dark);
-        }
-        state.settings.glass = window.global::<Theme>().get_glass();
         state.settings.software_renderer = window.get_software_renderer();
         if state.settings.thoughts != window.get_show_thoughts() {
             state.settings.thoughts = window.get_show_thoughts();

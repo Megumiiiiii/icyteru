@@ -129,6 +129,8 @@ async def ticket(request):
 
 
 async def older(request):
+    if TITLES.get("x5") == "gagal":
+        return web.json_response({"detail": "busy"}, status=503)
     assert "cron" in request.query["exclude_sources"].split(",")
     if request.query["profile"] != "default":
         return web.json_response({"sessions": []})
