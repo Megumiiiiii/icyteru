@@ -305,6 +305,29 @@ component ThemeCard inherits Rectangle {
 
 component Heading inherits Text { color: Theme.ink; font-size: 14.5px; font-weight: 650; }
 
+// Signs are drawn: as letters they turn into boxes wherever the font lacks them.
+global Sign {
+    out property <string> check: "M5 12.5 L10 17.5 L19.5 7";
+    out property <string> circle: "M12 4 A8 8 0 1 1 11.99 4 Z";
+    out property <string> play: "M8 5 V19 L19 12 Z";
+    out property <string> star: "M12 3.2 L14.7 8.9 L21 9.7 L16.4 14 L17.6 20.2 L12 17.1 L6.4 20.2 L7.6 14 L3 9.7 L9.3 8.9 Z";
+    out property <string> pencil: "M4 20 L5 15.5 L16.2 4.3 A1.8 1.8 0 0 1 18.8 4.3 L19.7 5.2 A1.8 1.8 0 0 1 19.7 7.8 L8.5 19 Z M14.5 6 L18 9.5";
+    out property <string> up: "M12 20 V4.5 M5 11.5 L12 4.5 L19 11.5";
+    out property <string> reply: "M6 4 V12 A3 3 0 0 0 9 15 H20 M15.5 10.5 L20 15 L15.5 19.5";
+    out property <string> open: "M6 9 L12 15 L18 9";
+    out property <string> closed: "M9 6 L15 12 L9 18";
+    out property <string> raise: "M6 15 L12 9 L18 15";
+}
+
+component Drawn inherits Path {
+    width: 14px;
+    height: 14px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: Theme.muted;
+    stroke-width: 1.4px;
+}
+
 component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
@@ -312,9 +335,11 @@ component Chip inherits Rectangle {
     in property <bool> enabled: true;
     // Shows its edge only under the pointer.
     in property <bool> quiet;
+    // Drawn after the text.
+    in property <string> sign;
     callback clicked;
     height: 30px;
-    min-width: label.preferred-width + 24px;
+    min-width: label.preferred-width + (sign != "" ? 40px : 24px);
     horizontal-stretch: 0;
     border-radius: 15px;
     opacity: enabled ? 1 : 0.5;
@@ -324,7 +349,10 @@ component Chip inherits Rectangle {
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { touch.clicked(); }
+    if root.sign != "": Drawn { x: parent.width - 25px; width: 12px; height: 12px; commands: root.sign; stroke: root.primary ? Theme.accent-ink : Theme.ink; }
     label := Text {
+        x: 0;
+        width: root.sign != "" ? root.width - 16px : root.width;
         text: root.text;
         color: root.primary ? Theme.accent-ink : root.danger ? Theme.danger : Theme.ink;
         font-size: 13px;
@@ -341,6 +369,8 @@ component Chip inherits Rectangle {
 component IconButton inherits Rectangle {
     in property <string> text;
     in property <string> label;
+    in property <string> sign;
+    in property <bool> filled;
     in property <color> ink: Theme.muted;
     callback clicked;
     width: 28px;
@@ -350,7 +380,8 @@ component IconButton inherits Rectangle {
     accessible-role: button;
     accessible-label: label;
     accessible-action-default => { touch.clicked(); }
-    Text { text: root.text; color: root.ink; font-size: 15px; }
+    if root.text != "": Text { text: root.text; color: root.ink; font-size: 15px; }
+    if root.sign != "": Drawn { width: 15px; height: 15px; commands: root.sign; stroke: root.ink; fill: root.filled ? root.ink : transparent; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -424,7 +455,7 @@ component MenuRow inherits Rectangle {
             Text { text: root.text; color: root.danger ? Theme.danger : Theme.ink; font-size: 13.5px; overflow: elide; }
             if root.detail != "": Text { text: root.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; }
         }
-        if root.current: Text { text: "✓"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
+        if root.current: VerticalLayout { alignment: center; Drawn { commands: Sign.check; stroke: Theme.accent; stroke-width: 1.8px; } }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -988,7 +1019,8 @@ component Badge inherits Rectangle {
     height: 36px;
     border-radius: 9px;
     background: Theme.accent.with-alpha(0.2);
-    Text { width: 100%; text: root.text; color: Theme.accent; font-size: root.text.character-count > 3 ? 9.5px : 11px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+    if root.text == "play": Drawn { width: 16px; height: 16px; commands: Sign.play; stroke: Theme.accent; fill: Theme.accent; }
+    if root.text != "play": Text { width: 100%; text: root.text; color: Theme.accent; font-size: root.text.character-count > 3 ? 9.5px : 11px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
 }
 
 component MessageRow inherits TouchArea {
@@ -1175,7 +1207,13 @@ component MessageRow inherits TouchArea {
         if root.entry.kind == RowKind.item: HorizontalLayout {
             padding-left: root.entry.depth * 20px;
             spacing: 6px;
-            Text {
+            // Tasks: "x" is done, "o" is not.
+            if root.entry.label == "x" || root.entry.label == "o": VerticalLayout {
+                alignment: start;
+                padding-top: 3px;
+                Drawn { width: 18px; height: 15px; commands: root.entry.label == "x" ? Sign.check : Sign.circle; stroke: Theme.accent; }
+            }
+            if root.entry.label != "x" && root.entry.label != "o": Text {
                 width: max(18px, self.preferred-width);
                 text: root.entry.label;
                 color: Theme.accent;
@@ -1376,7 +1414,7 @@ component MessageRow inherits TouchArea {
                     vertical-alignment: center;
                 }
                 if root.entry.added > 0: Text { text: "+" + root.entry.added; color: Theme.added; font-size: 12px; vertical-alignment: center; }
-                if root.entry.removed > 0: Text { text: "−" + root.entry.removed; color: Theme.danger; font-size: 12px; vertical-alignment: center; }
+                if root.entry.removed > 0: Text { text: "-" + root.entry.removed; color: Theme.danger; font-size: 12px; vertical-alignment: center; }
                 if root.entry.note != "": Text { text: root.entry.note; color: root.entry.flag ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; }
                 Caret { open: root.entry.open; }
             }
@@ -1401,7 +1439,8 @@ component MessageRow inherits TouchArea {
                         accessible-expanded: root.entry.open;
                         accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
                         clicked => { root.toggle(root.entry.key, root.entry.open); }
-                        thought-label := Text { x: 0; height: 100%; text: root.entry.label + (root.entry.open ? " ⌄" : " ›"); color: thought-touch.has-hover ? Theme.ink : Theme.muted; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                        Drawn { x: thought-label.preferred-width + 5px; width: 11px; height: 11px; commands: root.entry.open ? Sign.open : Sign.closed; stroke: thought-touch.has-hover ? Theme.ink : Theme.muted; }
+                        thought-label := Text { x: 0; height: 100%; text: root.entry.label; color: thought-touch.has-hover ? Theme.ink : Theme.muted; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
                     }
                 }
                 if root.entry.open: Rich {
@@ -2910,7 +2949,8 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         alignment: start;
                         Chip {
-                            text: root.queue.length + " queued " + (root.queue-open ? "⌄" : "⌃");
+                            text: root.queue.length + " queued";
+                            sign: root.queue-open ? Sign.open : Sign.raise;
                             height: 26px;
                             clicked => { root.queue-open = !root.queue-open; }
                         }
@@ -2939,9 +2979,9 @@ export component AppWindow inherits Window {
                                 }
                                 if root.editing-id == item.id: Chip { text: "Save"; primary: true; clicked => { root.queue-save(item.id, root.editing-text); } }
                                 if root.editing-id == item.id: Chip { text: "Cancel"; clicked => { root.editing-id = ""; } }
-                                if root.editing-id != item.id && !item.failed && !item.busy: IconButton { text: "↑"; label: "Send now"; clicked => { root.queue-action("now", item.id); } }
+                                if root.editing-id != item.id && !item.failed && !item.busy: IconButton { sign: Sign.up; label: "Send now"; clicked => { root.queue-action("now", item.id); } }
                                 if root.editing-id != item.id && !item.failed && !item.busy: IconButton {
-                                    text: "✎";
+                                    sign: Sign.pencil;
                                     label: "Edit queued message";
                                     clicked => { root.editing-text = item.text; root.editing-id = item.id; }
                                 }
@@ -2959,7 +2999,8 @@ export component AppWindow inherits Window {
                     if root.reply-label != "": HorizontalLayout {
                         padding-left: 6px;
                         spacing: 6px;
-                        Text { horizontal-stretch: 1; min-width: 0px; text: "↳ " + root.reply-label; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; }
+                        VerticalLayout { alignment: center; Drawn { commands: Sign.reply; } }
+                        Text { horizontal-stretch: 1; min-width: 0px; text: root.reply-label; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; }
                         IconButton { text: "×"; label: "Clear quoted reply"; clicked => { root.clear-reply(); } }
                     }
                     if root.files.length > 0 || root.refs.length > 0: files-strip := Flickable {
@@ -3369,7 +3410,8 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             IconButton {
-                                text: entry.favorite ? "★" : "☆";
+                                sign: Sign.star;
+                                filled: entry.favorite;
                                 label: entry.favorite ? "Remove from favorites" : "Add to favorites";
                                 ink: entry.favorite ? Theme.accent : Theme.muted;
                                 clicked => { root.favorite-model(entry.index); }

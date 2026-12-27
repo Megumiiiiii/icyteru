@@ -282,7 +282,7 @@ pub fn parse(source: &str) -> Vec<Block> {
                 w.blocks.push(Block::Rule);
             }
             Event::TaskListMarker(done) => {
-                w.marker = Some(if done { "✓" } else { "○" }.to_string());
+                w.marker = Some(if done { "x" } else { "o" }.to_string());
             }
             _ => {}
         }
@@ -331,11 +331,16 @@ pub fn bubble(source: &str) -> Option<String> {
             Block::Heading(_, text) => (2, format!("**{text}**")),
             Block::Item { depth, marker, text } => {
                 let mut item = "\u{a0}".repeat(usize::from(depth) * 4);
-                escape(&marker, &mut item);
+                let marker = match marker.as_str() {
+                    "x" => "[x]",
+                    "o" => "[ ]",
+                    other => other,
+                };
+                escape(marker, &mut item);
                 (3, format!("{item} {text}"))
             }
             Block::Quote(text) => {
-                (4, text.split(BREAK).map(|line| format!("│ {line}")).collect::<Vec<_>>().join(BREAK))
+                (4, text.split(BREAK).map(|line| format!("| {line}")).collect::<Vec<_>>().join(BREAK))
             }
             Block::Code { text, .. } | Block::Artifact { text, .. } => {
                 use unicode_width::UnicodeWidthStr;
@@ -355,7 +360,7 @@ pub fn bubble(source: &str) -> Option<String> {
                     true => format!("**{cell}**"),
                     false => cell,
                 });
-                (6, cells.collect::<Vec<_>>().join(" │ "))
+                (6, cells.collect::<Vec<_>>().join(" | "))
             }
             Block::Chart(_, true) => continue,
             Block::Chart(_, false) => return None,
@@ -449,7 +454,7 @@ mod tests {
         assert!(matches!(&blocks[1], Block::Text(t) if t.contains("**dunia** `a<b>`")));
         assert_eq!(blocks[2], Block::Item { depth: 0, marker: "1.".into(), text: "satu".into() });
         assert_eq!(blocks[4], Block::Item { depth: 1, marker: "•".into(), text: "anak".into() });
-        assert_eq!(blocks[5], Block::Item { depth: 0, marker: "✓".into(), text: "beres".into() });
+        assert_eq!(blocks[5], Block::Item { depth: 0, marker: "x".into(), text: "beres".into() });
         assert_eq!(blocks[6], Block::Quote("kutip".into()));
         assert_eq!(blocks[7], Block::Code { lang: "rust".into(), text: "fn main() {}".into() });
         assert_eq!(blocks[8], Block::Rule);
@@ -514,7 +519,7 @@ mod tests {
         };
         assert_eq!(shown("- satu\n- **dua**\n  - anak"), "• satu\n• dua\n    • anak");
         assert_eq!(shown("halo\nbaris *dua*\n\nakhir_x"), "halo\nbaris dua\n\nakhir_x");
-        assert_eq!(shown("coba:\n1. a\n2. b\n\n> kutip"), "coba:\n1. a\n2. b\n\n│ kutip");
+        assert_eq!(shown("coba:\n1. a\n2. b\n\n> kutip"), "coba:\n1. a\n2. b\n\n| kutip");
         assert_eq!(shown("```rust\nif x {\n  y\n}\n```"), "if x {\n  y   \n}     ");
         assert_eq!(bubble("<div>\n  a\n</div>"), None);
     }

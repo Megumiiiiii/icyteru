@@ -99,7 +99,7 @@ fn media_row(file: &Media, own: bool) -> Row {
         label: file.name.as_str().into(),
         flag: file.image,
         depth: own.into(),
-        badge: if media::is_playable(&file.name) { "▶".into() } else { badge(&file.name) },
+        badge: if media::is_playable(&file.name) { "play".into() } else { badge(&file.name) },
         ..row(RowKind::Media)
     }
 }

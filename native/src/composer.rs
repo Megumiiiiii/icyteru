@@ -54,7 +54,7 @@ fn paint_files(window: &AppWindow, files: &[Attachment]) {
             picture.map(|image| slint::Image::from_rgba8(media::pixels(media::cover(image, side, side))));
         FileChip {
             name: file.name.as_str().into(),
-            badge: if media::is_playable(&file.name) { "▶".into() } else { rows::badge(&file.name) },
+            badge: if media::is_playable(&file.name) { "play".into() } else { rows::badge(&file.name) },
             has_picture: picture.is_some(),
             picture: picture.unwrap_or_default(),
         }
@@ -249,7 +249,7 @@ fn paint_models(window: &AppWindow, state: &State) {
         }
     }
     let labels: Vec<SharedString> =
-        ["All providers", "★ Favorites"].iter().chain(providers.iter()).map(|p| (*p).into()).collect();
+        ["All providers", "Favorites"].iter().chain(providers.iter()).map(|p| (*p).into()).collect();
     if window.get_providers().iter().ne(labels.iter().cloned()) {
         window.set_providers(model(labels));
         window.set_provider_index(0);
