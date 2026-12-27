@@ -1132,11 +1132,11 @@ component MessageRow inherits TouchArea {
                 }
             }
         }
-        if root.entry.kind == RowKind.todo: Card {
+        if root.entry.kind == RowKind.todo: Rectangle {
             VerticalLayout {
-                padding: 13px;
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-top: 4px;
+                padding-bottom: 6px;
+                padding-left: 2px;
                 spacing: 10px;
                 for step in root.entry.items: HorizontalLayout {
                     padding-left: step.depth * 27px;

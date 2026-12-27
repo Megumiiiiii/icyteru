@@ -186,6 +186,20 @@ fn strip_context(text: &str) -> &str {
     &text[..end]
 }
 
+/// Claude's calls are announced as `mcp__terminal` but run as `terminal`. A real
+/// MCP tool also names its server: `mcp__server__tool`.
+fn bare(name: &str) -> &str {
+    name.strip_prefix("mcp__").filter(|rest| !rest.contains("__")).unwrap_or(name)
+}
+
+/// Whether a stored row is a steer Hermes has read. Several read at once share a row.
+pub fn is_read_steer(row: &Value, body: &str, sent: f64) -> bool {
+    // The clocks may differ a little.
+    row["role"] == "user"
+        && seconds(first_present(row, &["timestamp", "created_at", "createdAt"])) > sent - 60.0
+        && split_user(&text_of(row)).0.contains(split_user(body).0.as_str())
+}
+
 /// What the user typed, and the files that came with it.
 pub fn split_user(text: &str) -> (String, Vec<Media>) {
     let text = strip_steer(text).replace("<konteks>", "").replace("</konteks>", "");
@@ -534,7 +548,7 @@ impl Transcript {
     }
 
     fn tool_start(&mut self, started: bool, payload: &Value) {
-        let name = first_present(payload, &["name", "tool"]).as_str().unwrap_or("tool").to_string();
+        let name = bare(first_present(payload, &["name", "tool"]).as_str().unwrap_or("tool")).to_string();
         let message = self.assistant();
         let placeholder =
             message.tools.iter().rposition(|t| t.running && t.id.starts_with("gen:") && t.name == name);
@@ -587,7 +601,7 @@ impl Transcript {
 
     fn tool_update(&mut self, done: bool, payload: &Value) {
         let id = first_present(payload, &["tool_id", "id"]).as_str().unwrap_or("").to_string();
-        let name = payload["name"].as_str().unwrap_or("tool").to_string();
+        let name = bare(payload["name"].as_str().unwrap_or("tool")).to_string();
         // A late completion belongs to the bubble that owns the call.
         let owner =
             self.messages.iter().rposition(|m| m.tools.iter().any(|t| !id.is_empty() && t.id == id)).or_else(
@@ -957,6 +971,17 @@ mod tests {
         assert_eq!(text(&t), ["Aku cek dulu.", "Beres."]);
         assert_eq!(tool_summary(&t.messages[1].tools[0]), "ls");
         assert!(!t.messages[1].tools[0].running);
+    }
+
+    #[test]
+    fn an_announced_claude_call_is_the_one_that_runs() {
+        let mut t = Transcript::default();
+        t.apply("tool.generating", &json!({"name": "mcp__terminal"}));
+        t.apply("tool.start", &json!({"tool_id": "x", "name": "terminal"}));
+        t.apply("tool.complete", &json!({"tool_id": "x", "name": "terminal", "result": "ok"}));
+        assert_eq!(t.messages[0].tools.len(), 1);
+        assert!(!t.messages[0].tools[0].running);
+        assert_eq!(bare("mcp__rea__xrefs"), "mcp__rea__xrefs");
     }
 
     #[test]

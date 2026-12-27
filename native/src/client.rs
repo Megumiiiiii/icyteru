@@ -17,7 +17,7 @@ use crate::{
     gateway::{self, Conn, Credentials, LOST, SocketEvent},
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
-    transcript::{Media, Message, Role, STEER, Transcript, is_delegate, now},
+    transcript::{Media, Message, Role, STEER, Transcript, is_delegate, is_read_steer, now},
 };
 
 const PAGE: usize = 120;
@@ -288,6 +288,8 @@ enum Input {
     /// Whether the running turn took the steer with this id.
     Steered(u64, String, Result<bool, String>),
     QueueSteered(String),
+    /// The newest stored rows, to see which steers were read.
+    SteerRows(u64, Vec<Value>),
     Slash(u64, String, Draft, Result<(String, Option<String>), String>),
     Compressed(String, Result<(String, Option<String>), String>),
     CompressExpired(String),
@@ -405,6 +407,8 @@ struct Client {
     polling: bool,
     thoughts: bool,
     steers: Vec<Steer>,
+    /// The chat whose stored rows are being checked for read steers.
+    watching: Option<u64>,
     restores: u64,
     model_pick: Option<ModelPick>,
     /// Prompts waiting in other chats, and those answered since the last poll.
@@ -440,6 +444,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         polling: false,
         thoughts: false,
         steers: vec![],
+        watching: None,
         restores: 0,
         model_pick: None,
         remote: vec![],
@@ -1412,6 +1417,27 @@ impl Client {
         id
     }
 
+    /// The events only hint at when a steer is read; the stored rows know.
+    fn watch_steers(&mut self) {
+        let chat = self.key();
+        if self.watching == Some(self.chat_epoch) || !self.steers.iter().any(|s| s.chat == chat) {
+            return;
+        }
+        let (Some(conn), Some(live)) = (self.conn.clone(), &self.live) else { return };
+        let path = format!(
+            "/api/sessions/{}/messages?limit=30&offset=0&order=latest&tool_preview_chars=64&profile={}",
+            encode(&live.stored),
+            encode(&live.profile)
+        );
+        let epoch = self.chat_epoch;
+        self.watching = Some(epoch);
+        self.spawn(async move {
+            sleep(Duration::from_secs(2)).await;
+            let body = conn.get_json(&path).await.unwrap_or_default();
+            Input::SteerRows(epoch, rows_of(&body, &["messages"]).to_vec())
+        });
+    }
+
     /// Turn waiting steers of the open chat into messages: those that were read, or all.
     fn land_steers(&mut self, all: bool) {
         let chat = self.key();
@@ -1775,13 +1801,11 @@ impl Client {
             .cloned()
             .collect();
         let mut next = Transcript::from_rows(&history.rows);
-        // Steers read while another chat was open; the clocks may differ a little.
+        // Steers read while another chat was open.
         let chat = self.key();
         self.steers.retain(|steer| {
             let body = steer.draft.body();
-            let stored =
-                |m: &Arc<Message>| m.role == Role::User && m.text == body && m.timestamp > steer.sent - 60.0;
-            steer.chat != chat || !next.messages.iter().any(stored)
+            steer.chat != chat || !history.rows.iter().any(|row| is_read_steer(row, &body, steer.sent))
         });
         for message in tail {
             let stored = next
@@ -1789,7 +1813,10 @@ impl Client {
                 .iter()
                 .rev()
                 .take(if message.id.starts_with(STEER) { usize::MAX } else { 3 })
-                .any(|m| m.role == message.role && m.text == message.text);
+                .any(|m| {
+                    let joined = message.id.starts_with(STEER) && m.text.contains(&message.text);
+                    m.role == message.role && (joined || m.text == message.text)
+                });
             if !stored || message.pending {
                 next.messages.push(message);
             }
@@ -1854,6 +1881,7 @@ impl Client {
                         self.ask_thoughts();
                     }
                     self.poll_side(true);
+                    self.watch_steers();
                     self.send_again();
                     let interrupted = |c: &Compress| c.running && c.message == PAUSED;
                     if self.view.compress.as_ref().is_some_and(interrupted)
@@ -1994,6 +2022,7 @@ impl Client {
                     // The calls may have ended before this answer came.
                     if epoch == self.chat_epoch {
                         self.land_steers(false);
+                        self.watch_steers();
                     }
                     return self.touch();
                 }
@@ -2020,7 +2049,23 @@ impl Client {
                 if chat_key(&entry.profile, &entry.session) == self.key() && self.transcript.streaming {
                     self.add_steer(entry.text.as_str().into(), false);
                     self.steers.last_mut().unwrap().accepted = true;
+                    self.watch_steers();
                 }
+            }
+            Input::SteerRows(epoch, rows) => {
+                if self.watching == Some(epoch) {
+                    self.watching = None;
+                }
+                if epoch != self.chat_epoch {
+                    return;
+                }
+                let chat = self.key();
+                for steer in self.steers.iter_mut().filter(|s| s.chat == chat) {
+                    let body = steer.draft.body();
+                    steer.read |= rows.iter().any(|row| is_read_steer(row, &body, steer.sent));
+                }
+                self.land_steers(false);
+                self.watch_steers();
             }
             Input::Slash(epoch, chat, draft, Err(error)) if epoch != self.chat_epoch => {
                 self.give_back_to(chat, draft, &error);

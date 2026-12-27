@@ -405,6 +405,15 @@ async fn a_steer_waits_until_it_is_read() {
     assert!(view.steers.is_empty());
     assert_eq!(texts(&view), ["slow", "", "belok", "Diarahkan: belok"]);
 
+    // The events never say that all calls ended, but the stored rows show it was read.
+    app.send(Command::Send("stuck".into()));
+    app.until("busy with two", |v| v.messages.last().is_some_and(|m| m.tools.len() == 2)).await;
+    app.send(Command::Steer("putar".into()));
+    app.until("waiting for the rows", |v| v.steers == ["putar"]).await;
+    let view = app.until("found in the rows", |v| v.steers.is_empty()).await;
+    assert!(view.streaming && last(&view) == "putar");
+    app.until("done", |v| !v.streaming).await;
+
     // No call ends any more: it becomes the next message.
     app.send(Command::Send("team".into()));
     app.until("calls are over", |v| v.streaming && !v.agents.is_empty()).await;

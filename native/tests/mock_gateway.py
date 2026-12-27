@@ -239,7 +239,11 @@ async def socket(request):
                 rows.append({"role": "tool", "tool_call_id": f"m{step}", "content": json.dumps(result), "timestamp": time.time()})
             await asyncio.sleep(3)
             answer = "Dua subagent lagi jalan.\n\n| Bulan | RAM | CPU |\n|---|---|---|\n| Jan | 120 | 40 |\n| Feb | 80 | 35 |\n| Mar | 38 | 12 |\n\nLihat https://slint.dev/docs?x=1 dan https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-        elif text == "slow":
+        elif text in ("slow", "stuck"):
+            # Claude's calls are announced under another name; a retry can leave one that never runs.
+            await event("tool.generating", {"name": "mcp__terminal"}, session)
+            if text == "stuck":
+                await event("tool.generating", {"name": "read_file"}, session)
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()
             await asyncio.sleep(1.5)
@@ -247,6 +251,8 @@ async def socket(request):
             if word not in ("berhenti", "diganti"):
                 rows.append({"role": "user", "display_kind": "steer", "timestamp": time.time(),
                              "content": f"[OUT-OF-BAND USER MESSAGE x]\n{word}\n[/OUT-OF-BAND USER MESSAGE]"})
+            if text == "stuck":
+                await asyncio.sleep(6)
             answer = "Diarahkan: " + word
         else:
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
