@@ -87,11 +87,11 @@ fn users<'a>(view: &'a View, text: &str) -> usize {
 async fn a_whole_session_works() {
     let Some((_mock, mut app, creds)) = start().await else { return };
 
-    app.send(Command::Connect { creds: creds("wrong"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("wrong"), profile: String::new(), saved: false });
     app.until("refused login", |v| v.phase == Phase::SignedOut && v.notice.contains("refused")).await;
 
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
-    let view = app.until("session list", |v| v.phase == Phase::Ready && v.sessions.len() == 82).await;
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
+    let view = app.until("session list", |v| v.phase == Phase::Ready && v.sessions.len() == 83).await;
     assert_eq!(view.profile, "default");
     assert_eq!(view.profiles[0].label, "Ineffa");
 
@@ -160,7 +160,7 @@ async fn composing_never_loses_or_repeats_a_message() {
     let view = app.until("returned draft", |v| !v.restore.is_empty()).await;
     assert_eq!(view.restore[0].2.text, "terlalu cepat");
 
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready && v.global_reasoning == "medium").await;
 
     // Attachments, in a chat that does not exist yet.
@@ -251,7 +251,7 @@ async fn composing_never_loses_or_repeats_a_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_controls_work() {
     let Some((_mock, mut app, creds)) = start().await else { return };
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready && !v.sessions.is_empty()).await;
     app.send(Command::Open("short".into()));
     app.until("history", |v| v.active == "short" && !v.messages.is_empty() && !v.global_reasoning.is_empty())
@@ -289,7 +289,7 @@ async fn chat_controls_work() {
 #[tokio::test(flavor = "multi_thread")]
 async fn other_chats_and_connections_are_answered() {
     let Some((_mock, mut app, creds)) = start().await else { return };
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready).await;
 
     // A mentioned chat goes out as a reference.
@@ -351,7 +351,7 @@ async fn other_chats_and_connections_are_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn work_beside_the_turn_is_followed() {
     let Some((_mock, mut app, creds)) = start().await else { return };
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready).await;
     app.send(Command::Send(Draft { text: "team".into(), ..Draft::default() }));
     let view = app.until("a subagent", |v| !v.agents.is_empty() && !v.children.is_empty()).await;
@@ -374,7 +374,7 @@ async fn work_beside_the_turn_is_followed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_message_returns_to_its_own_chat() {
     let Some((_mock, mut app, creds)) = start().await else { return };
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready).await;
     app.send(Command::Open("short".into()));
     let view = app.until("a chat", |v| v.active == "short" && !v.loading).await;
@@ -392,7 +392,7 @@ async fn a_failed_message_returns_to_its_own_chat() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_steer_waits_until_it_is_read() {
     let Some((_mock, mut app, creds)) = start().await else { return };
-    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
     app.until("ready", |v| v.phase == Phase::Ready).await;
     let texts = |v: &View| v.messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
 
@@ -430,4 +430,38 @@ async fn a_steer_waits_until_it_is_read() {
     app.send(Command::Stop);
     let view = app.until("returned", |v| !v.restore.is_empty()).await;
     assert!(view.steers.is_empty() && view.restore[0].2.text == "batal");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_are_listed_pinned_renamed_and_read() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: true });
+    let view = app.until("the list", |v| !v.sessions.is_empty()).await;
+    let has = |v: &View, id: &str| v.sessions.iter().any(|s| s.id == id);
+    // Found through the route that leaves scheduled runs out.
+    assert!(has(&view, "tua") && !has(&view, "jadwal"));
+
+    app.send(Command::Pin("tua".into(), true));
+    app.until("on top", |v| v.sessions[0].id == "tua").await;
+    app.send(Command::Rename("tua".into(), "Nama baru".into()));
+    app.send(Command::Rename("x3".into(), "sibuk".into()));
+    let view = app.until("refused", |v| v.notice.contains("busy")).await;
+    assert_eq!(view.sessions[0].title, "Nama baru");
+    app.until("the old name", |v| v.sessions.iter().any(|s| s.title == "Sesi lama 3")).await;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.send(Command::ReadWhole("long".into(), Box::new(move |rows| drop(tx.send(rows)))));
+    assert_eq!(rx.await.unwrap().unwrap().len(), 600);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_login_keeps_trying_but_not_when_refused() {
+    let Some((mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("salah"), profile: String::new(), saved: true });
+    app.until("refused", |v| v.phase == Phase::SignedOut && !v.notice.is_empty()).await;
+    drop(mock);
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: true });
+    app.until("trying again", |v| v.phase == Phase::Connecting && v.saved && !v.notice.is_empty()).await;
+    app.send(Command::Disconnect);
+    app.until("given up", |v| v.phase == Phase::SignedOut).await;
 }

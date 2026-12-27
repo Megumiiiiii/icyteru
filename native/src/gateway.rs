@@ -294,7 +294,15 @@ impl Conn {
     }
 
     pub async fn post_json(&self, path: &str, body: &Value) -> Result<Value, String> {
-        let send = || self.request(Method::POST, path).json(body).send();
+        self.send_json(Method::POST, path, body).await
+    }
+
+    pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.send_json(Method::PATCH, path, body).await
+    }
+
+    async fn send_json(&self, method: Method, path: &str, body: &Value) -> Result<Value, String> {
+        let send = || self.request(method.clone(), path).json(body).send();
         let mut response = send().await.map_err(network_error)?;
         if response.status() == StatusCode::UNAUTHORIZED && !self.creds.password.is_empty() {
             let cookie = password_login(&self.http, &self.base, &self.provider, &self.creds).await?;
@@ -306,8 +314,11 @@ impl Conn {
         if status.is_success() {
             return Ok(answer);
         }
-        let detail = answer["detail"].as_str().map(str::to_string);
-        Err(detail.unwrap_or_else(|| format!("Hermes returned {}.", status.as_u16())))
+        Err(match &answer["detail"] {
+            Value::String(detail) => detail.clone(),
+            Value::Null => format!("Hermes returned {}.", status.as_u16()),
+            detail => detail.to_string(),
+        })
     }
 
     /// A file on the Hermes host, through the same route as the main app.

@@ -41,6 +41,8 @@ CLARIFIES = []
 CARD = {}
 # Work beside the turn: background commands and running subagents.
 REPLIES = {}
+TITLES = {}
+PINS = set()
 PROCESSES = []
 AGENTS = []
 INVENTORY = {"asked": 0}
@@ -121,6 +123,34 @@ async def ticket(request):
     value = f"t{time.time_ns()}"
     TICKETS.add(value)
     return web.json_response({"ticket": value})
+
+
+async def older(request):
+    assert "cron" in request.query["exclude_sources"].split(",")
+    if request.query["profile"] != "default":
+        return web.json_response({"sessions": []})
+    row = {"id": "tua", "title": "Obrolan paling tua", "source": "discord", "last_active": 1, "message_count": 3}
+    row.update(title=TITLES.get("tua", row["title"]), pinned="tua" in PINS)
+    return web.json_response({"sessions": [row] if request.query["offset"] == "0" else []})
+
+
+async def revision(request):
+    return web.json_response({"exists": True, "runtime_revision": 4, "runtime_generation": 3})
+
+
+async def rename(request):
+    body = await request.json()
+    assert (body["expected_revision"], body["expected_generation"]) == (4, 3) and body["request_id"]
+    if body["title"] == "sibuk":
+        return web.json_response({"detail": "session_busy"}, status=409)
+    TITLES[request.match_info["id"]] = body["title"]
+    return web.json_response({"ok": True})
+
+
+async def pin(request):
+    body = await request.json()
+    (PINS.add if body["pinned"] else PINS.discard)(body["session_id"])
+    return web.json_response({"ok": True})
 
 
 async def messages(request):
@@ -297,6 +327,9 @@ async def socket(request):
             rows = [{"id": key, "title": f"Obrolan {key}", "source": "gui", "model": "opencode/deepseek-v4.1-flash",
                      "last_active": 100, "message_count": len(value)} for key, value in STORE.items()]
             rows += [{"id": f"x{n}", "title": f"Sesi lama {n}", "source": "telegram", "last_active": 90 - n, "message_count": 2} for n in range(80)]
+            rows.append({"id": "jadwal", "title": "Laporan pagi", "source": "cron", "last_active": 200, "message_count": 5})
+            for row in rows:
+                row.update(title=TITLES.get(row["id"], row["title"]), pinned=row["id"] in PINS)
             result = {"sessions": rows if params.get("profile") == "default" else []}
         elif method == "session.create":
             key = f"new{len(STORE)}"
@@ -485,6 +518,10 @@ app.router.add_get("/api/status", status)
 app.router.add_post("/auth/password-login", login)
 app.router.add_post("/api/auth/ws-ticket", ticket)
 app.router.add_get("/api/sessions/{id}/messages", messages)
+app.router.add_get("/api/sessions", older)
+app.router.add_get("/api/sessions/{id}/mutation-snapshot", revision)
+app.router.add_patch("/api/sessions/{id}", rename)
+app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
 app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)
 app.router.add_get("/api/plugins/icyteru-push/media", media)

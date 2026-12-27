@@ -243,7 +243,7 @@ pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: 
 }
 
 /// Ask where to save a file; downloads go to the Downloads folder by default.
-fn pick_target(name: &str) -> Option<std::path::PathBuf> {
+pub fn pick_target(name: &str) -> Option<std::path::PathBuf> {
     let dialog = rfd::FileDialog::new().set_file_name(name);
     let dialog = match dirs::download_dir() {
         Some(folder) => dialog.set_directory(folder),
@@ -252,14 +252,14 @@ fn pick_target(name: &str) -> Option<std::path::PathBuf> {
     dialog.save_file()
 }
 
-fn saved_note(target: &Path, saved: Result<(), String>) -> String {
+pub fn saved_note(target: &Path, saved: Result<(), String>) -> String {
     match saved {
         Ok(()) => format!("Saved to {}", target.display()),
         Err(error) => format!("Could not save that file: {error}"),
     }
 }
 
-fn notify(window: &slint::Weak<AppWindow>, text: String) {
+pub fn notify(window: &slint::Weak<AppWindow>, text: String) {
     let _ = window.upgrade_in_event_loop(move |window| window.set_notice(text.into()));
 }
 

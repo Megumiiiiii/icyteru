@@ -37,6 +37,7 @@ pub enum Phase {
 pub struct Session {
     pub id: String,
     pub title: String,
+    pub preview: String,
     pub source: String,
     pub model: String,
     pub updated: f64,
@@ -154,6 +155,8 @@ pub struct Compress {
 #[derive(Clone, Default)]
 pub struct View {
     pub phase: Phase,
+    /// Signing in with a saved login, so nobody has to type anything.
+    pub saved: bool,
     pub notice: String,
     pub version: String,
     pub profiles: Arc<Vec<Profile>>,
@@ -216,9 +219,14 @@ pub enum Command {
     Connect {
         creds: Credentials,
         profile: String,
+        saved: bool,
     },
     Disconnect,
     SelectProfile(String),
+    Pin(String, bool),
+    Rename(String, String),
+    /// Every stored row of a chat, for a file.
+    ReadWhole(String, Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>),
     Open(String),
     NewChat,
     Send(Draft),
@@ -288,6 +296,8 @@ enum Input {
     /// Whether the running turn took the steer with this id.
     Steered(u64, String, Result<bool, String>),
     QueueSteered(String),
+    /// A pin or a name was stored, or not.
+    SessionSaved(Result<(), String>),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
     Slash(u64, String, Draft, Result<(String, Option<String>), String>),
@@ -521,27 +531,25 @@ fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
+const NOT_CHATS: [&str; 3] = ["cron", "oneshot", "subagent"];
+
 pub fn sessions_from(payload: &Value) -> Vec<Session> {
-    let clean = |value: &Value| {
+    let clean = |value: &Value, most: usize| {
         let text = value.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-        text.chars().take(80).collect::<String>()
+        text.chars().take(most).collect::<String>()
     };
     rows_of(payload, &["sessions", "rows", "data"])
         .iter()
         .filter_map(|row| {
             let id = row["session_id"].as_str().or_else(|| row["id"].as_str()).filter(|id| !id.is_empty())?;
-            let count = ["message_count", "messages_count", "num_messages"]
-                .iter()
-                .find_map(|k| row[*k].as_i64())
-                .unwrap_or(0);
             let source = string(row, "source");
-            // A scheduled run that stored nothing is only noise.
-            if source == "cron" && count == 0 {
+            // Scheduled runs and one-shot jobs are not conversations.
+            if NOT_CHATS.contains(&source.as_str()) {
                 return None;
             }
             let title = [&row["title"], &row["preview"]]
                 .into_iter()
-                .map(clean)
+                .map(|text| clean(text, 80))
                 .find(|t| !t.is_empty())
                 .unwrap_or_else(|| "New chat".into());
             let updated =
@@ -549,6 +557,7 @@ pub fn sessions_from(payload: &Value) -> Vec<Session> {
             Some(Session {
                 id: id.to_string(),
                 title,
+                preview: clean(&row["preview"], 200),
                 source,
                 model: string(row, "model"),
                 updated: updated.unwrap_or(0.0),
@@ -624,16 +633,76 @@ async fn establish(
     Ok(Connected { conn, version, profiles, create_keys })
 }
 
+/// The socket lists at most 200 rows, most of which may be scheduled runs. This
+/// route can leave those out, so chats further back are found as well.
+async fn stored_chats(conn: &Conn, profile: &str) -> Vec<Vec<Session>> {
+    const LIMIT: usize = 100;
+    let mut pages = Vec::new();
+    for page in 0..10 {
+        let path = format!(
+            "/api/sessions?limit={LIMIT}&offset={}&order=recent&exclude_sources={}&profile={}",
+            page * LIMIT,
+            NOT_CHATS.join(","),
+            encode(profile)
+        );
+        let Ok(body) = conn.get_json(&path).await else { break };
+        pages.push(sessions_from(&body));
+        if rows_of(&body, &["sessions"]).len() < LIMIT {
+            break;
+        }
+    }
+    pages
+}
+
+async fn rename_session(conn: &Conn, id: &str, profile: &str, title: &str) -> Result<(), String> {
+    let path = format!("/api/sessions/{}", encode(id));
+    let state = conn.get_json(&format!("{path}/mutation-snapshot?profile={}", encode(profile))).await?;
+    if state["exists"] == false {
+        return Err("That chat no longer exists.".into());
+    }
+    let body = json!({
+        "title": title,
+        "profile": profile,
+        "request_id": format!("icy-rename-{}", uuid::Uuid::new_v4()),
+        "expected_revision": state["runtime_revision"],
+        "expected_generation": state["runtime_generation"],
+    });
+    conn.patch_json(&path, &body).await.map(drop).map_err(|error| {
+        let has = |words: &[&str]| words.iter().any(|word| error.contains(word));
+        if has(&["session_busy"]) {
+            "That chat is busy. Try again when its turn has ended.".into()
+        } else if has(&["revision_conflict", "stale_revision", "stale_generation"]) {
+            "That chat changed in the meantime. Try again.".into()
+        } else {
+            error
+        }
+    })
+}
+
+/// Every stored row of a chat, oldest first.
+async fn whole_history(conn: &Conn, id: &str, profile: &str) -> Result<Vec<Value>, String> {
+    let mut page = history_page(conn, id, profile, "", 0).await?;
+    let mut pages = vec![std::mem::take(&mut page.rows)];
+    while page.has_more && !page.cursor.is_empty() && pages.len() < 500 {
+        page = history_page(conn, id, profile, &page.cursor, 0).await?;
+        pages.push(std::mem::take(&mut page.rows));
+    }
+    Ok(pages.into_iter().rev().flatten().collect())
+}
+
 async fn list_sessions(conn: Arc<Conn>, profile: String) -> Result<Vec<Session>, String> {
     // The stored picker omits chats that are still live, so both pages are needed.
-    let (stored, live) = tokio::join!(
+    let (older, stored, live) = tokio::join!(
+        stored_chats(&conn, &profile),
         conn.rpc(
             "session.list",
             json!({ "scope": "stored", "limit": 200, "picker": true, "profile": profile })
         ),
         conn.rpc("session.list", json!({ "limit": 200, "picker": true, "profile": profile })),
     );
-    let mut pages = Vec::new();
+    // Later pages win: only the live one knows what is running.
+    let mut pages = older;
+    let known = pages.len();
     let mut failure = String::new();
     for page in [stored, live] {
         match page {
@@ -641,7 +710,7 @@ async fn list_sessions(conn: Arc<Conn>, profile: String) -> Result<Vec<Session>,
             Err(error) => failure = error,
         }
     }
-    if pages.is_empty() {
+    if pages.len() == known {
         let plain = conn.rpc("session.list", json!({ "limit": 200 })).await.map_err(|_| failure)?;
         pages.push(sessions_from(&plain));
     }
@@ -909,9 +978,9 @@ impl Client {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Connect { creds, profile } => {
+            Command::Connect { creds, profile, saved } => {
                 self.reset();
-                self.view = View { phase: Phase::Connecting, profile, ..View::default() };
+                self.view = View { phase: Phase::Connecting, profile, saved, ..View::default() };
                 self.creds = Some(creds);
                 self.retries = 0;
                 self.connect(Duration::ZERO);
@@ -952,6 +1021,36 @@ impl Client {
                 if self.live.as_ref().is_none_or(|l| l.stored != id) {
                     self.open(id, false);
                 }
+            }
+            Command::Pin(id, pinned) => {
+                let Some(conn) = self.conn.clone() else { return };
+                let mut rows = self.view.sessions.to_vec();
+                rows.iter_mut().filter(|s| s.id == id).for_each(|s| s.pinned = pinned);
+                self.view.sessions = Arc::new(merge_sessions(vec![rows]));
+                self.spawn(async move {
+                    let body = json!({ "session_id": id, "pinned": pinned });
+                    let result = conn.post_json("/api/plugins/icyteru-push/session-pin", &body).await;
+                    Input::SessionSaved(
+                        result.map(drop).map_err(|e| format!("Could not change the pin: {e}")),
+                    )
+                });
+            }
+            Command::Rename(id, title) => {
+                let Some(conn) = self.conn.clone() else { return };
+                for row in Arc::make_mut(&mut self.view.sessions).iter_mut().filter(|s| s.id == id) {
+                    row.title = title.clone();
+                }
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let result = rename_session(&conn, &id, &profile, &title).await;
+                    Input::SessionSaved(result.map_err(|e| format!("Could not rename: {e}")))
+                });
+            }
+            Command::ReadWhole(id, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                let profile = self.view.profile.clone();
+                tokio::spawn(async move { done(whole_history(&conn, &id, &profile).await) });
+                return;
             }
             Command::NewChat => {
                 self.new_chat();
@@ -1026,7 +1125,9 @@ impl Client {
 
     fn retry(&mut self, reason: String) {
         const DELAYS: [u64; 6] = [1, 2, 5, 10, 20, 30];
-        self.view.phase = Phase::Reconnecting;
+        // Before the first sign-in there is no chat to show meanwhile.
+        let first = self.view.profiles.is_empty();
+        self.view.phase = if first { Phase::Connecting } else { Phase::Reconnecting };
         self.view.notice = reason;
         self.connect(Duration::from_secs(DELAYS[self.retries.min(DELAYS.len() - 1)]));
         self.retries += 1;
@@ -2052,6 +2153,13 @@ impl Client {
                     self.watch_steers();
                 }
             }
+            Input::SessionSaved(result) => {
+                if let Err(error) = result {
+                    self.view.notice = error;
+                }
+                // Shows the stored state again when it was refused.
+                self.refresh_sessions();
+            }
             Input::SteerRows(epoch, rows) => {
                 if self.watching == Some(epoch) {
                     self.watching = None;
@@ -2305,10 +2413,12 @@ impl Client {
             Ok(ready) => ready,
             Err(error) => {
                 let refused = ["refused that", "needs a username", "gateway URL", "does not offer"];
-                if self.view.phase == Phase::Reconnecting && !refused.iter().any(|r| error.contains(r)) {
+                let again = self.view.phase == Phase::Reconnecting || self.view.saved;
+                if again && !refused.iter().any(|r| error.contains(r)) {
                     self.retry(error);
                 } else {
                     self.view.phase = Phase::SignedOut;
+                    self.view.saved = false;
                     self.view.notice = error;
                 }
                 return;

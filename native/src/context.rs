@@ -10,8 +10,9 @@ use tokio::sync::mpsc;
 use crate::{
     app::Shared,
     client::Command,
-    code, composer, platform,
+    code, platform,
     select::Selection,
+    sessions,
     ui::{AppWindow, MenuItem, Pointer},
 };
 
@@ -90,7 +91,8 @@ pub fn wire(
                 }
                 Some("media") => show(&window, &[("open", "Open"), ("save", "Save as…")]),
                 Some("session") => {
-                    show(&window, &[("open", "Open chat"), ("mention", "Mention in this chat")])
+                    let id = ask.target.as_ref().map_or("", |(_, id)| id.as_str());
+                    show(&window, &sessions::menu(&rows.borrow(), id));
                 }
                 _ if window.get_over_composer() => {
                     let items = [
@@ -121,8 +123,7 @@ pub fn wire(
                     window.invoke_save_media(id.into(), name);
                 }
             }
-            ("session", "open") => drop(tx.send(Command::Open(id))),
-            ("session", _) => composer::mention(&window, &state, &id),
+            ("session", action) => sessions::pick(&window, &state, &tx, action, id),
             (_, action) => {
                 let whole = |id: &str| {
                     let state = state.borrow();

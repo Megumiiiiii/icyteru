@@ -31,6 +31,10 @@ pub struct Settings {
     pub thoughts: bool,
     /// Cards for the pages a reply points to.
     pub links: bool,
+    /// Split the chat list by where the chats come from.
+    pub grouped: bool,
+    /// Groups of the chat list that are closed.
+    pub folded: Vec<String>,
     /// Of the audio and video player, 0 to 1.
     pub volume: f32,
 }
@@ -48,6 +52,8 @@ impl Default for Settings {
             window: None,
             thoughts: true,
             links: true,
+            grouped: false,
+            folded: vec![],
             volume: 1.0,
         }
     }

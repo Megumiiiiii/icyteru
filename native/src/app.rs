@@ -14,13 +14,14 @@ use tokio::sync::mpsc;
 
 use crate::{
     agents,
-    client::{self, Command, Phase, Profile, Prompt, PromptKind, Session, View},
+    client::{self, Command, Phase, Profile, Prompt, PromptKind, View},
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
     inspector, media, platform,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
+    sessions,
     settings::{self, Settings},
     transcript::{self, tool_family},
     ui::{AppWindow, Choice, RowItem, SessionItem, Theme},
@@ -40,7 +41,7 @@ pub struct State {
     notice_timer: slint::Timer,
     pub rows: Rows,
     selection: Option<Selection>,
-    sessions: Rc<VecModel<SessionItem>>,
+    pub sessions: Rc<VecModel<SessionItem>>,
     pub view: View,
     prompt: Option<Arc<Prompt>>,
     answers: Vec<String>,
@@ -136,13 +137,14 @@ pub fn run() -> Result<(), String> {
         }
     });
 
-    let _ = commands.send(Command::ShowThoughts(state.borrow().settings.thoughts));
     if let Some(creds) = settings::load_credentials() {
         window.set_url(creds.url.as_str().into());
         window.set_username(creds.username.as_str().into());
         let profile = state.borrow().settings.profile.clone();
-        let _ = commands.send(Command::Connect { creds, profile });
+        window.set_waiting(true);
+        let _ = commands.send(Command::Connect { creds, profile, saved: true });
     }
+    let _ = commands.send(Command::ShowThoughts(state.borrow().settings.thoughts));
     let result = window.run().map_err(|e| e.to_string());
     state.borrow_mut().player = None;
     state.borrow_mut().commands = None;
@@ -317,7 +319,7 @@ fn wire(
         if !window.get_remember() {
             settings::clear_credentials();
         }
-        let _ = tx.send(Command::Connect { creds, profile: state.settings.profile.clone() });
+        let _ = tx.send(Command::Connect { creds, profile: state.settings.profile.clone(), saved: false });
     });
 
     let tx = commands.clone();
@@ -325,6 +327,8 @@ fn wire(
         settings::clear_credentials();
         let _ = tx.send(Command::Disconnect);
     });
+
+    window.on_cancel_connect(simple(|| Command::Disconnect));
 
     let weak = window.as_weak();
     window.on_clear_notice({
@@ -349,9 +353,6 @@ fn wire(
         let _ = tx.send(Command::Open(id.into()));
     });
 
-    let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_search_changed(move || paint_sessions(&weak.unwrap(), &shared.borrow()));
-
     let (shared, selecting) = (state.clone(), selection.clone());
     window.on_toggle_row(move |key, open| {
         // Rows move, and the selection counts them.
@@ -360,6 +361,7 @@ fn wire(
     });
 
     composer::wire(window, state, commands);
+    sessions::wire(window, state, commands);
     media::wire(window, state, commands);
     connection::wire(window, state, commands);
     context::wire(window, state, commands, selection);
@@ -496,6 +498,10 @@ fn wire(
             let _ = tx.send(Command::ShowThoughts(state.settings.thoughts));
         }
         state.settings.links = window.get_show_links();
+        if state.settings.grouped != window.get_group_chats() {
+            state.settings.grouped = window.get_group_chats();
+            sessions::paint(&window, &state);
+        }
         let (thoughts, links) = (state.settings.thoughts, state.settings.links);
         state.rows.show(thoughts, links);
         if let Err(error) = state.settings.save() {
@@ -559,6 +565,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
 
     window.set_signed_in(matches!(view.phase, Phase::Ready | Phase::Reconnecting));
     window.set_busy(view.phase == Phase::Connecting);
+    window.set_waiting(view.phase == Phase::Connecting && view.saved);
     window.set_online(view.phase == Phase::Ready);
     if view.notice != previous.notice {
         window.set_notice(view.notice.as_str().into());
@@ -592,7 +599,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         window.set_profile_index(index as i32);
     }
     if !Arc::ptr_eq(&view.sessions, &previous.sessions) || view.active != previous.active {
-        paint_sessions(window, &state);
+        sessions::paint(window, &state);
     }
 
     state.turn_started = started;
@@ -690,40 +697,6 @@ fn status_line(view: &View, started: Option<Instant>) -> String {
     };
     let seconds = started.map(|at| at.elapsed().as_secs()).unwrap_or(0);
     format!("{doing}… {seconds}s")
-}
-
-fn session_item(session: &Session, active: &str) -> SessionItem {
-    let model = session.model.rsplit('/').next().unwrap_or("");
-    let detail =
-        [session.source.as_str(), model].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
-    SessionItem {
-        id: session.id.as_str().into(),
-        title: session.title.as_str().into(),
-        detail: detail.into(),
-        active: session.id == active,
-        running: session.running,
-        pinned: session.pinned,
-    }
-}
-
-fn paint_sessions(window: &AppWindow, state: &State) {
-    let needle = window.get_search().trim().to_lowercase();
-    let next: Vec<SessionItem> = state
-        .view
-        .sessions
-        .iter()
-        .filter(|s| needle.is_empty() || s.title.to_lowercase().contains(&needle))
-        .map(|s| session_item(s, &state.view.active))
-        .collect();
-    if state.sessions.row_count() == next.len() {
-        for (index, item) in next.into_iter().enumerate() {
-            if state.sessions.row_data(index).as_ref() != Some(&item) {
-                state.sessions.set_row_data(index, item);
-            }
-        }
-    } else {
-        state.sessions.set_vec(next);
-    }
 }
 
 fn paint_prompt(window: &AppWindow, state: &State) {
