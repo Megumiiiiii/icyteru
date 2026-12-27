@@ -2053,6 +2053,12 @@ export component AppWindow inherits Window {
     in property <bool> on-windows;
     in-out property <bool> stay;
     in-out property <bool> autostart;
+    in-out property <bool> crashed;
+    in-out property <bool> report-open;
+    in property <string> report-text;
+    callback open-report;
+    callback send-report(string);
+    callback show-log;
     // The marker to take away as a list ends: where it starts, or -1.
     callback break-line(string, int) -> int;
     in-out property <bool> toasts-on;
@@ -2166,7 +2172,7 @@ export component AppWindow inherits Window {
     in property <length> context-x;
     in property <length> context-y;
     in-out property <[MenuItem]> context-items;
-    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
+    out property <bool> over-composer: root.signed-in && !root.settings-open && !root.report-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
         && root.context-y > composer-area.absolute-position.y && root.context-x > root.sidebar-width;
 
     out property <length> chat-top: transcript.absolute-position.y;
@@ -2644,6 +2650,41 @@ export component AppWindow inherits Window {
                         Text { text: "Ready whenever you are."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
                     }
                     if root.loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 14px; }
+                    // Where the chat is, and a handle to move through it.
+                    thumb := Rectangle {
+                        private property <length> room: parent.height - 8px - self.height;
+                        private property <length> hidden-part: transcript.content-height - transcript.visible-height;
+                        // Where the pointer took hold of it. The length of a long chat is an estimate that
+                        // changes on the way, so while held it stays with the pointer.
+                        private property <length> held-y;
+                        visible: hidden-part > 2px && root.rows.length > 0;
+                        x: parent.width - self.width - 3px;
+                        y: 4px + (hold.pressed ? self.held-y : self.room * clamp(-transcript.content-y / max(1px, self.hidden-part), 0, 1));
+                        width: hold.has-hover || hold.pressed ? 9px : 6px;
+                        height: clamp(parent.height * (transcript.visible-height / max(1px, transcript.content-height)), 36px, max(36px, parent.height - 8px));
+                        border-radius: self.width / 2;
+                        background: Theme.muted.with-alpha(hold.pressed ? 0.95 : hold.has-hover ? 0.8 : 0.55);
+                        animate width, background { duration: 120ms; }
+                        hold := TouchArea {
+                            // Easier to catch than it looks.
+                            x: parent.width - self.width + 3px;
+                            width: 18px;
+                            pointer-event(event) => {
+                                if event.button != PointerEventButton.left { return; }
+                                if event.kind == PointerEventKind.down {
+                                    thumb.held-y = thumb.room * clamp(-transcript.content-y / max(1px, thumb.hidden-part), 0, 1);
+                                    settle.running = false;
+                                    root.follow = false;
+                                } else if root.below < 24px {
+                                    root.resume();
+                                }
+                            }
+                            moved => {
+                                thumb.held-y = clamp(thumb.held-y + self.mouse-y - self.pressed-y, 0px, max(0px, thumb.room));
+                                transcript.content-y = -thumb.hidden-part * (thumb.held-y / max(1px, thumb.room));
+                            }
+                        }
+                    }
                     if !root.follow && root.rows.length > 0 && root.below > 40px: JumpButton {
                         x: (parent.width - self.width) / 2;
                         y: parent.height - self.height - 12px;
@@ -3573,6 +3614,7 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             Chip { text: "Test notification"; clicked => { root.settings-open = false; root.test-notice(); } }
                             Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
+                            Chip { text: "Report a problem"; clicked => { root.settings-open = false; root.open-report(); } }
                         }
                         if root.on-windows: Rectangle { height: 1px; background: Theme.line; }
                         if root.on-windows: Heading { text: "Windows"; }
@@ -3604,6 +3646,85 @@ export component AppWindow inherits Window {
                     Chip { text: "Sign out"; clicked => { root.settings-open = false; root.disconnect(); } }
                     Rectangle { horizontal-stretch: 1; }
                     Chip { text: "Done"; primary: true; clicked => { root.settings-open = false; } }
+                }
+            }
+        }
+    }
+
+    if root.crashed && root.signed-in: Rectangle {
+        x: root.sidebar-width + (root.width - root.sidebar-width - self.width) / 2;
+        y: 62px;
+        width: min(470px, root.width - root.sidebar-width - 32px);
+        height: 48px;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000044;
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 9px;
+            spacing: 8px;
+            Text { horizontal-stretch: 1; min-width: 0px; text: "Icyteru Native crashed last time."; color: Theme.ink; font-size: 13.5px; overflow: elide; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Chip { text: "Not now"; quiet: true; clicked => { root.crashed = false; } } }
+            VerticalLayout { alignment: center; Chip { text: "Report"; primary: true; clicked => { root.open-report(); } } }
+        }
+    }
+
+    if root.report-open: Rectangle {
+        background: #00000059;
+        TouchArea { clicked => { root.report-open = false; } }
+        init => { words.focus(); }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.report-open = false; return accept; }
+                return reject;
+            }
+        }
+        Rectangle {
+            width: min(680px, parent.width - 40px);
+            height: min(560px, parent.height - 40px);
+            background: Theme.solid;
+            border-radius: 20px;
+            border-width: 1px;
+            border-color: Theme.line;
+            TouchArea { }
+            VerticalLayout {
+                padding: 22px;
+                spacing: 11px;
+                Text { text: "Report a problem"; color: Theme.ink; font-size: 19px; font-weight: 700; }
+                Text { text: "Starts a new chat with " + root.assistant + " on the Hermes you are connected to. Nothing is sent anywhere else."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                words := Field {
+                    placeholder: "What happened? (optional)";
+                    accepted => { if root.online { root.send-report(self.text); } }
+                }
+                Text { text: "This goes along:"; color: Theme.muted; font-size: 12.5px; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.bg.with-alpha(0.4);
+                    border-radius: 11px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    clip: true;
+                    ScrollView {
+                        x: 12px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height - 16px;
+                        horizontal-scrollbar-policy: always-off;
+                        content-width: self.width - 14px;
+                        content-height: report-body.preferred-height;
+                        report-body := Text { width: parent.width - 14px; text: root.report-text; color: Theme.ink; font-family: Theme.mono; font-size: 11.5px; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Open log folder"; quiet: true; clicked => { root.show-log(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Chip { text: "Cancel"; clicked => { root.report-open = false; } }
+                    Chip { text: root.online ? "Send" : "Not connected"; primary: true; enabled: root.online; clicked => { root.send-report(words.text); } }
                 }
             }
         }

@@ -106,6 +106,11 @@ impl Default for Settings {
     }
 }
 
+/// Whether this is an automated run with a home of its own.
+pub fn is_isolated() -> bool {
+    std::env::var_os(HOME).is_some()
+}
+
 pub fn home() -> Option<PathBuf> {
     std::env::var_os(HOME).map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))
 }

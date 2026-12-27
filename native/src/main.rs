@@ -4,6 +4,7 @@ fn main() {
     if let Err(error) = icyteru_native::app::run() {
         // There is no console on Windows, so a startup failure needs a window.
         eprintln!("{error}");
+        icyteru_native::report::note("start", &error);
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("Icyteru Native")

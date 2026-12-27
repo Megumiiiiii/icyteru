@@ -1571,6 +1571,7 @@ impl Client {
         // Before the first sign-in there is no chat to show meanwhile.
         let first = self.view.profiles.is_empty();
         self.view.phase = if first { Phase::Connecting } else { Phase::Reconnecting };
+        crate::report::note("connection", &reason);
         self.view.notice = reason;
         self.connect(Duration::from_secs(DELAYS[self.retries.min(DELAYS.len() - 1)]));
         self.retries += 1;
@@ -3087,6 +3088,7 @@ impl Client {
         self.view.phase = Phase::Ready;
         self.view.notice.clear();
         self.view.version = ready.version;
+        crate::report::note("connection", &format!("ready, Hermes {}", self.view.version));
         let away = self.lost_at.take().map(|at| at.elapsed().as_secs());
         if std::mem::take(&mut self.restarted) {
             let detail =

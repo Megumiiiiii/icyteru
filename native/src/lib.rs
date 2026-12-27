@@ -19,6 +19,7 @@ pub mod ops;
 pub mod platform;
 pub mod player;
 pub mod registry;
+pub mod report;
 pub mod rows;
 pub mod scene;
 pub mod select;

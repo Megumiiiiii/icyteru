@@ -40,6 +40,7 @@ impl std::fmt::Debug for Credentials {
 
 /// The socket died before the answer came; the call may still have run.
 pub const LOST: &str = "The chat connection closed.";
+const UNCONNECTED: &str = "Not connected to Hermes.";
 
 #[derive(Debug)]
 pub enum SocketEvent {
@@ -150,6 +151,12 @@ pub async fn picture(url: &str) -> Result<Vec<u8>, String> {
     }
     let bytes = response.bytes().await.map_err(network_error)?;
     if bytes.len() > LIMIT { Err("That picture is too large.".into()) } else { Ok(bytes.to_vec()) }
+}
+
+/// The query stays out: it can hold names and paths.
+fn note_answer(method: &Method, path: &str, status: StatusCode, detail: &str) {
+    let route = path.split('?').next().unwrap_or("");
+    crate::report::note("request", &format!("{method} {route}: {} {detail}", status.as_u16()));
 }
 
 impl Conn {
@@ -283,6 +290,10 @@ impl Conn {
             response = self.request(Method::GET, path).send().await.map_err(network_error)?;
         }
         if !response.status().is_success() {
+            // Looking whether something exists is no failure.
+            if response.status() != StatusCode::NOT_FOUND {
+                note_answer(&Method::GET, path, response.status(), "");
+            }
             return Err(format!("Hermes returned {}.", response.status().as_u16()));
         }
         Ok(response)
@@ -314,6 +325,7 @@ impl Conn {
         if status.is_success() {
             return Ok(answer);
         }
+        note_answer(&method, path, status, &answer["detail"].to_string());
         Err(match &answer["detail"] {
             Value::String(detail) => detail.clone(),
             Value::Null => format!("Hermes returned {}.", status.as_u16()),
@@ -333,13 +345,25 @@ impl Conn {
     }
 
     pub async fn rpc_within(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
+        let result = self.call(method, params, limit).await;
+        // A lost connection is noted once, not for everything that waited on it.
+        if let Err(error) = &result
+            && error != LOST
+            && error != UNCONNECTED
+        {
+            crate::report::note("request", &format!("{method}: {error}"));
+        }
+        result
+    }
+
+    async fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
         let id = format!("n{}", self.next.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id.clone(), tx);
         let frame = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if self.out.send(Message::Text(frame.to_string().into())).is_err() {
             self.pending.lock().unwrap().remove(&id);
-            return Err("Not connected to Hermes.".into());
+            return Err(UNCONNECTED.into());
         }
         match tokio::time::timeout(limit, rx).await {
             Ok(Ok(result)) => result,

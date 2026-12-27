@@ -130,8 +130,14 @@ pub fn wire(window: &AppWindow, runtime: &tokio::runtime::Handle) {
                 });
                 match started {
                     // The installer needs the program file free.
-                    Ok(_) => drop(slint::quit_event_loop()),
-                    Err(error) => show(format!("The update failed: {error}"), None, false),
+                    Ok(_) => {
+                        crate::report::note("quit", "for an update");
+                        let _ = slint::quit_event_loop();
+                    }
+                    Err(error) => {
+                        crate::report::note("update", &error);
+                        show(format!("The update failed: {error}"), None, false);
+                    }
                 }
                 continue;
             }

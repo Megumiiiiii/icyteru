@@ -55,6 +55,58 @@ fn this_app() -> Result<String, String> {
     std::env::current_exe().map(|path| format!("\"{}\"", path.display())).map_err(|error| error.to_string())
 }
 
+/// Such as "Windows 26200.1234".
+pub fn system_version() -> String {
+    #[cfg(windows)]
+    {
+        use windows::{
+            Win32::System::Registry::*,
+            core::{HSTRING, w},
+        };
+        let key = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+        let mut build = [0u16; 32];
+        let mut size = size_of_val(&build) as u32;
+        let to = Some(build.as_mut_ptr().cast());
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key,
+                w!("CurrentBuild"),
+                RRF_RT_REG_SZ,
+                None,
+                to,
+                Some(&mut size),
+            )
+        };
+        let (mut patch, mut size) = (0u32, 4u32);
+        let to = Some((&raw mut patch).cast());
+        let _ = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, key, w!("UBR"), RRF_RT_REG_DWORD, None, to, Some(&mut size))
+        };
+        if read.is_ok() {
+            return format!(
+                "Windows {}.{patch}",
+                HSTRING::from_wide(&build).to_string_lossy().trim_end_matches('\0')
+            );
+        }
+    }
+    std::env::consts::OS.into()
+}
+
+/// Megabytes of memory only this app uses.
+pub fn memory_in_use() -> Option<usize> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = size_of_val(&counters) as u32;
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), size) }.ok()?;
+        Some(counters.PrivateUsage >> 20)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 pub fn starts_with_windows() -> bool {
     system::has(RUN, NAME)
 }
@@ -112,7 +164,7 @@ pub fn introduce() {
                 Ok(())
             };
             if let Err(error) = write() {
-                eprintln!("registry: {error}");
+                crate::report::note("registry", &error);
             }
         });
     }

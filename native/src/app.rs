@@ -19,7 +19,7 @@ use crate::{
     gateway::Credentials,
     inbox, inspector,
     instance::{self, Request},
-    media, platform, registry,
+    media, platform, registry, report,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
     sessions,
@@ -77,6 +77,7 @@ pub fn run() -> Result<(), String> {
         |renderer: &str| platform::start(renderer).and_then(|_| AppWindow::new().map_err(|e| e.to_string()));
     let renderer = if software { "software" } else { "femtovg" };
     let window = start(renderer).map_err(|e| format!("Could not open the window ({renderer}): {e}"))?;
+    let crashed = report::start(if software { "CPU" } else { "GPU" });
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
 
     let (commands, receiver) = mpsc::unbounded_channel();
@@ -129,6 +130,8 @@ pub fn run() -> Result<(), String> {
     }));
 
     registry::introduce();
+    report::wire(&window, &state, crashed);
+    report::break_on_request();
     update::wire(&window, runtime.handle());
     let tray = tray::wire(&window, &state)?;
     if let Some(listener) = listener {
@@ -148,6 +151,7 @@ pub fn run() -> Result<(), String> {
     let (weak, shared) = (window.as_weak(), state.clone());
     let clock = slint::Timer::default();
     clock.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        report::beat();
         let Some(window) = weak.upgrade() else { return };
         if window.get_compress_running() {
             window.set_compress_text(composer::compress_text(&shared.borrow().view).into());

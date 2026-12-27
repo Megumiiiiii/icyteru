@@ -67,6 +67,14 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # Turns the addresses in a reported crash into lines of code.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-${{ github.run_number }}
+          path: native/target/release/icyteru_native.pdb
+          retention-days: 90
+          if-no-files-found: warn
+
       - name: Offer it as an update
         if: github.ref == 'refs/heads/rust-experiment'
         env:

@@ -61,11 +61,15 @@ pub fn wire(window: &AppWindow, state: &Shared) -> Result<Tray, String> {
     let tray = Tray::new().map_err(|error| error.to_string())?;
     let weak = window.as_weak();
     tray.on_show_window(move || show(&weak.unwrap()));
-    tray.on_quit(|| drop(slint::quit_event_loop()));
+    tray.on_quit(|| {
+        crate::report::note("quit", "from the tray");
+        let _ = slint::quit_event_loop();
+    });
 
     let shared = state.clone();
     window.window().on_close_requested(move || {
         if !shared.borrow().settings.stay {
+            crate::report::note("quit", "the window was closed");
             let _ = slint::quit_event_loop();
         }
         CloseRequestResponse::HideWindow

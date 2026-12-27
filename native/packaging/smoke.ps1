@@ -56,6 +56,32 @@ foreach ($mode in 'cpu', 'gpu') {
   }
   Stop-Process $app
 }
+# Only an app that broke by itself may say that it crashed.
+$logs = "$env:ICYTERU_NATIVE_HOME\logs"
+if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw "Being killed counted as a crash: $(Get-Content -Raw $logs\*crash.txt)" }
+$app = Start-Process $exe -PassThru
+Start-Sleep 6
+$app.Refresh()
+if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(15000)) { throw 'The app did not close.' }
+if (Test-Path "$logs\crash.txt") { throw 'Being closed counted as a crash.' }
+# An update over the running app, the way the app starts it.
+$app = Start-Process $exe -PassThru
+Start-Sleep 5
+Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/relaunch=1' -Wait
+Start-Sleep 6
+$running = @(Get-Process icyteru-native -ErrorAction SilentlyContinue)
+if ($running.Count -ne 1) { throw "After the update $($running.Count) instances run." }
+Stop-Process $running
+if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw 'An update counted as a crash.' }
+foreach ($how in 'panic', 'thread', 'fault') {
+  Remove-Item "$logs\*crash.txt" -ErrorAction SilentlyContinue
+  $app = Start-Process $exe -ArgumentList "--break=$how" -PassThru
+  if (-not $app.WaitForExit(30000)) { throw "The app survived: $how" }
+  if (-not (Test-Path "$logs\crash.txt")) { throw "Nothing was written down: $how" }
+  "crash ($how): " + ((Get-Content "$logs\crash.txt" | Select-Object -Skip 1) -join ' | ') | Tee-Object -Append dist/memory.txt
+}
+Get-Content "$logs\native.log" | Select-Object -Last 40 | Out-File dist/native.log
+
 $calls = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9231/log).Content
 Stop-Process $mock
 if ($calls -notmatch 'session.list') { throw "The app never signed in: $calls" }

@@ -52,6 +52,9 @@ pub fn show(title: &str, body: &str, session: &str, profile: &str) -> Result<(),
         let shown = system::show(&title, &body, &link, &tag).map_err(|error| error.message());
         // Automated runs read this.
         eprintln!("toast {tag}: {shown:?}");
+        if let Err(error) = &shown {
+            crate::report::note("notification", error);
+        }
         shown
     }
     #[cfg(not(windows))]
