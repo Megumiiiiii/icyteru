@@ -311,12 +311,87 @@ component ToolGlyph inherits Path {
         : "M14.5 4.5 L19.5 9.5 L10 19 H5 V14 Z M12.5 6.5 L17.5 11.5";
 }
 
-component Caret inherits Text {
+component Caret inherits Rectangle {
     in property <bool> open;
-    text: open ? "⌃" : "⌄";
-    color: Theme.muted;
-    font-size: 12px;
-    vertical-alignment: center;
+    in property <color> ink: Theme.muted;
+    width: 12px;
+    Path {
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.ink;
+        stroke-width: 1.4px;
+        commands: root.open ? "M1.5 6.8 L5 3.3 L8.5 6.8" : "M1.5 3.3 L5 6.8 L8.5 3.3";
+    }
+}
+
+// Copies something and says so for a moment.
+component CopyButton inherits Rectangle {
+    callback clicked;
+    private property <bool> done;
+    width: 26px;
+    height: 24px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: done ? "Copied" : "Copy";
+    accessible-action-default => { touch.clicked(); }
+    Path {
+        width: 14px;
+        height: 14px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.done ? Theme.added : touch.has-hover ? Theme.ink : Theme.muted;
+        stroke-width: 1.3px;
+        commands: root.done ? "M4 12.5 L9.5 18 L20 6.5"
+            : "M10 8 H18 A2 2 0 0 1 20 10 V18 A2 2 0 0 1 18 20 H10 A2 2 0 0 1 8 18 V10 A2 2 0 0 1 10 8 Z M16 8 V6 A2 2 0 0 0 14 4 H6 A2 2 0 0 0 4 6 V14 A2 2 0 0 0 6 16 H8";
+    }
+    Timer { interval: 1.5s; running: root.done; triggered => { root.done = false; } }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.done = true; root.clicked(); } }
+}
+
+// Floats over the end of the chat while it is scrolled away from it.
+component JumpButton inherits Rectangle {
+    in property <bool> working;
+    callback clicked;
+    width: content.preferred-width;
+    height: 34px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : Theme.accent.with-alpha(0.45);
+    background: touch.has-hover ? Theme.solid.mix(Theme.accent, 0.82) : Theme.solid;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000070;
+    accessible-role: button;
+    accessible-label: "Jump to latest";
+    accessible-action-default => { touch.clicked(); }
+    content := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 13px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.accent;
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: Theme.accent-ink;
+                    stroke-width: 1.6px;
+                    commands: "M5 1 V8.6 M1.6 5.4 L5 8.8 L8.4 5.4";
+                }
+            }
+        }
+        Text { text: root.working ? "Follow the work" : "Latest message"; color: Theme.ink; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // The kind of a file, as a small tile.
@@ -497,66 +572,71 @@ component MessageRow inherits TouchArea {
             // The input and output of a call sit under it.
             padding-left: root.entry.depth * 33px;
             Rectangle {
-            background: Theme.code;
-            border-radius: 10px;
-            VerticalLayout {
-                padding: 10px;
-                padding-left: 14px;
-                spacing: 4px;
-                HorizontalLayout {
-                    Text { text: root.entry.label; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
-                    Chip { text: "Copy"; height: 24px; clicked => { root.copy(root.entry.text); } }
-                }
-                code-text := TextInput {
-    private property <int> version: Span.version;
-    private property <int> probes: Span.probes;
-    private property <int> reads: Span.reads;
-    private property <bool> marked;
-    function mark() {
-        if root.index == Span.live-row && Span.active {
-            self.marked = false;
-        } else if Span.holds(root.index) {
-            self.set-selection-offsets(Span.from(root.index, false), Span.to(root.index, false));
-            self.marked = true;
-        } else if self.marked {
-            self.clear-selection();
-            self.marked = false;
-        }
-    }
-    init => { if Span.active { self.mark(); } }
-    changed version => { self.mark(); }
-    changed probes => { Span.area(root.index, false, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-    changed reads => {
-        if root.index == Span.read-row && !false {
-            Span.catch();
-            self.copy();
-            Span.part();
-            self.select-all();
-            Span.catch();
-            self.copy();
-            Span.whole();
-        }
-    }
-                    private property <int> asks: Pointer.asks;
-                    changed asks => {
-                        if self.has-focus && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
-                            Pointer.before-copy();
-                            self.copy();
-                            Pointer.selected(root.entry.id);
+                background: Theme.code;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: root.entry.badge != "" ? Theme.danger.with-alpha(0.5) : Theme.accent.with-alpha(0.22);
+                clip: true;
+                VerticalLayout {
+                    padding: 1px;
+                    Rectangle {
+                        height: 30px;
+                        background: Theme.accent.with-alpha(0.09);
+                        border-top-left-radius: 9px;
+                        border-top-right-radius: 9px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 4px;
+                            spacing: 8px;
+                            if root.entry.depth > 0: VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 10px;
+                                    height: 10px;
+                                    viewbox-width: 10;
+                                    viewbox-height: 10;
+                                    stroke: Theme.accent;
+                                    stroke-width: 1.4px;
+                                    commands: root.entry.label == "Input" ? "M3 1.5 L7 5 L3 8.5" : "M1.5 2 H8.5 M1.5 5 H8.5 M1.5 8 H5.5";
+                                }
+                            }
+                            Text { text: root.entry.label != "" ? root.entry.label : "code"; color: root.entry.depth > 0 ? Theme.ink : Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.entry.badge != "": Text { text: root.entry.badge; color: Theme.danger; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; CopyButton { clicked => { root.copy(root.entry.text); } } }
                         }
                     }
-                    text: root.entry.text;
-                    read-only: true;
-                    single-line: false;
-                    wrap: char-wrap;
-                    color: Theme.ink;
-                    font-family: Theme.mono;
-                    font-size: 13px;
-                    selection-background-color: Theme.accent;
-                    selection-foreground-color: Theme.accent-ink;
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 9px;
+                        padding-bottom: 10px;
+                        Rich {
+                            owner: root.entry.id;
+                            line: root.index;
+                            text: root.entry.styled;
+                            default-font-family: Theme.mono;
+                            default-font-size: 12.5px;
+                        }
+                    }
+                    if root.entry.note != "": Rectangle {
+                        height: 28px;
+                        border-bottom-left-radius: 9px;
+                        border-bottom-right-radius: 9px;
+                        background: more-touch.has-hover ? Theme.accent.with-alpha(0.16) : Theme.accent.with-alpha(0.06);
+                        accessible-role: button;
+                        accessible-label: root.entry.note;
+                        accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Text { text: root.entry.note; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
+                            Caret { open: root.entry.open; ink: Theme.accent; }
+                        }
+                        more-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(root.entry.key, root.entry.open); } }
+                    }
                 }
             }
-        }
         }
         if root.entry.kind == RowKind.artifact: Rectangle {
             background: Theme.solid;
@@ -603,26 +683,26 @@ component MessageRow inherits TouchArea {
         if root.entry.kind == RowKind.group: HorizontalLayout {
             alignment: start;
             Rectangle {
-                height: 28px;
-                border-radius: 14px;
+                height: 30px;
+                border-radius: 8px;
                 border-width: 1px;
-                border-color: Theme.line;
-                background: group-touch.has-hover ? Theme.line : transparent;
+                border-color: root.entry.flag ? Theme.accent.with-alpha(0.5) : Theme.line;
+                background: group-touch.has-hover || root.entry.open ? Theme.accent.with-alpha(0.16) : Theme.accent.with-alpha(0.07);
                 accessible-role: button;
                 accessible-label: root.entry.label;
                 accessible-expandable: true;
                 accessible-expanded: root.entry.open;
                 accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
                 HorizontalLayout {
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    spacing: 7px;
+                    padding-left: 10px;
+                    padding-right: 9px;
+                    spacing: 8px;
                     if root.entry.flag: VerticalLayout {
                         alignment: center;
                         Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.accent; }
                     }
-                    if !root.entry.flag: Text { text: "✓"; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
-                    Text { text: root.entry.label; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    if !root.entry.flag: VerticalLayout { alignment: center; Path { width: 11px; height: 11px; viewbox-width: 10; viewbox-height: 10; stroke: Theme.accent; stroke-width: 1.6px; commands: "M1.2 5.4 L4 8.2 L8.8 2.2"; } }
+                    Text { text: root.entry.label; color: Theme.ink; font-size: 12.5px; vertical-alignment: center; }
                     Caret { open: root.entry.open; }
                 }
                 group-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(root.entry.key, root.entry.open); } }
@@ -949,7 +1029,9 @@ export component AppWindow inherits Window {
     callback remove-ref(int);
     callback test-approval;
     // Fold or unfold work; the second value is whether it is open now.
-    callback toggle-row(string, bool);
+    callback toggle-row(string, bool) -> int;
+    private property <int> reveal-from;
+    private property <int> reveal-to;
     in-out property <bool> show-thoughts;
     callback player-toggle;
     callback player-seek(float);
@@ -1054,6 +1136,17 @@ export component AppWindow inherits Window {
     public function focus-composer() {
         composer.focus();
         composer.set-selection-offsets(100000000, 100000000);
+    }
+
+    function reveal() {
+        transcript.ensure-row-visible(root.reveal-to, ScrollBehavior.instant);
+        transcript.ensure-row-visible(root.reveal-from, ScrollBehavior.instant);
+    }
+    // Rows know their height only once they were laid out.
+    reveal-again := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => { self.running = false; root.reveal(); }
     }
 
     settle := Timer {
@@ -1196,11 +1289,23 @@ export component AppWindow inherits Window {
                             open-media(path) => { root.open-media(path); }
                             save-media(path, name) => { root.save-media(path, name); }
                             toggle(key, open) => {
-                                // What was clicked stays where it is, even at the end of the chat.
+                                // Work that goes on is followed to its newest step.
+                                let following = root.follow && row.kind == RowKind.group && row.flag;
                                 root.follow = false;
-                                root.toggle-row(key, open);
-                                root.resting-y = 1px;
-                                settle.running = true;
+                                let appeared = root.toggle-row(key, open);
+                                if following && appeared > 0 {
+                                    root.resume();
+                                } else {
+                                    if !open {
+                                        // Bring what opened into view, as far as its own line stays visible.
+                                        root.reveal-from = index;
+                                        root.reveal-to = index + min(appeared, 60);
+                                        root.reveal();
+                                        reveal-again.running = true;
+                                    }
+                                    root.resting-y = 1px;
+                                    settle.running = true;
+                                }
                             }
                         }
                     }
@@ -1211,11 +1316,10 @@ export component AppWindow inherits Window {
                         Text { text: "Ready whenever you are."; color: Theme.muted; font-size: 14px; horizontal-alignment: center; }
                     }
                     if root.loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 14px; }
-                    if !root.follow && root.rows.length > 0: Chip {
-                        width: self.min-width;
-                        y: parent.height - self.height - 10px;
-                        text: "Jump to latest";
-                        primary: true;
+                    if !root.follow && root.rows.length > 0: JumpButton {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - self.height - 12px;
+                        working: root.streaming;
                         clicked => { root.resume(); }
                     }
                 }

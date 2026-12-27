@@ -196,6 +196,22 @@ async def socket(request):
                              "tool_calls": [{"id": f"h{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
                 rows.append({"role": "tool", "tool_call_id": f"h{step}", "content": json.dumps(result), "timestamp": time.time()})
             answer = "Sudah selesai, semuanya aman."
+        elif text in ("steps", "steps done"):
+            for step in range(14):
+                await event("reasoning.delta", {"text": f"Langkah {step + 1}: cek berkas berikutnya."}, session)
+                command = f"cd ~/icyteru/native && cargo test --lib 2>&1 | grep -E 'ok|FAILED' # {step}\nfor i in 1 2 3; do echo \"$i\"; done"
+                lines = "\n".join(f"test rows::tests::nomor_{n} ... {'ok' if n % 7 else 'FAILED'}" for n in range(step * 3 + 1))
+                await event("tool.start", {"tool_id": f"s{step}", "name": "terminal", "args": {"command": command}}, session)
+                await asyncio.sleep(0.05)
+                await event("tool.complete", {"tool_id": f"s{step}", "name": "terminal", "result": json.dumps({"output": lines, "exit_code": step % 2})}, session)
+                rows.append({"role": "assistant", "content": "", "reasoning_content": f"Langkah {step + 1}: cek berkas berikutnya.", "timestamp": time.time(),
+                             "tool_calls": [{"id": f"s{step}", "function": {"name": "terminal", "arguments": json.dumps({"command": command})}}]})
+                rows.append({"role": "tool", "tool_call_id": f"s{step}", "content": json.dumps({"output": lines, "exit_code": step % 2}), "timestamp": time.time()})
+            if text == "steps":
+                await event("tool.start", {"tool_id": "s99", "name": "terminal", "args": {"command": "sleep 20"}}, session)
+                await asyncio.sleep(20)
+                await event("tool.complete", {"tool_id": "s99", "name": "terminal", "result": "ok"}, session)
+            answer = "Sudah selesai, semuanya aman."
         elif text == "slow":
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()

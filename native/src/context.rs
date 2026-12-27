@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::Shared,
     client::Command,
-    composer, platform,
+    code, composer, platform,
     select::Selection,
     ui::{AppWindow, MenuItem, Pointer},
 };
@@ -48,7 +48,7 @@ pub fn wire(
     pointer.on_before_copy(platform::catch_copy);
     let shared = ask.clone();
     pointer.on_selected(move |id| {
-        let text = platform::caught().trim().to_string();
+        let text = code::unspaced(platform::caught().trim());
         shared.borrow_mut().selection = (!text.is_empty()).then(|| (id.into(), text));
     });
     let shared = ask.clone();

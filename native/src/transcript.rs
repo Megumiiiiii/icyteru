@@ -729,21 +729,97 @@ pub fn tool_diff(tool: &Tool) -> (i32, i32) {
     (count('+', "+++"), count('-', "---"))
 }
 
-/// Arguments and result as a reader wants them: the bare command or output
-/// where there is one, indented JSON otherwise.
-pub fn tool_details(tool: &Tool) -> (String, String) {
-    let pretty = |raw: &str, bare: &[&str]| {
-        let Ok(value) = serde_json::from_str::<Value>(raw) else { return raw.trim().to_string() };
-        let lone = bare.iter().find_map(|k| value[*k].as_str()).filter(|text| !text.trim().is_empty());
-        match (lone, value.as_str()) {
-            (Some(text), _) | (None, Some(text)) => text.trim_end().to_string(),
-            _ => serde_json::to_string_pretty(&value).unwrap_or_default(),
+/// One side of a call, ready to show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Detail {
+    pub text: String,
+    pub lang: String,
+}
+
+/// `key: value` lines, with long texts below their key.
+fn readable(value: &Value) -> Option<Detail> {
+    let fields = value.as_object().filter(|fields| !fields.is_empty())?;
+    let lines = fields.iter().map(|(key, value)| match value {
+        Value::String(text) if text.contains('\n') => {
+            let lines: Vec<String> = text.trim_end().lines().map(|line| format!("  {line}")).collect();
+            format!("{key}:\n{}", lines.join("\n"))
         }
-    };
+        Value::String(text) => format!("{key}: {text}"),
+        Value::Array(_) | Value::Object(_) => {
+            format!("{key}: {}", serde_json::to_string_pretty(value).unwrap_or_default())
+        }
+        other => format!("{key}: {other}"),
+    });
+    Some(Detail { text: lines.collect::<Vec<_>>().join("\n"), lang: "yaml".into() })
+}
+
+/// The text of one string field of JSON that was cut off and no longer parses.
+fn salvaged(raw: &str, key: &str) -> Option<String> {
+    let start = raw.find(&format!("\"{key}\": \""))? + key.len() + 5;
+    let (mut end, mut escaped) = (raw.len(), false);
+    for (index, c) in raw[start..].char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => {
+                end = start + index;
+                break;
+            }
+            _ => {}
+        }
+    }
+    // A cut can fall inside an escape such as \u00e9.
+    let body = &raw[start..end];
+    (0..7).find_map(|cut| {
+        let cut = body.len().checked_sub(cut).filter(|at| body.is_char_boundary(*at))?;
+        serde_json::from_str(&format!("\"{}\"", &body[..cut])).ok()
+    })
+}
+
+/// Arguments and result as a reader wants them: the bare command or output
+/// where there is one, readable fields otherwise.
+pub fn tool_details(tool: &Tool) -> (Detail, Detail) {
     let family = tool_family(&tool.name);
-    let input: &[&str] = if family == "terminal" { &["command", "code"] } else { &[] };
-    let output: &[&str] = if family == "edit" { &["diff"] } else { &["output", "content", "error"] };
-    (pretty(&tool.args, input), pretty(&tool.result, output))
+    let args: Value = serde_json::from_str(&tool.args).unwrap_or(Value::Null);
+    let lone = |value: &Value, keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| value[*k].as_str())
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| t.trim_end().to_string())
+    };
+    let plain = |raw: &str, lang: &str| Detail { text: raw.trim().to_string(), lang: lang.into() };
+
+    let input = match lone(&args, if family == "terminal" { &["command", "code"] } else { &[] }) {
+        Some(text) => Detail { text, lang: if args["code"].is_string() { "py" } else { "sh" }.into() },
+        None => readable(&args).unwrap_or_else(|| plain(&tool.args, "")),
+    };
+    let keys: &[&str] =
+        if family == "edit" { &["diff", "error"] } else { &["output", "content", "stdout", "error"] };
+    let lang = match family {
+        "edit" => "diff",
+        "file" => crate::code::lang_of(args["path"].as_str().unwrap_or("")),
+        _ => "log",
+    };
+    let output = match serde_json::from_str::<Value>(&tool.result) {
+        Ok(value) => match (lone(&value, keys), value.as_str()) {
+            (Some(text), _) => Detail { text, lang: lang.into() },
+            (None, Some(text)) => plain(text, lang),
+            // Nothing was printed.
+            (None, None) if family == "terminal" && value["output"] == "" => Detail::default(),
+            _ => plain(&serde_json::to_string_pretty(&value).unwrap_or_default(), "json"),
+        },
+        Err(_) => match keys.iter().find_map(|key| salvaged(&tool.result, key)) {
+            Some(text) => plain(&text, lang),
+            None => plain(&tool.result, lang),
+        },
+    };
+    (input, output)
+}
+
+/// How a command ended, when that was not well.
+pub fn tool_exit(tool: &Tool) -> Option<i64> {
+    let value: Value = serde_json::from_str(&tool.result).unwrap_or(Value::Null);
+    value["exit_code"].as_i64().filter(|code| *code != 0)
 }
 
 #[cfg(test)]
@@ -886,7 +962,14 @@ mod tests {
         assert_eq!(tool_diff(&patch), (2, 1));
         let run =
             tool("terminal", json!({"command": "ls\npwd"}), r#"{"output": "satu\ndua\n", "exit_code": 0}"#);
-        assert_eq!(tool_details(&run), ("ls\npwd".into(), "satu\ndua".into()));
+        let (input, output) = tool_details(&run);
+        assert_eq!((input.text.as_str(), input.lang.as_str()), ("ls\npwd", "sh"));
+        assert_eq!((output.text.as_str(), output.lang.as_str()), ("satu\ndua", "log"));
+        assert_eq!(tool_details(&read).0.text, "offset: 40\npath: /a/b.rs");
+        let cut = tool("terminal", json!({"command": "ls"}), "{\"output\": \"satu\\ndu\\u00");
+        assert_eq!(tool_details(&cut).1.text, "satu\ndu");
+        let failed = tool("terminal", json!({"command": "x"}), r#"{"output": "", "exit_code": 2}"#);
+        assert_eq!((tool_exit(&failed), tool_details(&failed).1.text.as_str()), (Some(2), ""));
         assert_eq!(tool_diff(&run), (0, 0));
     }
 }

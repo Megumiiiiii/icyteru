@@ -14,7 +14,7 @@ use slint::{
 
 use crate::{
     app::Shared,
-    platform,
+    code, platform,
     ui::{AppWindow, Row, RowKind, Span},
 };
 
@@ -199,7 +199,7 @@ impl Selection {
             };
             Some((row.kind, text))
         });
-        Some((first.row, join(parts.collect()))).filter(|(_, text)| !text.is_empty())
+        Some((first.row, code::unspaced(&join(parts.collect())))).filter(|(_, text)| !text.is_empty())
     }
 
     /// Whether a link under the pointer must not be followed.

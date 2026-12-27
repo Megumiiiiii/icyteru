@@ -220,6 +220,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     let state = state.borrow();
     let theme = window.global::<Theme>();
     theme.set_dark(state.settings.dark);
+    crate::code::set_dark(state.settings.dark);
     theme.set_glass(state.settings.glass);
     #[cfg(not(windows))]
     theme.set_mono("monospace".into());
@@ -335,7 +336,7 @@ fn wire(
     window.on_toggle_row(move |key, open| {
         // Rows move, and the selection counts them.
         selecting.clear();
-        shared.borrow_mut().rows.toggle(&key, open);
+        shared.borrow_mut().rows.toggle(&key, open) as i32
     });
 
     composer::wire(window, state, commands);
@@ -461,7 +462,11 @@ fn wire(
     window.on_settings_changed(move || {
         let window = weak.unwrap();
         let mut state = shared.borrow_mut();
-        state.settings.dark = window.global::<Theme>().get_dark();
+        let dark = window.global::<Theme>().get_dark();
+        if state.settings.dark != dark {
+            state.settings.dark = dark;
+            state.rows.recolor(dark);
+        }
         state.settings.glass = window.global::<Theme>().get_glass();
         state.settings.software_renderer = window.get_software_renderer();
         if state.settings.thoughts != window.get_show_thoughts() {

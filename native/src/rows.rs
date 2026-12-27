@@ -10,11 +10,12 @@ use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
     client::Session,
+    code,
     markdown::{self, Block},
     media,
     transcript::{
-        Media, Message, Role, Thought, Tool, now, split_media, tool_details, tool_diff, tool_family,
-        tool_label, tool_summary,
+        Detail, Media, Message, Role, Thought, Tool, now, split_media, tool_details, tool_diff, tool_exit,
+        tool_family, tool_label, tool_summary,
     },
     ui::{Cell, MediaState, Row, RowKind},
 };
@@ -134,7 +135,12 @@ fn block_row(block: Block) -> Row {
         Block::Quote(text) => {
             Row { styled: styled(&text), text: markdown::plain(&text).into(), ..row(RowKind::Quote) }
         }
-        Block::Code { lang, text } => Row { text: text.into(), label: lang.into(), ..row(RowKind::Code) },
+        Block::Code { lang, text } => Row {
+            styled: code::styled(&text, &lang),
+            text: text.into(),
+            label: lang.into(),
+            ..row(RowKind::Code)
+        },
         Block::Artifact { lang, text } => {
             let title = text
                 .split_once("<title>")
@@ -248,6 +254,31 @@ fn duration(seconds: f64) -> String {
     }
 }
 
+/// Lines of a call's input or output shown before it is opened fully.
+const FOLDED: usize = 14;
+
+fn detail_row(label: &str, detail: Detail, key: String, open: &HashMap<String, bool>) -> Row {
+    let count = detail.text.lines().count();
+    let long = count > FOLDED + 4;
+    let open = open.get(&key).copied().unwrap_or(false);
+    let end = detail.text.match_indices('\n').nth(FOLDED - 1).map_or(detail.text.len(), |(at, _)| at);
+    let shown = if long && !open { &detail.text[..end] } else { &detail.text };
+    Row {
+        label: label.into(),
+        styled: code::styled(shown, &detail.lang),
+        note: match (long, open) {
+            (false, _) => SharedString::default(),
+            (true, true) => "Show less".into(),
+            (true, false) => format!("Show all {count} lines").into(),
+        },
+        text: detail.text.into(),
+        depth: 1,
+        key: key.into(),
+        open,
+        ..row(RowKind::Code)
+    }
+}
+
 enum Act<'a> {
     Thought(&'a Thought),
     Tool(&'a Tool),
@@ -291,6 +322,7 @@ impl Group<'_> {
     }
 
     fn rows(&self, live: bool, open: &HashMap<String, bool>, out: &mut Vec<Row>) {
+        let all = open;
         let thinks = self.acts.iter().any(|act| matches!(act, Act::Thought(_)));
         let running = live || self.acts.iter().any(|act| matches!(act, Act::Tool(tool) if tool.running));
         let mut keys = self.acts.iter().map(|act| format!("group:{}", act.key()));
@@ -350,10 +382,13 @@ impl Group<'_> {
                     });
                     if open {
                         let (input, output) = tool_details(tool);
-                        for (label, text) in [("Input", input), ("Output", output)] {
-                            if !text.is_empty() {
-                                let (label, text) = (label.into(), text.into());
-                                out.push(Row { label, text, depth: 1, ..row(RowKind::Code) });
+                        for (label, detail) in [("Input", input), ("Output", output)] {
+                            if !detail.text.is_empty() {
+                                let mut row = detail_row(label, detail, format!("{label}:{}", tool.id), all);
+                                let exit = tool_exit(tool).filter(|_| label == "Output");
+                                row.badge =
+                                    exit.map(|code| format!("exit {code}")).unwrap_or_default().into();
+                                out.push(row);
                             }
                         }
                     }
@@ -430,9 +465,18 @@ impl Rows {
         }
     }
 
-    /// Fold or unfold the row with this key.
-    pub fn toggle(&mut self, key: &str, open: bool) {
+    /// Fold or unfold the row with this key. Returns how many rows appeared.
+    pub fn toggle(&mut self, key: &str, open: bool) -> usize {
+        let before = self.model.row_count();
         self.open.insert(key.to_string(), !open);
+        self.refresh();
+        self.model.row_count().saturating_sub(before)
+    }
+
+    /// The colours of code are part of its text.
+    pub fn recolor(&mut self, dark: bool) {
+        code::set_dark(dark);
+        self.cache.clear();
         self.refresh();
     }
 

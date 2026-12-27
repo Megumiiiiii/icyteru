@@ -54,7 +54,7 @@ impl Platform for Winit {
             slot.as_mut().map(|caught| *caught = text.to_string()).is_some()
         });
         if !catching {
-            self.0.set_clipboard_text(text, clipboard);
+            self.0.set_clipboard_text(&crate::code::unspaced(text), clipboard);
         }
     }
     fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {

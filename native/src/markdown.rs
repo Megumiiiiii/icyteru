@@ -272,6 +272,22 @@ pub fn plain(markdown: &str) -> String {
     out
 }
 
+/// The text without its colour tags.
+#[cfg(test)]
+pub fn shown(markdown: &str) -> String {
+    let mut out = String::new();
+    for event in Parser::new(markdown) {
+        match event {
+            Event::Text(text) => out.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
+            Event::InlineHtml(tag) if tag.starts_with("<font") || tag.starts_with("</font") => {}
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+            other => panic!("read as markup: {other:?}"),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

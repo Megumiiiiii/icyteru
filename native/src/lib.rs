@@ -1,5 +1,6 @@
 pub mod app;
 pub mod client;
+pub mod code;
 pub mod composer;
 pub mod connection;
 pub mod context;
