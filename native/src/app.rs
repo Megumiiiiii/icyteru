@@ -77,6 +77,7 @@ pub fn run() -> Result<(), String> {
         |renderer: &str| platform::start(renderer).and_then(|_| AppWindow::new().map_err(|e| e.to_string()));
     let renderer = if software { "software" } else { "femtovg" };
     let window = start(renderer).map_err(|e| format!("Could not open the window ({renderer}): {e}"))?;
+    crate::fonts::complete();
     let crashed = report::start(if software { "CPU" } else { "GPU" });
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
 

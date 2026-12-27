@@ -8,6 +8,7 @@ pub mod composer;
 pub mod connection;
 pub mod context;
 pub mod decode;
+pub mod fonts;
 pub mod gateway;
 pub mod inbox;
 pub mod inspector;

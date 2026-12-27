@@ -19,7 +19,7 @@ name = "icyteru-native"
 path = "src/main.rs"
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "image-default-formats", "unstable-winit-030"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "image-default-formats", "unstable-winit-030", "unstable-fontique-012"] }
 # Both come with slint itself; named here to wrap its backend (src/platform.rs).
 i-slint-backend-winit = "=1.19.1"
 i-slint-core = "=1.19.1"
