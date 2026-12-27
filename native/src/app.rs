@@ -561,6 +561,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     }
     if !Arc::ptr_eq(&view.sessions, &previous.sessions)
         || !Arc::ptr_eq(&view.inbox, &previous.inbox)
+        || !Arc::ptr_eq(&view.jobs, &previous.jobs)
         || !Arc::ptr_eq(&view.alerts, &previous.alerts)
         || view.active != previous.active
     {

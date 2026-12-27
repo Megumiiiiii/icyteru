@@ -12,6 +12,7 @@ GET /log returns every RPC method received.
 """
 import asyncio
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -149,6 +150,21 @@ async def rename(request):
     if body["title"] == "sibuk":
         return web.json_response({"detail": "session_busy"}, status=409)
     TITLES[request.match_info["id"]] = body["title"]
+    return web.json_response({"ok": True})
+
+
+async def jobs(request):
+    soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=9)
+    rows = [{"id": f"p{i}", "name": f"Lama {i}", "schedule_display": "every 30m", "enabled": False, "state": "paused"} for i in range(3)]
+    rows += [{"id": "pagi", "name": "Laporan pagi", "schedule_display": "0 7 * * *", "enabled": True, "state": "scheduled",
+              "next_run_at": (soon + datetime.timedelta(days=1)).isoformat(), "last_status": "error"},
+             {"id": "cek", "name": "Cek pm2", "schedule_display": "every 10m", "enabled": True, "last_status": "ok",
+              "state": "running" if "cek" in READ else "scheduled", "next_run_at": soon.isoformat()}]
+    return web.json_response(rows)
+
+
+async def trigger(request):
+    READ.add(request.match_info["id"])
     return web.json_response({"ok": True})
 
 
@@ -554,6 +570,8 @@ app.router.add_get("/api/sessions", older)
 app.router.add_get("/api/sessions/{id}/mutation-snapshot", revision)
 app.router.add_patch("/api/sessions/{id}", rename)
 app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
+app.router.add_get("/api/cron/jobs", jobs)
+app.router.add_post("/api/cron/jobs/{id}/trigger", trigger)
 app.router.add_get("/api/ws", socket)
 app.router.add_get("/api/model/options", inventory)
 app.router.add_get("/api/plugins/icyteru-push/media", media)

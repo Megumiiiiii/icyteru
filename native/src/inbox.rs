@@ -9,7 +9,7 @@ use crate::{
     client::{Command, View},
     settings::Settings,
     transcript::now,
-    ui::{AppWindow, InboxItem},
+    ui::{AppWindow, InboxItem, JobItem},
 };
 
 const SOURCES: [&str; 4] = ["Routine", "Telegram", "Discord", "System"];
@@ -95,6 +95,36 @@ fn ago(at: f64) -> String {
     }
 }
 
+fn ahead(at: f64) -> String {
+    use chrono::{Local, TimeZone};
+    let minutes = ((at - now()) / 60.0).ceil() as i64;
+    let Some(time) = Local.timestamp_opt(at as i64, 0).single().filter(|_| at > 0.0) else {
+        return String::new();
+    };
+    match minutes {
+        ..1 => "due now".into(),
+        1..60 => format!("in {minutes}m"),
+        _ if time.date_naive() == Local::now().date_naive() => time.format("today at %H:%M").to_string(),
+        _ => time.format("%-d %b at %H:%M").to_string(),
+    }
+}
+
+fn paint_jobs(window: &AppWindow, view: &View) {
+    let paused = window.get_jobs_paused_shown();
+    window.set_jobs_active(view.jobs.iter().filter(|j| j.active).count() as i32);
+    window.set_jobs_paused(view.jobs.iter().filter(|j| !j.active).count() as i32);
+    let items = view.jobs.iter().filter(|j| j.active || paused).map(|job| JobItem {
+        id: job.id.as_str().into(),
+        name: job.name.as_str().into(),
+        schedule: job.schedule.as_str().into(),
+        next: if job.active { ahead(job.next) } else { "Paused".into() }.into(),
+        active: job.active,
+        running: job.running,
+        failed: job.failed,
+    });
+    window.set_jobs(std::rc::Rc::new(VecModel::from(items.collect::<Vec<_>>())).into());
+}
+
 pub fn paint(window: &AppWindow, state: &mut State) {
     if note_seen(&state.view, &mut state.settings) {
         let _ = state.settings.save();
@@ -104,6 +134,7 @@ pub fn paint(window: &AppWindow, state: &mut State) {
     if window.get_page() != "inbox" {
         return;
     }
+    paint_jobs(window, &state.view);
     let read = window.get_inbox_read();
     let listed: Vec<&Entry> = all.iter().filter(|e| read || e.unread).collect();
     let count = |source: &str| listed.iter().filter(|e| e.source == source).count() as i32;
@@ -138,6 +169,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
             let _ = tx.send(Command::LoadInbox);
         }
     });
+
+    let tx = commands.clone();
+    window.on_run_job(move |id| drop(tx.send(Command::RunJob(id.into()))));
 
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_inbox_mark(move |id, read| {

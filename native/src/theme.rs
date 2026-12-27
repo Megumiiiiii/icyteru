@@ -573,15 +573,4 @@ mod tests {
         let own = Settings { theme: "custom".into(), ..Settings::default() };
         assert_eq!((resolve(&own).0.id, resolve(&own).1), ("liquid-dark", Some(0xeb3480)));
     }
-
-    #[test]
-    fn scenes_are_drawn() {
-        for look in PRESETS {
-            if let Some(scene) = look.scene {
-                let picture = scene::draw(scene);
-                let first = picture.as_slice()[0];
-                assert!(picture.as_slice().iter().any(|p| p.r.abs_diff(first.r) > 8), "{scene:?} is empty");
-            }
-        }
-    }
 }

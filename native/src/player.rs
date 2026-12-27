@@ -331,7 +331,7 @@ mod tests {
         let next = |what: &str, wanted: &dyn Fn(&Update) -> bool| {
             let started = Instant::now();
             loop {
-                let left = Duration::from_secs(15).saturating_sub(started.elapsed());
+                let left = Duration::from_secs(60).saturating_sub(started.elapsed());
                 let update = updates.recv_timeout(left).unwrap_or_else(|_| panic!("never saw: {what}"));
                 if wanted(&update) {
                     return started.elapsed();

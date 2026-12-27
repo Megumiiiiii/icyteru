@@ -501,6 +501,15 @@ async fn agents_and_the_inbox_are_kept_in_order() {
     app.send(Command::ReadInbox("jadwal".into(), true));
     app.until("read", |v| v.inbox.iter().all(|i| !i.unread)).await;
     app.send(Command::LoadInbox);
+    let view = app.until("schedules", |v| !v.jobs.is_empty()).await;
+    assert_eq!(
+        view.jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(),
+        ["cek", "pagi", "p0", "p1", "p2"]
+    );
+    assert!(view.jobs[1].failed && !view.jobs[2].active);
+    app.send(Command::RunJob("cek".into()));
+    let view = app.until("running", |v| v.jobs[0].running).await;
+    assert_eq!(view.alerts[0].text, "Started: Cek pm2");
     app.send(Command::NewChat);
     let view = app.until("a new chat", |v| v.active.is_empty()).await;
     assert!(!view.inbox[0].unread);

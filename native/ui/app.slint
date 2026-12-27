@@ -49,6 +49,8 @@ export struct ProfileItem { name: string, label: string, detail: string, initial
 
 export struct InboxItem { id: string, title: string, source: string, time: string, preview: string, unread: bool, running: bool }
 
+export struct JobItem { id: string, name: string, schedule: string, next: string, active: bool, running: bool, failed: bool }
+
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
 
 export struct Toast { id: string, text: string, detail: string, level: int, open: bool }
@@ -1772,6 +1774,43 @@ component ToastCard inherits Rectangle {
     }
 }
 
+// A scheduled job. Running it takes a second click: it may do real work.
+component JobRow inherits Rectangle {
+    in property <JobItem> item;
+    in property <bool> armed;
+    callback arm;
+    callback run;
+    height: 52px;
+    HorizontalLayout {
+        padding-left: 38px;
+        padding-right: 34px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text { min-width: 0px; text: root.item.name; color: root.item.active ? Theme.ink : Theme.muted; font-size: 13.5px; overflow: elide; }
+            HorizontalLayout {
+                spacing: 8px;
+                if root.item.failed: Text { text: "Last run failed"; color: Theme.danger; font-size: 11.5px; }
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.item.schedule; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+            }
+        }
+        Text { text: root.item.running ? "Working" : root.item.next; color: root.item.running ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; }
+        if root.item.active: VerticalLayout {
+            alignment: center;
+            Chip {
+                width: 92px;
+                height: 28px;
+                text: root.armed ? "Run it?" : "Run now";
+                primary: root.armed;
+                enabled: !root.item.running;
+                clicked => { if root.armed { root.run(); } else { root.arm(); } }
+            }
+        }
+    }
+}
+
 component InboxCard inherits Rectangle {
     in property <InboxItem> item;
     callback clicked;
@@ -1945,6 +1984,12 @@ export component AppWindow inherits Window {
     // Whether to ask Hermes again as well.
     callback inbox-changed(bool);
     callback inbox-mark(string, bool);
+    in property <[JobItem]> jobs;
+    in property <int> jobs-active;
+    in property <int> jobs-paused;
+    in-out property <bool> jobs-paused-shown;
+    private property <string> job-armed;
+    callback run-job(string);
     callback pin-agent(string, bool);
     callback hide-agent(string, bool);
     callback sidebar-resized;
@@ -3334,10 +3379,41 @@ export component AppWindow inherits Window {
                     text: name + " (" + root.inbox-counts[index] + ")";
                     primary: root.inbox-filter == index;
                     height: 28px;
-                    clicked => { root.inbox-filter = index; root.inbox-changed(false); }
+                    clicked => { root.inbox-filter = index; root.job-armed = ""; root.inbox-changed(false); }
                 }
             }
-            if root.inbox.length == 0: Text {
+            if root.inbox-filter == 1: VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-bottom: 6px;
+                    spacing: 10px;
+                    Text { text: "Schedules"; color: Theme.ink; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: root.jobs-active + " active"; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    if root.jobs-paused > 0: Chip {
+                        text: (root.jobs-paused-shown ? "Hide paused (" : "Show paused (") + root.jobs-paused + ")";
+                        height: 26px;
+                        clicked => { root.jobs-paused-shown = !root.jobs-paused-shown; root.inbox-changed(false); }
+                    }
+                }
+                ListView {
+                    // Leaves room for the results when there are any.
+                    height: min(root.jobs.length * 52px, (root.height - 190px) * (root.inbox.length == 0 ? 0.85 : 0.5));
+                    for job in root.jobs: JobRow {
+                        item: job;
+                        armed: root.job-armed == job.id;
+                        arm => { root.job-armed = job.id; }
+                        run => { root.job-armed = ""; root.run-job(job.id); }
+                    }
+                }
+                Rectangle {
+                    height: 42px;
+                    Rectangle { x: 24px; y: 6px; width: parent.width - 48px; height: 1px; background: Theme.line; }
+                    Text { x: 24px; y: 17px; text: root.inbox.length == 0 ? (root.inbox-read ? "No results yet" : "No unread results") : "Results"; color: root.inbox.length == 0 ? Theme.muted : Theme.ink; font-size: 13.5px; font-weight: 600; }
+                }
+            }
+            if root.inbox.length == 0 && root.inbox-filter == 1: Rectangle { vertical-stretch: 1; }
+            if root.inbox.length == 0 && root.inbox-filter != 1: Text {
                 vertical-stretch: 1;
                 text: root.inbox-read ? "Nothing here yet" : "Nothing unread";
                 color: Theme.muted;

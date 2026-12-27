@@ -151,6 +151,10 @@ pub fn draw(scene: Scene) -> SharedPixelBuffer<Rgb8Pixel> {
         Scene::LiquidLight | Scene::LiquidDark => SMOOTH,
         _ => SHARP,
     };
+    draw_at(scene, width, height)
+}
+
+fn draw_at(scene: Scene, width: usize, height: usize) -> SharedPixelBuffer<Rgb8Pixel> {
     let (w, h) = (width as f32, height as f32);
     let mut dice = Dice(0x2f6e_2b1d);
     let canvas = |color: &dyn Fn(f32, f32) -> Rgb| Canvas::new(width, height, color);
@@ -355,4 +359,20 @@ pub fn draw(scene: Scene) -> SharedPixelBuffer<Rgb8Pixel> {
         }
     }
     c.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scenes_are_drawn() {
+        use Scene::*;
+        for scene in [Stars, Sakura, Abyss, Antartika, Kraft, Nous, LiquidLight, LiquidDark, Galaxy, Sea] {
+            // Small, because it is slow without optimizations.
+            let picture = draw_at(scene, 240, 150);
+            let first = picture.as_slice()[0];
+            assert!(picture.as_slice().iter().any(|p| p.r.abs_diff(first.r) > 8), "{scene:?} is empty");
+        }
+    }
 }

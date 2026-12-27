@@ -79,6 +79,19 @@ pub struct Alert {
     pub gone: bool,
 }
 
+/// A scheduled job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub id: String,
+    pub name: String,
+    pub schedule: String,
+    /// When it runs next; 0 when unknown.
+    pub next: f64,
+    pub active: bool,
+    pub running: bool,
+    pub failed: bool,
+}
+
 /// What a scheduled job left in the Inbox.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Delivery {
@@ -199,6 +212,7 @@ pub struct View {
     pub version: String,
     pub profiles: Arc<Vec<Profile>>,
     pub inbox: Arc<Vec<Delivery>>,
+    pub jobs: Arc<Vec<Job>>,
     pub alerts: Arc<Vec<Alert>>,
     /// What Hermes learned from the open chat, and when.
     pub reviews: Vec<(f64, String)>,
@@ -271,6 +285,8 @@ pub enum Command {
     PinProfile(String, bool),
     HideProfile(String, bool),
     LoadInbox,
+    /// Run a scheduled job now, on top of its schedule.
+    RunJob(String),
     /// Mark a delivery read or unread.
     ReadInbox(String, bool),
     Rename(String, String),
@@ -352,6 +368,8 @@ enum Input {
     /// `None` from a gateway without an Inbox.
     Inbox(String, Option<Vec<Delivery>>),
     Avatar(String, image::RgbaImage),
+    Jobs(String, Result<Vec<Job>, String>),
+    JobStarted(String, Result<(), String>),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
     Slash(u64, String, Draft, Result<(String, Option<String>), String>),
@@ -687,6 +705,32 @@ fn profiles_from(payload: &Value) -> Vec<Profile> {
 
 fn sort_profiles(profiles: &mut [Profile]) {
     profiles.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.active.total_cmp(&a.active)));
+}
+
+/// The jobs that will run first come first, paused ones last.
+fn jobs_from(payload: &Value) -> Vec<Job> {
+    let mut jobs: Vec<Job> = rows_of(payload, &["jobs"])
+        .iter()
+        .filter_map(|row| {
+            let id = first_text(row, &["job_id", "id"]);
+            let next =
+                row["next_run_at"].as_str().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+            let state = row["state"].as_str().unwrap_or("");
+            (!id.is_empty()).then(|| Job {
+                name: Some(string(row, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone()),
+                schedule: first_text(row, &["schedule_display", "schedule"]),
+                next: next.map_or(0.0, |at| at.timestamp() as f64),
+                active: row["enabled"] != false && !matches!(state, "paused" | "completed"),
+                running: state == "running",
+                failed: row["last_status"]
+                    .as_str()
+                    .is_some_and(|status| matches!(status, "error" | "failed")),
+                id,
+            })
+        })
+        .collect();
+    jobs.sort_by(|a, b| b.active.cmp(&a.active).then(a.next.total_cmp(&b.next)));
+    jobs
 }
 
 fn deliveries_from(payload: &Value) -> Vec<Delivery> {
@@ -1150,6 +1194,7 @@ impl Client {
                     self.view.profile = name;
                     self.view.sessions = Default::default();
                     self.view.inbox = Default::default();
+                    self.view.jobs = Default::default();
                     self.new_chat();
                     self.refresh_sessions();
                 }
@@ -1171,7 +1216,17 @@ impl Client {
             }
             Command::LoadInbox => {
                 self.refresh_inbox();
+                self.refresh_jobs(Duration::ZERO);
                 return;
+            }
+            Command::RunJob(id) => {
+                let Some(conn) = self.conn.clone() else { return };
+                let path =
+                    format!("/api/cron/jobs/{}/trigger?profile={}", encode(&id), encode(&self.view.profile));
+                let name = self.view.jobs.iter().find(|j| j.id == id).map_or(id, |j| j.name.clone());
+                self.spawn(async move {
+                    Input::JobStarted(name, conn.post_json(&path, &json!({})).await.map(drop))
+                });
             }
             Command::ReadInbox(id, read) => {
                 let Some(conn) = self.conn.clone() else { return };
@@ -1345,6 +1400,16 @@ impl Client {
             let params = json!({ "limit": 200, "profile": profile });
             let items = conn.rpc("inbox.list", params).await.map(|body| deliveries_from(&body));
             Input::Inbox(profile, items.ok())
+        });
+    }
+
+    fn refresh_jobs(&mut self, after: Duration) {
+        let Some(conn) = self.conn.clone() else { return };
+        let profile = self.view.profile.clone();
+        self.spawn(async move {
+            sleep(after).await;
+            let path = format!("/api/cron/jobs?profile={}", encode(&profile));
+            Input::Jobs(profile, conn.get_json(&path).await.map(|body| jobs_from(&body)))
         });
     }
 
@@ -2398,6 +2463,18 @@ impl Client {
                     self.view.inbox = Arc::new(items);
                 }
             }
+            Input::Jobs(profile, jobs) => match jobs {
+                Ok(jobs) if profile == self.view.profile => self.view.jobs = Arc::new(jobs),
+                Err(error) => self.view.notice = format!("Could not load the schedules: {error}"),
+                _ => {}
+            },
+            Input::JobStarted(name, result) => match result {
+                Ok(()) => {
+                    self.alert("", SUCCESS, &format!("Started: {name}"), "", Some(BRIEF));
+                    self.refresh_jobs(Duration::from_secs(2));
+                }
+                Err(error) => self.alert("", ERROR, &format!("Could not start {name}"), &error, Some(BRIEF)),
+            },
             Input::SessionSaved(result) => {
                 if let Err(error) = result {
                     self.view.notice = error;
