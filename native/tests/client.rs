@@ -634,3 +634,27 @@ async fn system_news_and_reviews_arrive() {
     app.send(Command::NewChat);
     app.until("another chat", |v| v.active.is_empty() && v.reviews.is_empty()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preamble_leaves_the_thought_while_the_call_runs() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Send("preamble".into()));
+    let view = app.until("the first one", |v| last(v) == "Aku cek dulu berkasnya.").await;
+    let message = view.messages.last().unwrap();
+    assert!(view.streaming && message.tools[0].running);
+    assert_eq!(message.thoughts[0].text, "I should look at file 0.\n\nThen decide.");
+    let both = "Aku cek dulu berkasnya.\n\nKetemu, sekarang aku perbaiki.";
+    let view = app.until("the second one", |v| last(v) == both).await;
+    let message = view.messages.last().unwrap();
+    assert!(message.tools[0].at < message.tools[1].at && message.tools[1].at == both.len());
+
+    // The stored chat reads the same.
+    let view = app.until("stored", |v| !v.streaming && v.messages.len() == 4).await;
+    let texts: Vec<_> = view.messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["preamble", "Aku cek dulu berkasnya.", "Ketemu, sekarang aku perbaiki.", "Beres semua."]
+    );
+}

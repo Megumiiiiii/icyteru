@@ -97,6 +97,13 @@ pub struct Message {
 }
 
 impl Message {
+    /// The newest thought that calls followed without a word in between.
+    fn hidden_preamble(&self) -> Option<usize> {
+        let which = self.thoughts.iter().rposition(|t| t.after < self.tools.len())?;
+        let thought = &self.thoughts[which];
+        (thought.at == self.text.len() && thought.text.trim().contains("\n\n")).then_some(which)
+    }
+
     fn new(id: String, role: Role, text: String) -> Self {
         Self {
             id,
@@ -357,7 +364,7 @@ impl Transcript {
                 });
                 continue;
             }
-            let (role, text, media) = match role {
+            let (role, mut text, media) = match role {
                 "user" => {
                     let (text, media) = split_user(&text);
                     (Role::User, text, media)
@@ -369,10 +376,12 @@ impl Transcript {
             let mut thoughts = Vec::new();
             if role == Role::Assistant {
                 called = timestamp;
-                let reasoning =
-                    ["reasoning_content", "reasoning"].iter().filter_map(|key| row[*key].as_str());
-                if let Some(text) = reasoning.map(str::trim).find(|text| !text.is_empty()) {
-                    thoughts.push(Thought { text: text.to_string(), after: 0, at: 0 });
+                let (thought, said) = reasoning_of(row);
+                if !thought.is_empty() {
+                    thoughts.push(Thought { text: thought, after: 0, at: 0 });
+                }
+                if !said.is_empty() {
+                    text = said;
                 }
             }
             if text.trim().is_empty() && media.is_empty() && thoughts.is_empty() {
@@ -386,6 +395,40 @@ impl Transcript {
             messages.push(Message { media, reply, timestamp, thoughts, ..Message::new(id, role, text) });
         }
         Self { messages: messages.into_iter().map(Arc::new).collect(), ..Default::default() }
+    }
+
+    /// The step that just began a call may have said its preamble as a thought.
+    /// Only the stored row tells the two apart.
+    pub fn may_hide_preamble(&self) -> bool {
+        self.messages.last().filter(|m| m.pending).is_some_and(|m| m.hidden_preamble().is_some())
+    }
+
+    /// Take the preamble out of the thought, as the stored rows have it.
+    pub fn reveal_preamble(&mut self, rows: &[Value]) -> bool {
+        let Some(message) = self.messages.last_mut().filter(|m| m.pending) else { return false };
+        let Some(which) = message.hidden_preamble() else { return false };
+        let live = one_line(&message.thoughts[which].text);
+        let step = rows.iter().filter(|row| row["role"] == "assistant").map(reasoning_of);
+        let Some((thought, said)) =
+            step.into_iter().find(|(a, b)| !b.is_empty() && one_line(&format!("{a} {b}")) == live)
+        else {
+            return false;
+        };
+        let message = Arc::make_mut(message);
+        let (end, after) = (message.text.len(), message.thoughts[which].after);
+        if message.segments.is_empty() && !message.text.is_empty() {
+            message.segments.push(("before".into(), message.text.clone()));
+        }
+        message.segments.push((format!("preamble:{after}"), said.clone()));
+        if !message.text.is_empty() {
+            message.text.push_str("\n\n");
+        }
+        message.text.push_str(&said);
+        message.thoughts[which].text = thought;
+        let now = message.text.len();
+        message.tools.iter_mut().skip(after).filter(|t| t.at == end).for_each(|t| t.at = now);
+        message.thoughts.iter_mut().skip(which + 1).filter(|t| t.at == end).for_each(|t| t.at = now);
+        true
     }
 
     pub fn push_user(&mut self, id: String, text: &str, media: Vec<Media>, reply: Option<ReplyTo>) {
@@ -681,6 +724,45 @@ impl Transcript {
 
 fn key(name: &str) -> String {
     name.to_lowercase().replace(['_', '-'], "")
+}
+
+/// What a stored step thought, and what it said although it came as a thought.
+///
+/// Claude at times sends the words before a call as a second block of thinking
+/// and leaves the reply empty. Hermes stores all blocks joined and then each
+/// one again.
+fn reasoning_of(row: &Value) -> (String, String) {
+    let whole = ["reasoning_content", "reasoning"].iter().filter_map(|key| row[*key].as_str());
+    let Some(whole) = whole.map(str::trim).find(|text| !text.is_empty()) else { return Default::default() };
+    let details = match &row["reasoning_details"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+        other => other.clone(),
+    };
+    let mut blocks: Vec<String> = details
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "thinking")
+        .filter_map(|block| block["thinking"].as_str())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .collect();
+    if blocks.len() < 2 {
+        let parts: Vec<&str> = whole.split("\n\n\n\n").map(str::trim).filter(|p| !p.is_empty()).collect();
+        let (first, second) = parts.split_at(parts.len() / 2);
+        if first.len() < 2 || first != second {
+            return (whole.to_string(), String::new());
+        }
+        blocks = first.iter().map(|part| part.to_string()).collect();
+    }
+    let calls = match &row["tool_calls"] {
+        Value::Array(calls) => !calls.is_empty(),
+        Value::String(calls) => calls.trim_start().starts_with("[{"),
+        _ => false,
+    };
+    let silent = row["content"].as_str().is_none_or(|text| text.trim().is_empty());
+    let said = if calls && silent { blocks.pop().unwrap_or_default() } else { String::new() };
+    (blocks.join("\n\n"), said)
 }
 
 fn one_line(text: &str) -> String {
@@ -1119,5 +1201,63 @@ mod tests {
             tool("todo_list", json!({"todos": [{"id": "b", "content": "Dua", "status": "pending"}]}), "");
         assert_eq!(todos_of(&[&started]).unwrap().len(), 1);
         assert_eq!(todos_of(&[&tool("terminal", json!({}), "x")]), None);
+    }
+
+    fn step(thinking: &str, said: &str, content: &str) -> Value {
+        // The way Hermes stores two blocks.
+        let (a, b) = (format!("{thinking}\n\n"), format!("{said}\n\n"));
+        json!({
+            "role": "assistant", "content": content, "timestamp": 10,
+            "reasoning_content": format!("{a}\n\n{b}\n\n{a}\n\n{b}"),
+            "tool_calls": [{"id": "c", "function": {"name": "terminal", "arguments": "{}"}}],
+        })
+    }
+
+    #[test]
+    fn a_preamble_sent_as_a_thought_is_said() {
+        let mut row = step("One.\n\nTwo.", "Aku cek dulu.", "");
+        assert_eq!(reasoning_of(&row), ("One.\n\nTwo.".into(), "Aku cek dulu.".into()));
+        // Blocks that end without a gap are only told apart by the details.
+        row["reasoning_content"] = "One.\n\nSaid\n\nOne.\n\nSaid".into();
+        assert_eq!(reasoning_of(&row).1, "");
+        row["reasoning_details"] =
+            json!([{"type": "thinking", "thinking": "One."}, {"type": "thinking", "thinking": "Said"}]);
+        assert_eq!(reasoning_of(&row), ("One.".into(), "Said".into()));
+        row["reasoning_details"] = row["reasoning_details"].to_string().into();
+        assert_eq!(reasoning_of(&row), ("One.".into(), "Said".into()));
+        row["tool_calls"] = row["tool_calls"].to_string().into();
+        assert_eq!(reasoning_of(&row).1, "Said");
+        // With a reply of its own nothing moves, but nothing is repeated.
+        assert_eq!(reasoning_of(&step("A", "B", "Halo")), ("A\n\nB".into(), String::new()));
+        // One block stays as it is.
+        let single = json!({"role": "assistant", "content": "", "reasoning_content": "A\n\nB", "tool_calls": [{"id": "c"}]});
+        assert_eq!(reasoning_of(&single), ("A\n\nB".into(), String::new()));
+
+        let t = Transcript::from_rows(&[step("Mikir", "Aku cek dulu.", "")]);
+        assert_eq!(text(&t), ["Aku cek dulu."]);
+        assert_eq!(t.messages[0].thoughts[0].text, "Mikir");
+    }
+
+    #[test]
+    fn a_running_step_lets_go_of_its_preamble() {
+        let mut t = Transcript::default();
+        t.apply("reasoning.delta", &json!({"text": "One.\n\nTwo.\n\n"}));
+        t.apply("reasoning.delta", &json!({"text": "Aku cek dulu.\n\n"}));
+        assert!(!t.may_hide_preamble());
+        t.apply("tool.start", &json!({"tool_id": "c", "name": "terminal"}));
+        assert!(t.may_hide_preamble());
+        assert!(!t.reveal_preamble(&[step("Lain", "Bukan ini.", "")]));
+        assert!(t.reveal_preamble(&[step("One.\n\nTwo.", "Aku cek dulu.", "")]));
+        let message = &t.messages[0];
+        assert_eq!(
+            (message.text.as_str(), message.thoughts[0].text.as_str()),
+            ("Aku cek dulu.", "One.\n\nTwo.")
+        );
+        assert_eq!((message.thoughts[0].at, message.tools[0].at), (0, message.text.len()));
+        assert!(!t.may_hide_preamble());
+        // What is said next goes below it.
+        t.apply("tool.complete", &json!({"tool_id": "c", "name": "terminal", "result": "ok"}));
+        t.apply("message.delta", &json!({"text": "Lanjut", "offset": 0, "turn_id": "a", "segment": 1}));
+        assert_eq!(text(&t), ["Aku cek dulu.\n\nLanjut"]);
     }
 }

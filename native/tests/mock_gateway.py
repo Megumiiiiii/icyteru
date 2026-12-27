@@ -307,6 +307,20 @@ async def socket(request):
                              "tool_calls": [{"id": f"h{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
                 rows.append({"role": "tool", "tool_call_id": f"h{step}", "content": json.dumps(result), "timestamp": time.time()})
             answer = "Sudah selesai, semuanya aman."
+        elif text == "preamble":
+            # Claude's way: the words before a call come as a second thought.
+            for step, said in enumerate(("Aku cek dulu berkasnya.", "Ketemu, sekarang aku perbaiki.")):
+                first, second = f"I should look at file {step}.\n\nThen decide.\n\n", said + "\n\n"
+                for part in (first, second):
+                    await event("reasoning.delta", {"text": part}, session)
+                call = {"id": f"p{step}", "function": {"name": "terminal", "arguments": json.dumps({"command": f"ls {step}"})}}
+                await event("tool.start", {"tool_id": f"p{step}", "name": "terminal", "args": {"command": f"ls {step}"}}, session)
+                rows.append({"role": "assistant", "content": "", "reasoning_content": "\n\n".join([first, second, first, second]),
+                             "timestamp": time.time(), "tool_calls": [call]})
+                await asyncio.sleep(2.5)
+                await event("tool.complete", {"tool_id": f"p{step}", "name": "terminal", "result": "ok"}, session)
+                rows.append({"role": "tool", "tool_call_id": f"p{step}", "content": "ok", "timestamp": time.time()})
+            answer = "Beres semua."
         elif text in ("steps", "steps done"):
             for step in range(14):
                 await event("reasoning.delta", {"text": f"Langkah {step + 1}: cek berkas berikutnya."}, session)

@@ -557,6 +557,8 @@ enum Input {
     JobStarted(String, Result<(), String>),
     /// The newest stored rows, to see which steers were read.
     SteerRows(u64, Vec<Value>),
+    /// Stored steps of the running turn, and which try this was.
+    StepRows(u64, Vec<Value>, u32),
     Slash(u64, String, Draft, Result<(String, Option<String>), String>),
     Compressed(String, Result<(String, Option<String>), String>),
     CompressExpired(String),
@@ -2075,6 +2077,22 @@ impl Client {
         });
     }
 
+    /// The row of a step is stored about when its calls begin.
+    fn look_for_preamble(&self, tries: u32) {
+        let (Some(conn), Some(live)) = (self.conn.clone(), &self.live) else { return };
+        let path = format!(
+            "/api/sessions/{}/messages?limit=8&offset=0&order=latest&tool_preview_chars=64&profile={}",
+            encode(&live.stored),
+            encode(&live.profile)
+        );
+        let epoch = self.chat_epoch;
+        self.spawn(async move {
+            sleep(Duration::from_millis(400) * tries).await;
+            let body = conn.get_json(&path).await.unwrap_or_default();
+            Input::StepRows(epoch, rows_of(&body, &["messages"]).to_vec(), tries)
+        });
+    }
+
     /// Turn waiting steers of the open chat into messages: those that were read, or all.
     fn land_steers(&mut self, all: bool) {
         let chat = self.key();
@@ -2909,6 +2927,18 @@ impl Client {
                     self.spawn(async move { Input::Rows(epoch, latest_history(conn, id, profile).await) });
                 }
             }
+            Input::StepRows(epoch, rows, tries) => {
+                if epoch != self.chat_epoch || !self.transcript.may_hide_preamble() {
+                    return;
+                }
+                if !self.transcript.reveal_preamble(&rows) {
+                    // Most thoughts hold no preamble, so it soon gives up.
+                    if tries < 3 {
+                        self.look_for_preamble(tries + 1);
+                    }
+                    return;
+                }
+            }
             Input::Rows(epoch, Ok(history)) if epoch == self.chat_epoch => {
                 // Stored rows replace the live copy only when they hold the same ending.
                 let fresh = Transcript::from_rows(&history.rows);
@@ -3336,6 +3366,9 @@ impl Client {
                 }
                 let applied = self.transcript.apply(kind, payload);
                 let busy = self.transcript.messages.iter().flat_map(|m| &m.tools).any(|tool| tool.running);
+                if kind == "tool.start" && self.transcript.may_hide_preamble() {
+                    self.look_for_preamble(1);
+                }
                 if kind == "tool.complete" && !busy {
                     let chat = self.key();
                     self.steers.iter_mut().filter(|s| s.chat == chat).for_each(|s| s.read = true);
