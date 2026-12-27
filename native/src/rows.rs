@@ -223,6 +223,12 @@ enum Piece {
     Footer(Box<Row>),
 }
 
+fn bubble(text: &str, sessions: &[Session]) -> StyledText {
+    markdown::bubble(&link_mentions(text, sessions))
+        .and_then(|text| StyledText::from_markdown(&text).ok())
+        .unwrap_or_else(|| StyledText::from_plain_text(text))
+}
+
 fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
     let mut out = Vec::new();
     if message.role == Role::User {
@@ -238,8 +244,15 @@ fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
             text = after.trim_start();
         }
         if !text.is_empty() {
-            let styled = StyledText::from_plain_text(text);
-            rows.push(Row { styled, text: text.into(), ..row(RowKind::User) });
+            let styled = bubble(text, sessions);
+            let (note, flag) = match &message.reply {
+                Some(reply) => {
+                    let words = reply.excerpt.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
+                    (words.into(), reply.from_user)
+                }
+                None => Default::default(),
+            };
+            rows.push(Row { styled, note, flag, text: text.into(), ..row(RowKind::User) });
         }
         rows.extend(mentions);
         rows.extend(message.media.iter().map(|media| media_row(media, true)));
@@ -467,6 +480,8 @@ pub struct Source {
     pub streaming: bool,
     pub thoughts: bool,
     pub links: bool,
+    /// Steers that wait to be read, below everything else.
+    pub steers: Vec<String>,
     pub live: Arc<Vec<LiveAgent>>,
     pub children: Arc<Vec<Child>>,
 }
@@ -756,6 +771,13 @@ impl Rows {
             group.rows(running == Some(index), &self.open, &mut rows);
             out.splice(*at..*at, rows);
         }
+        for text in &source.steers {
+            let styled = bubble(text, &source.sessions);
+            out.push(Row { styled, text: text.as_str().into(), depth: 1, ..row(RowKind::User) });
+        }
+        if !source.steers.is_empty() {
+            out.push(Row { label: "Not read yet".into(), ..row(RowKind::Time) });
+        }
         (self.lists, self.agents) = (kept, team);
         out
     }
@@ -809,7 +831,7 @@ mod tests {
     fn the_model_follows_streaming_and_prepending() {
         let mut t = Transcript::default();
         let mut rows = Rows::default();
-        t.push_user("local-1".into(), "hai", vec![]);
+        t.push_user("local-1".into(), "hai", vec![], None);
         t.apply("message.delta", &json!({"text": "Satu"}));
         show(&mut rows, &t);
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Time, RowKind::Text]);
@@ -867,7 +889,7 @@ mod tests {
         assert_eq!(kinds(&rows)[4..7], [Tool, Code, Code]);
 
         // Unfolded while it runs, folded once it is done; a fold by hand stays.
-        t.push_user("local-2".into(), "lagi", vec![]);
+        t.push_user("local-2".into(), "lagi", vec![], None);
         t.apply("reasoning.delta", &json!({ "text": "Baru" }));
         show(&mut rows, &t);
         let all = kinds(&rows);
@@ -892,7 +914,7 @@ mod tests {
         assert_eq!(link_mentions("a@session:x/y @session:kosong", &[]), "a@session:x/y @session:kosong");
 
         let mut t = Transcript::default();
-        t.push_user("local-1".into(), "@session:default/a-1 @session:rin/b\n\ncek", vec![]);
+        t.push_user("local-1".into(), "@session:default/a-1 @session:rin/b\n\ncek", vec![], None);
         let mut rows = Rows::default();
         rows.update(Source { messages: t.messages, sessions: Arc::new(sessions), ..Source::default() });
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Mention, RowKind::Mention, RowKind::Time]);
@@ -904,7 +926,7 @@ mod tests {
     fn a_turn_ends_with_its_tasks_and_agents() {
         let mut t = Transcript::default();
         let mut rows = Rows::default();
-        t.push_user("local-1".into(), "kerjakan", vec![]);
+        t.push_user("local-1".into(), "kerjakan", vec![], None);
         let todo = |status: &str| json!({"todos": [{"id": "a", "content": "Satu", "status": status}, {"id": "b", "content": "Dua"}]});
         t.apply("tool.start", &json!({"tool_id": "1", "name": "todo_list", "args": todo("in_progress")}));
         t.apply("tool.start", &json!({"tool_id": "2", "name": "delegate_task", "args": {"goal": "Cari"}}));
@@ -924,7 +946,7 @@ mod tests {
             &json!({"tool_id": "1", "name": "todo_list", "result": todo("completed").to_string()}),
         );
         t.apply("message.complete", &json!({"text": "Lihat https://a.id/b"}));
-        t.push_user("local-2".into(), "lagi", vec![]);
+        t.push_user("local-2".into(), "lagi", vec![], None);
         rows.update(Source { messages: t.messages.clone(), links: true, ..Source::default() });
         assert_eq!(kinds(&rows), [User, Time, Group, Text, Link, Todo, Agents, Copy, User, Time]);
         let card = rows.model.row_data(5).unwrap();
@@ -933,5 +955,19 @@ mod tests {
         assert_eq!((link.label.as_str(), link.note.as_str()), ("a.id", "/b"));
         let video = link_row("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3");
         assert!(video.flag && video.key.ends_with("/dQw4w9WgXcQ/hqdefault.jpg"));
+    }
+
+    #[test]
+    fn an_answer_shows_what_it_answers() {
+        let mut rows = Rows::default();
+        let quoted = json!({"reply_to": {"author": "assistant", "excerpt": "dua\nbaris"}});
+        let t = Transcript::from_rows(&[
+            json!({"row_id": 1, "role": "user", "content": "oke", "display_metadata": quoted}),
+            json!({"row_id": 2, "role": "user", "content": "oke", "display_metadata": quoted.to_string()}),
+            json!({"row_id": 3, "role": "user", "content": "- oke"}),
+        ]);
+        show(&mut rows, &t);
+        let notes: Vec<_> = rows.model.iter().filter(|r| r.kind == RowKind::User).map(|r| r.note).collect();
+        assert_eq!(notes, ["dua baris", "dua baris", ""]);
     }
 }

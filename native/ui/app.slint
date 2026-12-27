@@ -340,13 +340,15 @@ component Caret inherits Rectangle {
 // Copies something and says so for a moment.
 component CopyButton inherits Rectangle {
     callback clicked;
+    in property <string> label: "Copy";
+    out property <string> hint: done ? "Copied" : touch.has-hover ? label : "";
     private property <bool> done;
     width: 26px;
     height: 24px;
     border-radius: 6px;
     background: touch.has-hover ? Theme.line : transparent;
     accessible-role: button;
-    accessible-label: done ? "Copied" : "Copy";
+    accessible-label: done ? "Copied" : label;
     accessible-action-default => { touch.clicked(); }
     Path {
         width: 14px;
@@ -360,6 +362,31 @@ component CopyButton inherits Rectangle {
     }
     Timer { interval: 1.5s; running: root.done; triggered => { root.done = false; } }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.done = true; root.clicked(); } }
+}
+
+// A button that is only a drawing; whoever shows it can name it on hover.
+component GlyphButton inherits Rectangle {
+    in property <string> label;
+    in property <string> commands;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked;
+    width: 28px;
+    height: 26px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { touch.clicked(); }
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: touch.has-hover ? Theme.ink : Theme.muted;
+        stroke-width: 1.3px;
+        commands: root.commands;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // Floats over the end of the chat while it is scrolled away from it.
@@ -703,6 +730,7 @@ component Badge inherits Rectangle {
 
 component MessageRow inherits TouchArea {
     in property <Row> entry;
+    in property <string> assistant: "Hermes";
     in property <int> index;
     private property <int> probes: Span.probes;
     changed probes => { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); }
@@ -739,16 +767,38 @@ component MessageRow inherits TouchArea {
         if root.entry.kind == RowKind.user: HorizontalLayout {
             alignment: end;
             Rectangle {
-                width: min(root.column * 0.78, bubble-text.preferred-width + 30px);
-                background: Theme.user;
+                width: min(root.column * 0.78, max(bubble-text.preferred-width + 30px, root.entry.note != "" ? quoted.preferred-width + 48px : 0px));
+                private property <string> who: root.entry.flag ? "You:" : root.assistant + ":";
+                // Only measured: the shown one is cut off where the bubble ends.
+                quoted := Text { visible: false; text: parent.who + "  " + root.entry.note; font-size: 12px; font-weight: 600; }
+                // A steer is only a shadow of a message until Hermes reads it.
+                private property <bool> waiting: root.entry.depth == 1;
+                background: Theme.user.with-alpha(waiting ? 0.35 : 1);
+                border-width: waiting ? 1px : 0px;
+                border-color: Theme.accent.with-alpha(0.35);
                 border-radius: 16px;
                 VerticalLayout {
                     padding: 10px;
                     padding-left: 14px;
                     padding-right: 14px;
+                    spacing: 7px;
+                    if root.entry.note != "": Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: Theme.bg.with-alpha(0.35);
+                        clip: true;
+                        Rectangle { x: 0; width: 3px; background: Theme.accent; }
+                        HorizontalLayout {
+                            padding-left: 11px;
+                            padding-right: 9px;
+                            spacing: 6px;
+                            Text { text: root.entry.flag ? "You:" : root.assistant + ":"; color: Theme.ink; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; min-width: 0px; text: root.entry.note; color: Theme.ink.with-alpha(0.8); font-size: 12px; overflow: elide; vertical-alignment: center; }
+                        }
+                    }
                     bubble-text := Rich {
  owner: root.entry.id;
- line: root.index; text: root.entry.styled; }
+ line: root.index; default-color: Theme.ink.with-alpha(root.entry.depth == 1 ? 0.6 : 1); text: root.entry.styled; link-clicked(link) => { root.open-link(link); } }
                 }
             }
         }
@@ -1213,11 +1263,14 @@ component MessageRow inherits TouchArea {
         if root.entry.kind == RowKind.error: Text { text: root.entry.text; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
         if root.entry.kind == RowKind.copy: HorizontalLayout {
             alignment: start;
-            spacing: 6px;
-            Chip { text: "Copy reply"; height: 24px; clicked => { root.copy(root.entry.text); } }
-            Chip { text: "Reply"; height: 24px; clicked => { root.reply(root.entry.label, root.entry.text); } }
-            Chip { text: "Regenerate"; height: 24px; clicked => { root.retry(root.entry.label); } }
-            StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
+            spacing: 2px;
+            copy-reply := CopyButton { width: 28px; height: 26px; label: "Copy reply"; clicked => { root.copy(root.entry.text); } }
+            answer := GlyphButton { label: "Reply"; commands: "M9.5 6 L4 11.5 L9.5 17 M4 11.5 H14 A6 6 0 0 1 20 17.5 V19"; clicked => { root.reply(root.entry.label, root.entry.text); } }
+            again := GlyphButton { label: "Regenerate"; commands: "M20 12 A8 8 0 1 1 17.2 5.9 L20 8.5 M20 3.5 V8.5 H15"; clicked => { root.retry(root.entry.label); } }
+            Rectangle { width: 6px; }
+            // Names the button under the pointer in place of the time.
+            if copy-reply.hint == "" && !answer.hovered && !again.hovered: StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
+            if copy-reply.hint != "" || answer.hovered || again.hovered: Text { text: copy-reply.hint != "" ? copy-reply.hint : answer.hovered ? answer.label : again.label; color: Theme.ink; font-size: 11.5px; vertical-alignment: center; }
         }
         if root.entry.kind == RowKind.earlier: HorizontalLayout {
             alignment: center;
@@ -1401,7 +1454,6 @@ export component AppWindow inherits Window {
     private property <bool> queue-open;
     in-out property <string> editing-id;
     in-out property <string> editing-text;
-    in property <string> steer-note;
     in property <bool> compress-visible;
     in property <bool> compress-running;
     in property <bool> compress-failed;
@@ -1419,6 +1471,7 @@ export component AppWindow inherits Window {
     in property <string> model-confirm;
     in property <string> reasoning;
     in property <string> reasoning-label;
+    private property <string> assistant: root.profile-index >= 0 && root.profile-index < root.profiles.length ? root.profiles[root.profile-index] : "Hermes";
     private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
 
     in-out property <bool> software-renderer;
@@ -1593,6 +1646,7 @@ export component AppWindow inherits Window {
             root.context-pick(action);
         }
     }
+    public function end-draft() { composer.set-selection-offsets(100000000, 100000000); }
     public function focus-composer() {
         composer.focus();
         composer.set-selection-offsets(100000000, 100000000);
@@ -1744,6 +1798,7 @@ export component AppWindow inherits Window {
                         changed visible-height => { if root.follow { root.pin(); } }
                         for row[index] in root.rows: MessageRow {
                             entry: row;
+                            assistant: root.assistant;
                             index: index;
                             copy(text) => { root.copy(text); }
                             open-link(link) => { root.open-link(link); }
@@ -1806,12 +1861,6 @@ export component AppWindow inherits Window {
                             Text { text: root.compress-text; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
                         }
                     }
-                }
-                if root.steer-note != "": HorizontalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 6px;
-                    Text { text: root.steer-note; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
                 }
                 if root.tasks.length > 0: HorizontalLayout {
                     padding-left: 14px;
@@ -2225,7 +2274,7 @@ export component AppWindow inherits Window {
                                             visible: composer.text == "" && composer.preedit-text == "";
                                             x: 0;
                                             height: 100%;
-                                            text: root.online ? "Message " + (root.profile-index >= 0 && root.profile-index < root.profiles.length ? root.profiles[root.profile-index] : "Hermes") : "Waiting for the gateway…";
+                                            text: root.online ? "Message " + root.assistant : "Waiting for the gateway…";
                                             color: Theme.muted;
                                             font-size: 14.5px;
                                             vertical-alignment: center;

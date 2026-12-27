@@ -17,7 +17,7 @@ use crate::{
     gateway::{self, Conn, Credentials, LOST, SocketEvent},
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
-    transcript::{Media, Message, Role, Transcript, is_delegate},
+    transcript::{Media, Message, Role, STEER, Transcript, is_delegate, now},
 };
 
 const PAGE: usize = 120;
@@ -179,16 +179,28 @@ pub struct View {
     pub global_reasoning: String,
     pub queued: Vec<Queued>,
     pub compress: Option<Compress>,
-    /// Shown until Hermes reads a steer, with the time it was sent.
-    pub steer: Option<(String, Instant)>,
-    /// A draft that could not be sent, numbered so it is put back only once.
-    pub restore: Option<(u64, Arc<Draft>)>,
+    /// Steers of the open chat that Hermes has not read yet.
+    pub steers: Vec<String>,
+    /// Drafts that could not be sent, each with its chat (see `key`), and numbered
+    /// so it is put back only once.
+    pub restore: Vec<(u64, String, Arc<Draft>)>,
     pub connection: Option<Arc<Card>>,
     pub quotas: Arc<Vec<Quota>>,
     pub tasks: Arc<Vec<Task>>,
     /// Subagents at work, and the stored chats of all of them.
     pub agents: Arc<Vec<LiveAgent>>,
     pub children: Arc<Vec<Child>>,
+}
+
+impl View {
+    /// Names the open chat, or the one about to be started, across profiles.
+    pub fn key(&self) -> String {
+        chat_key(&self.profile, &self.active)
+    }
+}
+
+fn chat_key(profile: &str, stored: &str) -> String {
+    format!("{profile}/{stored}")
 }
 
 /// Receives a file's contents, off the UI thread.
@@ -266,18 +278,19 @@ enum Input {
     Earlier(u64, Result<History, String>),
     Resumed(u64, Result<Value, String>),
     Created(u64, Value),
-    Submitted(u64, Sent, Result<Value, String>),
+    Submitted(u64, String, Sent, Result<Value, String>),
     Queued(Queued, Draft, Result<Value, String>),
     PollQueue,
     Receipts(Vec<(String, Value)>),
     QueueEdited(String, String, Result<Value, String>),
     /// The entry left the queue; its text goes out as a steer when set.
     QueueRemoved(String, Option<String>, Result<bool, String>),
-    Steered(u64, Draft, Result<Option<String>, String>),
-    Slash(u64, Draft, Result<(String, Option<String>), String>),
+    /// Whether the running turn took the steer with this id.
+    Steered(u64, String, Result<bool, String>),
+    QueueSteered(String),
+    Slash(u64, String, Draft, Result<(String, Option<String>), String>),
     Compressed(String, Result<(String, Option<String>), String>),
     CompressExpired(String),
-    SteerExpired(Instant),
     Models(u64, Result<Inventory, String>),
     ModelChanged(u64, Result<ModelChange, String>),
     Reasoning(u64, String, String),
@@ -346,6 +359,19 @@ impl Target {
     }
 }
 
+/// Words sent into a running turn, until Hermes reads them.
+struct Steer {
+    id: String,
+    chat: String,
+    draft: Draft,
+    sent: f64,
+    redirect: bool,
+    /// The gateway has it.
+    accepted: bool,
+    /// The running calls ended since, and with them it is read.
+    read: bool,
+}
+
 struct Live {
     live: String,
     stored: String,
@@ -374,11 +400,11 @@ struct Client {
     generation: i64,
     admission: String,
     /// Prompt whose socket died before the gateway confirmed it.
-    resend: Option<Sent>,
+    /// A prompt lost with its connection, and the chat it belongs to.
+    resend: Option<(String, Sent)>,
     polling: bool,
     thoughts: bool,
-    /// Hermes passed a point where it reads the shown steer.
-    steer_read: bool,
+    steers: Vec<Steer>,
     restores: u64,
     model_pick: Option<ModelPick>,
     /// Prompts waiting in other chats, and those answered since the last poll.
@@ -413,7 +439,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         resend: None,
         polling: false,
         thoughts: false,
-        steer_read: false,
+        steers: vec![],
         restores: 0,
         model_pick: None,
         remote: vec![],
@@ -443,6 +469,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
 }
 
 const OFFLINE: &str = "Not connected to Hermes yet.";
+const UNSURE: &str = "The connection was lost, so check the chat before sending it again.";
 const LATE_STEER: &str = "The task ended before your steer arrived, so it goes in as a new message.";
 const PAUSED: &str = "Connection lost. Hermes keeps compressing; checking again after reconnecting…";
 
@@ -856,6 +883,7 @@ impl Client {
             },
             // Every chat's queue is tracked, but only the open one is shown.
             queued: self.view.queued.iter().filter(|q| q.session == stored).cloned().collect(),
+            steers: self.steers.iter().filter(|s| s.chat == self.key()).map(|s| s.draft.body()).collect(),
             active: stored,
             messages: self.transcript.messages.clone(),
             streaming: self.transcript.streaming,
@@ -1017,7 +1045,6 @@ impl Client {
         self.view.has_more = false;
         self.view.loading = false;
         self.view.prompt = None;
-        self.view.steer = None;
         self.view.connection = None;
         self.view.tasks = Default::default();
         self.view.agents = Default::default();
@@ -1111,11 +1138,36 @@ impl Client {
         })
     }
 
+    /// Names the open chat the way `View::key` does.
+    fn key(&self) -> String {
+        chat_key(&self.view.profile, self.live.as_ref().map_or("", |live| &live.stored))
+    }
+
     /// Put a draft back in the composer and say why it was not sent.
     fn give_back(&mut self, draft: Draft, reason: &str) {
+        self.give_back_to(self.key(), draft, reason);
+    }
+
+    /// The same for a chat that may have been left meanwhile.
+    fn give_back_to(&mut self, chat: String, draft: Draft, reason: &str) {
+        self.view.notice = match chat == self.key() {
+            true => reason.into(),
+            false => format!("A message in another chat was not sent and waits there as a draft. {reason}"),
+        };
         self.restores += 1;
-        self.view.restore = Some((self.restores, Arc::new(draft)));
-        self.view.notice = reason.into();
+        self.view.restore.push((self.restores, chat, Arc::new(draft)));
+        // The view has long taken the older ones.
+        let extra = self.view.restore.len().saturating_sub(8);
+        self.view.restore.drain(..extra);
+    }
+
+    fn send_again(&mut self) {
+        let Some((chat, sent)) = self.resend.take() else { return };
+        if chat == self.key() {
+            self.submit(sent, false);
+        } else {
+            self.give_back_to(chat, sent.draft, UNSURE);
+        }
     }
 
     /// Decide what a composed message is: an answer, a command or a prompt.
@@ -1157,10 +1209,10 @@ impl Client {
             "new" => self.command(Command::NewChat),
             _ => {
                 let Some(target) = self.target() else { return self.give_back(draft, OFFLINE) };
-                let epoch = self.chat_epoch;
+                let (epoch, chat) = (self.chat_epoch, self.key());
                 self.spawn(async move {
                     let result = async { target.ready().await?.slash(&body).await };
-                    Input::Slash(epoch, draft, result.await)
+                    Input::Slash(epoch, chat, draft, result.await)
                 });
             }
         }
@@ -1193,10 +1245,10 @@ impl Client {
                 bytes: Some(file.bytes.clone()),
             });
             let media = media.collect();
-            self.transcript.push_user(id, &sent.draft.body(), media);
+            self.transcript.push_user(id, &sent.draft.body(), media, sent.draft.reply.clone());
         }
         self.transcript.streaming = true;
-        let epoch = self.chat_epoch;
+        let (epoch, key) = (self.chat_epoch, self.key());
         let replaces = if interrupt { self.admission.clone() } else { String::new() };
         self.spawn(async move {
             let result = async {
@@ -1208,7 +1260,7 @@ impl Client {
                 chat.submit(&sent.draft, &sent.input_id, options).await
             }
             .await;
-            Input::Submitted(epoch, sent, result)
+            Input::Submitted(epoch, key, sent, result)
         });
     }
 
@@ -1303,7 +1355,7 @@ impl Client {
                         || receipt["steering"] == true
                         || receipt["ok"] == true =>
                 {
-                    return Input::QueueRemoved(id, None, Ok(true));
+                    return Input::QueueSteered(id);
                 }
                 Ok(_) => cancel(&conn, &entry).await,
                 Err(error) => {
@@ -1338,21 +1390,34 @@ impl Client {
         let Some(chat) = self.chat().filter(|_| self.transcript.streaming) else {
             return self.send(draft, false);
         };
+        let id = self.add_steer(draft.clone(), redirect);
         let (epoch, generation) = (self.chat_epoch, self.generation);
         self.spawn(async move {
             let result = chat.steer(&draft.body(), generation, redirect).await;
-            Input::Steered(epoch, draft, result)
+            Input::Steered(epoch, id, result)
         });
     }
 
-    fn show_steer(&mut self, note: String) {
-        let started = Instant::now();
-        self.view.steer = Some((note, started));
-        self.steer_read = false;
-        self.spawn(async move {
-            sleep(Duration::from_secs(60)).await;
-            Input::SteerExpired(started)
+    fn add_steer(&mut self, draft: Draft, redirect: bool) -> String {
+        let id = format!("{STEER}{}", uuid::Uuid::new_v4());
+        self.steers.push(Steer {
+            id: id.clone(),
+            chat: self.key(),
+            draft,
+            sent: now(),
+            redirect,
+            accepted: false,
+            read: false,
         });
+        id
+    }
+
+    /// Turn waiting steers of the open chat into messages: those that were read, or all.
+    fn land_steers(&mut self, all: bool) {
+        let chat = self.key();
+        for steer in self.steers.extract_if(.., |s| s.chat == chat && s.accepted && (all || s.read)) {
+            self.transcript.steered(steer.id, &steer.draft.body());
+        }
     }
 
     fn compress(&mut self) {
@@ -1476,6 +1541,11 @@ impl Client {
         let (Some(conn), Some(live)) = (self.conn.clone(), &self.live) else { return };
         let params = json!({ "session_id": live.live, "profile": live.profile });
         self.transcript.settle();
+        // Hermes drops unread steers with the turn.
+        let chat = self.key();
+        for steer in self.steers.extract_if(.., |s| s.chat == chat).collect::<Vec<_>>() {
+            self.give_back(steer.draft, "Stopped before Hermes read your steer, so it is back here.");
+        }
         self.spawn(async move {
             match conn.rpc("session.interrupt", params).await {
                 Ok(_) => Input::Notice(String::new()),
@@ -1705,9 +1775,21 @@ impl Client {
             .cloned()
             .collect();
         let mut next = Transcript::from_rows(&history.rows);
-        for message in tail {
+        // Steers read while another chat was open; the clocks may differ a little.
+        let chat = self.key();
+        self.steers.retain(|steer| {
+            let body = steer.draft.body();
             let stored =
-                next.messages.iter().rev().take(3).any(|m| m.role == message.role && m.text == message.text);
+                |m: &Arc<Message>| m.role == Role::User && m.text == body && m.timestamp > steer.sent - 60.0;
+            steer.chat != chat || !next.messages.iter().any(stored)
+        });
+        for message in tail {
+            let stored = next
+                .messages
+                .iter()
+                .rev()
+                .take(if message.id.starts_with(STEER) { usize::MAX } else { 3 })
+                .any(|m| m.role == message.role && m.text == message.text);
             if !stored || message.pending {
                 next.messages.push(message);
             }
@@ -1760,7 +1842,11 @@ impl Client {
                     self.attach(&body);
                     match body["running"].as_bool() {
                         Some(true) => self.transcript.streaming = true,
-                        Some(false) => self.transcript.settle(),
+                        Some(false) => {
+                            self.transcript.settle();
+                            let chat = self.key();
+                            self.steers.retain(|s| s.chat != chat);
+                        }
                         None => {}
                     }
                     self.load_reasoning();
@@ -1768,9 +1854,7 @@ impl Client {
                         self.ask_thoughts();
                     }
                     self.poll_side(true);
-                    if let Some(sent) = self.resend.take() {
-                        self.submit(sent, false);
-                    }
+                    self.send_again();
                     let interrupted = |c: &Compress| c.running && c.message == PAUSED;
                     if self.view.compress.as_ref().is_some_and(interrupted)
                         && let (Some(chat), Some(compress)) = (self.chat(), &mut self.view.compress)
@@ -1790,14 +1874,18 @@ impl Client {
                 self.poll_side(true);
                 self.refresh_sessions();
             }
-            Input::Submitted(epoch, sent, result) if epoch == self.chat_epoch => match result {
+            Input::Submitted(epoch, chat, sent, Err(error)) if epoch != self.chat_epoch => {
+                let reason = if error == LOST { UNSURE } else { &error };
+                self.give_back_to(chat, sent.draft, reason);
+            }
+            Input::Submitted(epoch, _, sent, result) if epoch == self.chat_epoch => match result {
                 Ok(receipt) => {
                     if let Some(id) = receipt["admission_id"].as_str() {
                         self.admission = id.to_string();
                     }
                 }
                 // The gateway deduplicates by input id, so repeating is safe.
-                Err(error) if error == LOST => self.resend = Some(sent),
+                Err(error) if error == LOST => self.resend = Some((self.key(), sent)),
                 Err(error) => {
                     self.transcript.fail(&sent.message_id(), &error);
                     self.give_back(sent.draft, &error);
@@ -1807,7 +1895,8 @@ impl Client {
                 let receipt = match result {
                     Ok(receipt) => receipt,
                     Err(error) => {
-                        self.give_back(draft, &format!("Could not queue the message: {error}"));
+                        let chat = chat_key(&entry.profile, &entry.session);
+                        self.give_back_to(chat, draft, &format!("Could not queue the message: {error}"));
                         return self.touch();
                     }
                 };
@@ -1820,7 +1909,10 @@ impl Client {
                         self.view.queued.push(entry);
                         self.poll_queue();
                     }
-                    "rejected" | "failed" => self.give_back(draft, "Hermes could not queue that message."),
+                    "rejected" | "failed" => {
+                        let chat = chat_key(&entry.profile, &entry.session);
+                        self.give_back_to(chat, draft, "Hermes could not queue that message.");
+                    }
                     // Accepted without a usable receipt: giving it back could send it twice.
                     _ => {
                         self.view.notice =
@@ -1871,17 +1963,16 @@ impl Client {
             Input::QueueRemoved(id, steer, result) => match result {
                 Ok(true) => {
                     let entry = self.view.queued.iter().position(|q| q.id == id);
-                    let session = entry.map(|index| self.view.queued.remove(index).session);
+                    let entry = entry.map(|index| self.view.queued.remove(index));
+                    let chat = entry.map(|entry| chat_key(&entry.profile, &entry.session));
                     match steer {
                         // The reader may have moved to another chat meanwhile.
-                        Some(text) if self.live.as_ref().map(|l| &l.stored) == session.as_ref() => {
+                        Some(text) if chat.as_ref().is_none_or(|chat| *chat == self.key()) => {
                             self.steer(text.as_str().into(), false);
                         }
                         Some(text) => {
-                            self.give_back(
-                                text.as_str().into(),
-                                "That chat is closed. The message is back here.",
-                            );
+                            let reason = "That chat was closed first.";
+                            self.give_back_to(chat.unwrap_or_default(), text.as_str().into(), reason);
                         }
                         None => {}
                     }
@@ -1893,24 +1984,48 @@ impl Client {
                 }
                 Err(error) => self.view.notice = error,
             },
-            Input::Steered(epoch, draft, result) => match result {
-                _ if epoch != self.chat_epoch => return,
-                Ok(Some(note)) => self.show_steer(note),
-                Ok(None) => {
-                    // The turn ended first: the text becomes the next one.
-                    self.view.notice = LATE_STEER.into();
-                    self.transcript.settle();
-                    self.generation = 0;
-                    self.send(draft, false);
+            Input::Steered(epoch, id, result) => {
+                let Some(index) = self.steers.iter().position(|s| s.id == id) else { return };
+                if result == Ok(true) {
+                    let steer = &mut self.steers[index];
+                    steer.accepted = true;
+                    // A redirect does not wait for the running calls.
+                    steer.read |= steer.redirect;
+                    // The calls may have ended before this answer came.
+                    if epoch == self.chat_epoch {
+                        self.land_steers(false);
+                    }
+                    return self.touch();
                 }
-                Err(error) => self.give_back(draft, &format!("Steer was not sent: {error}")),
-            },
-            Input::SteerExpired(started) => {
-                if self.view.steer.as_ref().is_some_and(|(_, at)| *at == started) {
-                    self.view.steer = None;
+                let steer = self.steers.remove(index);
+                match result {
+                    Err(error) => {
+                        self.give_back_to(steer.chat, steer.draft, &format!("Steer was not sent: {error}"));
+                    }
+                    Ok(_) if epoch != self.chat_epoch => {
+                        self.give_back_to(steer.chat, steer.draft, "The turn had already ended.");
+                    }
+                    Ok(_) => {
+                        // The turn ended first: the text becomes the next one.
+                        self.view.notice = LATE_STEER.into();
+                        self.transcript.settle();
+                        self.generation = 0;
+                        self.send(steer.draft, false);
+                    }
                 }
             }
-            Input::Slash(epoch, draft, result) if epoch == self.chat_epoch => match result {
+            Input::QueueSteered(id) => {
+                let Some(index) = self.view.queued.iter().position(|q| q.id == id) else { return };
+                let entry = self.view.queued.remove(index);
+                if chat_key(&entry.profile, &entry.session) == self.key() && self.transcript.streaming {
+                    self.add_steer(entry.text.as_str().into(), false);
+                    self.steers.last_mut().unwrap().accepted = true;
+                }
+            }
+            Input::Slash(epoch, chat, draft, Err(error)) if epoch != self.chat_epoch => {
+                self.give_back_to(chat, draft, &error);
+            }
+            Input::Slash(epoch, _, draft, result) if epoch == self.chat_epoch => match result {
                 Ok((note, prompt)) => {
                     self.view.notice = note;
                     if let Some(prompt) = prompt {
@@ -2174,11 +2289,10 @@ impl Client {
             None if self.transcript.messages.is_empty() => {
                 self.new_chat();
                 self.load_reasoning();
+                self.send_again();
             }
             None => {
-                if let Some(sent) = self.resend.take() {
-                    self.submit(sent, false);
-                }
+                self.send_again();
             }
         }
         self.poll_queue();
@@ -2291,7 +2405,7 @@ impl Client {
                     } else {
                         self.transcript.settle();
                         self.admission.clear();
-                        self.view.steer = None;
+                        self.land_steers(true);
                         self.queue_refresh();
                     }
                 }
@@ -2314,9 +2428,6 @@ impl Client {
             }
             // Another chat's turn must never be painted into this one.
             _ if active => {
-                if matches!(kind, "tool.start" | "tool.complete") {
-                    self.steer_read = true;
-                }
                 // Show at once what a call started or ended.
                 let name = payload["name"].as_str().unwrap_or("");
                 let finished = kind == "tool.complete"
@@ -2325,17 +2436,22 @@ impl Client {
                     self.children_stale |= finished && is_delegate(name) || kind == "subagent.complete";
                     self.poll_side(false);
                 }
-                // A reply without another tool call never reads the steer.
-                if kind == "message.complete" && self.view.steer.is_some() && !self.steer_read {
-                    self.view.notice = LATE_STEER.into();
-                    self.view.steer = None;
+                // Whatever comes after the calls ended was written with the steer read.
+                let more = kind.starts_with("message.")
+                    || kind.starts_with("reasoning.")
+                    || matches!(kind, "thinking.delta" | "tool.start" | "tool.generating");
+                if more {
+                    self.land_steers(false);
                 }
-                // The next tool call is where a steer is read. Keep the note readable first.
-                let read = kind == "tool.start" || kind == "message.complete";
-                if read && self.view.steer.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() >= 3) {
-                    self.view.steer = None;
+                let applied = self.transcript.apply(kind, payload);
+                let busy = self.transcript.messages.iter().flat_map(|m| &m.tools).any(|tool| tool.running);
+                if kind == "tool.complete" && !busy {
+                    let chat = self.key();
+                    self.steers.iter_mut().filter(|s| s.chat == chat).for_each(|s| s.read = true);
                 }
-                if self.transcript.apply(kind, payload) && kind == "message.complete" {
+                if applied && kind == "message.complete" {
+                    // Too late to be read, so Hermes makes it the next turn.
+                    self.land_steers(true);
                     self.queue_refresh();
                     self.refresh_sessions();
                 }

@@ -157,8 +157,8 @@ async fn composing_never_loses_or_repeats_a_message() {
 
     // Offline: the draft comes back.
     app.send(Command::Send("terlalu cepat".into()));
-    let view = app.until("returned draft", |v| v.restore.is_some()).await;
-    assert_eq!(view.restore.unwrap().1.text, "terlalu cepat");
+    let view = app.until("returned draft", |v| !v.restore.is_empty()).await;
+    assert_eq!(view.restore[0].2.text, "terlalu cepat");
 
     app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
     app.until("ready", |v| v.phase == Phase::Ready && v.global_reasoning == "medium").await;
@@ -369,4 +369,56 @@ async fn work_beside_the_turn_is_followed() {
     app.send(Command::NewChat);
     let view = app.until("an empty chat", |v| v.messages.is_empty()).await;
     assert!(view.tasks.is_empty() && view.agents.is_empty() && view.children.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_message_returns_to_its_own_chat() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Open("short".into()));
+    let view = app.until("a chat", |v| v.active == "short" && !v.loading).await;
+    let home = view.key();
+
+    app.send(Command::Send("lose".into()));
+    app.until("lost", |v| v.phase == Phase::Reconnecting).await;
+    app.send(Command::NewChat);
+    let view = app.until("returned", |v| v.phase == Phase::Ready && !v.restore.is_empty()).await;
+    let (_, chat, draft) = &view.restore[0];
+    assert_eq!((chat, draft.text.as_str()), (&home, "lose"));
+    assert!(view.active.is_empty() && view.messages.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_steer_waits_until_it_is_read() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new() });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    let texts = |v: &View| v.messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+
+    // Read once the running call ends: it stands between the call and the answer to it.
+    app.send(Command::Send("slow".into()));
+    app.until("busy", |v| v.messages.iter().any(|m| !m.tools.is_empty())).await;
+    app.send(Command::Steer("belok".into()));
+    app.until("waiting", |v| v.steers == ["belok"]).await;
+    let view = app.until("read", |v| !v.streaming && last(v) == "Diarahkan: belok").await;
+    assert!(view.steers.is_empty());
+    assert_eq!(texts(&view), ["slow", "", "belok", "Diarahkan: belok"]);
+
+    // No call ends any more: it becomes the next message.
+    app.send(Command::Send("team".into()));
+    app.until("calls are over", |v| v.streaming && !v.agents.is_empty()).await;
+    app.send(Command::Steer("telat".into()));
+    app.until("waiting again", |v| v.steers == ["telat"]).await;
+    let view = app.until("next message", |v| v.steers.is_empty()).await;
+    assert_eq!(last(&view), "telat");
+
+    // Stopping drops it at the gateway, so the words come back.
+    app.send(Command::Send("team".into()));
+    app.until("busy again", |v| v.streaming && last(v) != "team").await;
+    app.send(Command::Steer("batal".into()));
+    app.until("waiting to be stopped", |v| v.steers == ["batal"]).await;
+    app.send(Command::Stop);
+    let view = app.until("returned", |v| !v.restore.is_empty()).await;
+    assert!(view.steers.is_empty() && view.restore[0].2.text == "batal");
 }

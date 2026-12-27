@@ -1,6 +1,7 @@
 //! Transcript state: stored rows and live gateway events, ported from
 //! `shared/protocol.ts` (`historyFromRows`, `applyGatewayEvent`).
 
+use crate::ops::ReplyTo;
 use std::{collections::HashMap, sync::Arc};
 
 use serde_json::Value;
@@ -88,6 +89,8 @@ pub struct Message {
     pub pending: bool,
     pub error: String,
     pub media: Vec<Media>,
+    /// The words this message answers.
+    pub reply: Option<ReplyTo>,
     /// Seconds since the epoch; 0 when unknown.
     pub timestamp: f64,
     segments: Vec<(String, String)>,
@@ -104,10 +107,23 @@ impl Message {
             pending: false,
             error: String::new(),
             media: vec![],
+            reply: None,
             timestamp: 0.0,
             segments: vec![],
         }
     }
+}
+
+/// The quote stored with a message; the metadata may come as JSON text.
+fn reply_of(metadata: &Value) -> Option<ReplyTo> {
+    let parsed = metadata.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let reply = &parsed.as_ref().unwrap_or(metadata)["reply_to"];
+    let excerpt = reply["excerpt"].as_str()?.trim();
+    (!excerpt.is_empty()).then(|| ReplyTo {
+        from_user: reply["author"] == "user",
+        excerpt: excerpt.into(),
+        row_id: reply["row_id"].as_i64(),
+    })
 }
 
 /// Messages are shared by pointer, so a finished turn is never copied or
@@ -138,6 +154,9 @@ fn text_of(row: &Value) -> String {
         _ => String::new(),
     }
 }
+
+/// Beginning of the ids of steers shown before the gateway stored them.
+pub const STEER: &str = "local-steer-";
 
 /// The gateway wraps a steered message for the model; readers see what was typed.
 fn strip_steer(text: &str) -> String {
@@ -349,19 +368,31 @@ impl Transcript {
                 Value::Null => format!("h-{}", messages.len()),
                 id => format!("row-{id}"),
             };
-            messages.push(Message { media, timestamp, thoughts, ..Message::new(id, role, text) });
+            let reply = if role == Role::User { reply_of(&row["display_metadata"]) } else { None };
+            messages.push(Message { media, reply, timestamp, thoughts, ..Message::new(id, role, text) });
         }
         Self { messages: messages.into_iter().map(Arc::new).collect(), ..Default::default() }
     }
 
-    pub fn push_user(&mut self, id: String, text: &str, media: Vec<Media>) {
+    pub fn push_user(&mut self, id: String, text: &str, media: Vec<Media>, reply: Option<ReplyTo>) {
         let (text, _) = split_user(text);
         self.messages.push(Arc::new(Message {
             media,
+            reply,
             timestamp: now(),
             ..Message::new(id, Role::User, text)
         }));
         self.streaming = true;
+    }
+
+    /// A steer Hermes has read: what follows answers it, so it goes in between.
+    pub fn steered(&mut self, id: String, text: &str) {
+        if let Some(message) = self.messages.last_mut().filter(|m| m.pending) {
+            Arc::make_mut(message).pending = false;
+        }
+        let (text, _) = split_user(text);
+        let message = Message { timestamp: now(), ..Message::new(id, Role::User, text) };
+        self.messages.push(Arc::new(message));
     }
 
     pub fn fail(&mut self, id: &str, error: &str) {
@@ -402,8 +433,8 @@ impl Transcript {
     /// Text of the finished assistant bubble above the pending one.
     fn previous(&self) -> Option<String> {
         let pending = self.messages.last().is_some_and(|m| m.role == Role::Assistant && m.pending);
-        let index = self.messages.len().checked_sub(if pending { 2 } else { 1 })?;
-        let message = &self.messages[index];
+        let end = self.messages.len() - usize::from(pending);
+        let message = self.messages[..end].iter().rfind(|m| !m.id.starts_with(STEER))?;
         (message.role == Role::Assistant && !message.pending).then(|| message.text.clone())
     }
 

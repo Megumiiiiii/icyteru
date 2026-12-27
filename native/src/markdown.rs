@@ -315,6 +315,62 @@ fn push_table(blocks: &mut Vec<Block>, rows: Vec<(bool, Vec<String>)>) {
     blocks.extend(chart.map(|chart| Block::Chart(chart, true)));
 }
 
+/// A whole message as one text, for a bubble that is selected as a unit. `None`
+/// when Markdown would lose something, such as the lines of pasted HTML.
+pub fn bubble(source: &str) -> Option<String> {
+    const BREAK: &str = "\\\n";
+    if Parser::new(source).any(|event| matches!(event, Event::Html(_))) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut last = 0;
+    for block in parse(source) {
+        // Lines of the same kind stay together, and a list follows its introduction.
+        let (kind, text) = match block {
+            Block::Text(text) => (1, text),
+            Block::Heading(_, text) => (2, format!("**{text}**")),
+            Block::Item { depth, marker, text } => {
+                let mut item = "\u{a0}".repeat(usize::from(depth) * 4);
+                escape(&marker, &mut item);
+                (3, format!("{item} {text}"))
+            }
+            Block::Quote(text) => {
+                (4, text.split(BREAK).map(|line| format!("│ {line}")).collect::<Vec<_>>().join(BREAK))
+            }
+            Block::Code { text, .. } | Block::Artifact { text, .. } => {
+                use unicode_width::UnicodeWidthStr;
+                let text = text.replace('\t', "    ").replace(' ', "\u{a0}");
+                // Filled up to one width, so the lines look like one block.
+                let widest = text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0).min(60);
+                let lines = text.lines().map(|line| {
+                    let mut out = String::new();
+                    let fill = "\u{a0}".repeat(widest.saturating_sub(line.width()));
+                    code_span(&format!("{line}{fill}"), &mut out);
+                    out
+                });
+                (5, lines.collect::<Vec<_>>().join(BREAK))
+            }
+            Block::TableRow { header, cells } => {
+                let cells = cells.into_iter().map(|(cell, _)| match header && !cell.is_empty() {
+                    true => format!("**{cell}**"),
+                    false => cell,
+                });
+                (6, cells.collect::<Vec<_>>().join(" │ "))
+            }
+            Block::Chart(_, true) => continue,
+            Block::Chart(_, false) => return None,
+            Block::Rule => (7, "———".into()),
+        };
+        if last != 0 {
+            let tight = matches!((last, kind), (1 | 2, 3) | (3, 3) | (6, 6));
+            out.push_str(if tight { BREAK } else { "\\\n\\\n" });
+        }
+        out.push_str(&text);
+        last = kind;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// Web pages a reply points to, outside of code: at most three, each once.
 pub fn links(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -448,5 +504,18 @@ mod tests {
             plain("**tebal** `kode` dan [tautan](https://a.id) &amp; 1 < 2"),
             "tebal kode dan tautan & 1 < 2"
         );
+    }
+
+    #[test]
+    fn a_bubble_keeps_every_line() {
+        let shown = |source: &str| {
+            let text = slint::StyledText::from_markdown(&bubble(source).unwrap()).unwrap();
+            i_slint_core::styled_text::get_raw_text(&text).replace('\u{a0}', " ")
+        };
+        assert_eq!(shown("- satu\n- **dua**\n  - anak"), "• satu\n• dua\n    • anak");
+        assert_eq!(shown("halo\nbaris *dua*\n\nakhir_x"), "halo\nbaris dua\n\nakhir_x");
+        assert_eq!(shown("coba:\n1. a\n2. b\n\n> kutip"), "coba:\n1. a\n2. b\n\n│ kutip");
+        assert_eq!(shown("```rust\nif x {\n  y\n}\n```"), "if x {\n  y   \n}     ");
+        assert_eq!(bubble("<div>\n  a\n</div>"), None);
     }
 }

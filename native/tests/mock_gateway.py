@@ -40,6 +40,7 @@ APPROVALS = []
 CLARIFIES = []
 CARD = {}
 # Work beside the turn: background commands and running subagents.
+REPLIES = {}
 PROCESSES = []
 AGENTS = []
 INVENTORY = {"asked": 0}
@@ -148,7 +149,8 @@ async def socket(request):
 
     async def turn(session, text):
         rows = STORE.setdefault(session, [])
-        rows.append({"role": "user", "content": text, "timestamp": time.time()})
+        rows.append({"role": "user", "content": text, "timestamp": time.time(),
+                     "display_metadata": json.dumps({"reply_to": REPLIES.pop(session, None)})})
         RUNNING.add(session)
         STEERS[session] = asyncio.Queue()
         await event("session.info", {"running": True}, session)
@@ -240,7 +242,11 @@ async def socket(request):
         elif text == "slow":
             await event("tool.start", {"tool_id": "t0", "name": "terminal", "args": {"command": "sleep 60"}}, session)
             word = await STEERS[session].get()
+            await asyncio.sleep(1.5)
             await event("tool.complete", {"tool_id": "t0", "name": "terminal", "result": "ok"}, session)
+            if word not in ("berhenti", "diganti"):
+                rows.append({"role": "user", "display_kind": "steer", "timestamp": time.time(),
+                             "content": f"[OUT-OF-BAND USER MESSAGE x]\n{word}\n[/OUT-OF-BAND USER MESSAGE]"})
             answer = "Diarahkan: " + word
         else:
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
@@ -311,6 +317,7 @@ async def socket(request):
             result = dict(CARD)
         elif method == "prompt.submit":
             session, text = params["session_id"], params["text"]
+            REPLIES[session] = params.get("reply_to")
             if text == "lose" and not DROP_SUBMIT["armed"]:
                 # The prompt was taken, but its confirmation never arrives.
                 DROP_SUBMIT["armed"] = True

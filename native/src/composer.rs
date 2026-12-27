@@ -1,6 +1,6 @@
 //! The composer: draft, attachments, prompt history, slash menu and model menu.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use slint::{ComponentHandle, Model, SharedString, VecModel};
 use tokio::sync::mpsc;
@@ -33,6 +33,9 @@ pub struct Composer {
     recalled: Option<usize>,
     stash: String,
     restored: u64,
+    /// The chat this belongs to, and what was typed in the others.
+    chat: String,
+    drafts: HashMap<String, Draft>,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -182,6 +185,41 @@ fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
     draft
 }
 
+/// What was typed but not sent.
+fn typed(window: &AppWindow, composer: &mut Composer) -> Draft {
+    Draft {
+        text: window.get_draft().into(),
+        files: std::mem::take(&mut composer.files),
+        reply: composer.reply.take(),
+        refs: std::mem::take(&mut composer.refs),
+    }
+}
+
+fn show(window: &AppWindow, composer: &mut Composer, draft: Draft) {
+    if window.get_draft() != draft.text.as_str() {
+        window.set_draft(draft.text.into());
+        window.invoke_end_draft();
+    }
+    (composer.files, composer.reply, composer.refs) = (draft.files, draft.reply, draft.refs);
+    composer.recalled = None;
+    paint_files(window, &composer.files);
+    paint_reply(window, &composer.reply);
+    paint_refs(window, &composer.refs);
+    paint_slash(window);
+}
+
+/// Put a returned message in front of what was typed since.
+fn merge(returned: &Draft, typed: Draft) -> Draft {
+    let mut out = returned.clone();
+    if !typed.text.trim().is_empty() {
+        out.text = format!("{}\n{}", returned.text, typed.text);
+    }
+    out.files.extend(typed.files);
+    out.reply = typed.reply.or(out.reply);
+    out.refs.extend(typed.refs.into_iter().filter(|r| !returned.refs.contains(r)));
+    out
+}
+
 fn paint_slash(window: &AppWindow) {
     let draft = window.get_draft();
     let query =
@@ -279,27 +317,32 @@ pub fn compress_text(view: &View) -> String {
 
 pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
     let view = state.view.clone();
-    // A quoted reply belongs to the chat it was picked in.
-    if view.epoch != previous.epoch && state.composer.reply.take().is_some() {
-        paint_reply(window, &None);
+    let composer = &mut state.composer;
+    let chat = view.key();
+    if chat != composer.chat {
+        // A new chat that just got its id keeps what is being typed.
+        if view.epoch != previous.epoch {
+            let left = typed(window, composer);
+            if !left.is_empty() || left.reply.is_some() {
+                composer.drafts.insert(composer.chat.clone(), left);
+            }
+            let next = composer.drafts.remove(&chat).unwrap_or_default();
+            show(window, composer, next);
+        }
+        composer.chat = chat;
     }
-    if let Some((number, draft)) = &view.restore
-        && *number > state.composer.restored
-    {
-        state.composer.restored = *number;
-        // Never overwrite what was typed since.
-        let typed = window.get_draft();
-        let text =
-            if typed.trim().is_empty() { draft.text.clone() } else { format!("{}\n{typed}", draft.text) };
-        window.set_draft(text.as_str().into());
-        state.composer.files.splice(0..0, draft.files.iter().cloned());
-        state.composer.reply = state.composer.reply.take().or(draft.reply.clone());
-        paint_files(window, &state.composer.files);
-        paint_reply(window, &state.composer.reply);
-        let mut refs = draft.refs.clone();
-        refs.extend(state.composer.refs.drain(..).filter(|r| !draft.refs.contains(r)));
-        state.composer.refs = refs;
-        paint_refs(window, &state.composer.refs);
+    for (number, chat, draft) in &view.restore {
+        if *number <= composer.restored {
+            continue;
+        }
+        composer.restored = *number;
+        if *chat == composer.chat {
+            let typed = typed(window, composer);
+            show(window, composer, merge(draft, typed));
+        } else {
+            let typed = composer.drafts.remove(chat).unwrap_or_default();
+            composer.drafts.insert(chat.clone(), merge(draft, typed));
+        }
     }
     if view.queued != previous.queued {
         let items = view.queued.iter().map(|entry| {
@@ -323,7 +366,6 @@ pub fn paint(window: &AppWindow, state: &mut State, previous: &View) {
             window.set_editing_id("".into());
         }
     }
-    window.set_steer_note(view.steer.as_ref().map(|(note, _)| note.as_str()).unwrap_or("").into());
     let compress = view.compress.as_ref().filter(|c| c.session == view.active);
     window.set_compress_visible(compress.is_some());
     window.set_compress_running(compress.is_some_and(|c| c.running));
@@ -373,6 +415,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
             _ => Command::Queue(draft),
         });
         window.invoke_focus_composer();
+        window.invoke_jump_to_end();
     });
 
     receive_files(window, state);

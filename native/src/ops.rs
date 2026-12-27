@@ -202,30 +202,27 @@ impl Chat {
         body["execution_generation"].as_i64().filter(|g| *g > 0)
     }
 
-    /// Correct the running turn. `None` means there is none to correct, and the
+    /// Correct the running turn. `false` means there is none to correct, and the
     /// caller must send the text normally instead of losing it.
-    pub async fn steer(&self, body: &str, known: i64, redirect: bool) -> Result<Option<String>, String> {
+    pub async fn steer(&self, body: &str, known: i64, redirect: bool) -> Result<bool, String> {
         let mut method = if redirect { "session.redirect" } else { "session.steer" };
         let mut generation = known;
         for _ in 0..3 {
             if generation == 0 {
                 match self.generation().await {
                     Some(fresh) => generation = fresh,
-                    None => return Ok(None),
+                    None => return Ok(false),
                 }
             }
             let params = json!({
                 "session_id": self.live, "text": body.trim(), "execution_generation": generation
             });
             match self.rpc(method, params).await {
-                Ok(result) if result["status"] == "rejected" => return Ok(None),
-                Ok(_) if method == "session.redirect" => {
-                    return Ok(Some("Redirected. Hermes is adjusting the current task.".into()));
-                }
-                Ok(_) => return Ok(Some("Steered. Hermes reads it at its next tool call.".into())),
+                Ok(result) if result["status"] == "rejected" => return Ok(false),
+                Ok(_) => return Ok(true),
                 Err(error) if error.contains("not support") || error.contains("ethod not found") => {
                     if method == "session.steer" {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     method = "session.steer";
                 }
@@ -237,7 +234,7 @@ impl Chat {
                 Err(error) => return Err(error),
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     pub async fn fences(&self) -> Result<(i64, i64), String> {

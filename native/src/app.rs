@@ -606,6 +606,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         streaming: state.view.streaming,
         thoughts: state.settings.thoughts,
         links: state.settings.links,
+        steers: state.view.steers.clone(),
         live: state.view.agents.clone(),
         children: state.view.children.clone(),
     };
