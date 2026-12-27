@@ -3364,3 +3364,18 @@ impl Client {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    /// The gateway sends what is newer than the time it gets back, so a time
+    /// that comes back lower repeats its news with every look.
+    #[test]
+    fn times_go_back_to_the_gateway_as_they_came() {
+        for text in ["1798387325.3828201", "1798384601.0729547", "1798386900.6616359"] {
+            let row: Value = serde_json::from_str(&format!("{{\"at\":{text}}}")).unwrap();
+            assert_eq!(row["at"].as_f64().unwrap().to_string(), text);
+        }
+    }
+}

@@ -28,7 +28,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "url"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact numbers: a time read a hair too low asks for the same news forever.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 url = "2"
 base64 = "0.22"
