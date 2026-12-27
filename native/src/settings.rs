@@ -34,6 +34,8 @@ pub struct Settings {
     pub custom: crate::theme::Custom,
     /// How filled the panels of the liquid themes are.
     pub tint: f32,
+    /// How much of the background is covered with the colour of the theme.
+    pub dim: f32,
     /// Of the chosen background, in pixels.
     pub blur: f32,
     pub font: String,
@@ -75,6 +77,7 @@ impl Default for Settings {
             theme: String::new(),
             custom: Default::default(),
             tint: 0.15,
+            dim: 0.0,
             blur: 0.0,
             font: String::new(),
             zoom: 1.0,

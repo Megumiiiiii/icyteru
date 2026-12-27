@@ -275,6 +275,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     let theme = window.global::<Theme>();
     theme.set_glass(state.settings.glass);
     theme.set_tint(state.settings.tint);
+    theme.set_dim(state.settings.dim);
     window.set_blur(state.settings.blur);
     #[cfg(not(windows))]
     theme.set_mono("monospace".into());

@@ -224,6 +224,7 @@ fn resolve(settings: &Settings) -> (&'static Preset, Option<u32>) {
 fn paint_colors(window: &AppWindow, state: &mut State) {
     let settings = &state.settings;
     let (look, accent) = resolve(settings);
+    let custom_accent = accent;
     let theme = window.global::<Theme>();
     let picture = !settings.background.is_empty();
     let tint = settings.tint;
@@ -264,7 +265,7 @@ fn paint_colors(window: &AppWindow, state: &mut State) {
         panel,
     ));
     window.invoke_apply_scheme();
-    paint_title_bar(window, look);
+    paint_title_bar(window, title_color(look, custom_accent), look);
     if state.settings.dark != look.dark {
         state.settings.dark = look.dark;
         state.rows.recolor(look.dark);
@@ -272,10 +273,18 @@ fn paint_colors(window: &AppWindow, state: &mut State) {
     code::set_dark(look.dark);
 }
 
+/// The title bar takes on the user's own accent, as far as its text stays readable.
+fn title_color(look: &Preset, accent: Option<u32>) -> u32 {
+    let Some(accent) = accent else { return look.sidebar };
+    let shares = [0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
+    let mixed = shares.map(|share| blend(look.sidebar, accent, share));
+    mixed.into_iter().find(|back| contrast(look.ink, *back) >= 5.5).unwrap_or(look.sidebar)
+}
+
 /// The title bar of Windows 11 in the colours of the theme. It keeps everything
 /// the system does with it: snapping, moving, the window menu.
 #[cfg(windows)]
-fn paint_title_bar(window: &AppWindow, look: &'static Preset) {
+fn paint_title_bar(window: &AppWindow, back: u32, look: &'static Preset) {
     use slint::winit_030::{
         WinitWindowAccessor,
         winit::platform::windows::{Color, WindowExtWindows},
@@ -285,14 +294,14 @@ fn paint_title_bar(window: &AppWindow, look: &'static Preset) {
         Color::from_rgb(r, g, b)
     };
     window.window().with_winit_window(|handle| {
-        handle.set_title_background_color(Some(native(look.sidebar)));
+        handle.set_title_background_color(Some(native(back)));
         handle.set_title_text_color(native(look.ink));
-        handle.set_border_color(Some(native(blend(look.sidebar, look.line.0, look.line.1))));
+        handle.set_border_color(Some(native(blend(back, look.line.0, look.line.1))));
     });
 }
 
 #[cfg(not(windows))]
-fn paint_title_bar(_window: &AppWindow, _look: &'static Preset) {}
+fn paint_title_bar(_window: &AppWindow, _back: u32, _look: &'static Preset) {}
 
 /// What the picture is made from; it is only made again when this changes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -447,6 +456,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     window.on_look_changed(change(|window, settings| {
         settings.glass = window.global::<Theme>().get_glass();
         settings.tint = window.global::<Theme>().get_tint();
+        settings.dim = window.global::<Theme>().get_dim();
         settings.blur = window.get_blur();
     }));
     window.on_clear_background(change(|_, settings| settings.background.clear()));
@@ -564,6 +574,18 @@ mod tests {
         assert_eq!(parse_hex(" #0AF "), Some(0x00aaff));
         assert_eq!((parse_hex("#12345"), parse_hex("ééé")), (None, None));
         assert_eq!((ink_on(0xffee88), ink_on(0x102080)), (0x0f172a, 0xffffff));
+    }
+
+    #[test]
+    fn the_title_bar_follows_a_custom_colour() {
+        for base in ["liquid-dark", "liquid-light", "github-dark", "github-light"].map(preset) {
+            assert_eq!(title_color(base, None), base.sidebar);
+            for accent in [0xeb3480, 0x22d3ee, 0xffee00, 0x1020ff, 0x00ff00] {
+                let back = title_color(base, Some(accent));
+                assert_ne!(back, base.sidebar, "{} {accent:06x}", base.id);
+                assert!(contrast(base.ink, back) >= 5.5);
+            }
+        }
     }
 
     #[test]

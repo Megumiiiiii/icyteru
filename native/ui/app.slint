@@ -143,6 +143,7 @@ export global Theme {
     // How much of the picture the panels let through.
     in-out property <float> glass: 0.3;
     in-out property <float> tint: 0.15;
+    in-out property <float> dim: 0;
     in-out property <color> bg: #14101f;
     in-out property <color> ink: #f4effc;
     in-out property <color> muted: #b3a6c9;
@@ -207,7 +208,7 @@ component Range inherits Rectangle {
     accessible-value-maximum: most;
     HorizontalLayout {
         spacing: 12px;
-        Text { width: 92px; text: root.label; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        Text { width: 118px; text: root.label; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
         track := Rectangle {
             horizontal-stretch: 1;
             private property <length> run: self.width - 18px;
@@ -1018,7 +1019,7 @@ component MessageRow inherits TouchArea {
                 // Only the width follows the picture: a late one must not move the text being read.
                 height: 180px;
                 width: root.entry.state == MediaState.ready ? max(120px, min(320px, 180px * root.entry.picture.width / max(1, root.entry.picture.height))) : 240px;
-                background: Theme.solid;
+                background: Theme.card;
                 border-radius: 14px;
                 clip: true;
                 accessible-role: button;
@@ -1044,7 +1045,7 @@ component MessageRow inherits TouchArea {
             }
             if !root.entry.flag || root.entry.state == MediaState.failed: Rectangle {
                 width: 280px;
-                background: Theme.solid;
+                background: Theme.card;
                 border-radius: 14px;
                 border-width: 1px;
                 border-color: card-touch.has-hover ? Theme.accent : Theme.line;
@@ -1185,7 +1186,7 @@ component MessageRow inherits TouchArea {
             }
         }
         if root.entry.kind == RowKind.artifact: Rectangle {
-            background: Theme.solid;
+            background: Theme.card;
             border-radius: 14px;
             border-width: 1px;
             border-color: Theme.line;
@@ -2327,6 +2328,8 @@ export component AppWindow inherits Window {
         image-fit: cover;
         visible: Theme.has-background;
     }
+    // Towards the background colour: darker behind light text, lighter behind dark text.
+    if Theme.has-background && Theme.dim > 0: Rectangle { background: Theme.bg.with-alpha(Theme.dim); }
 
     sign-in := SignIn {
         visible: !root.signed-in;
@@ -2527,7 +2530,7 @@ export component AppWindow inherits Window {
                     padding: 14px;
                     padding-bottom: 0px;
                     Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 14px;
                         border-width: 1px;
                         border-color: root.compress-failed ? Theme.danger : Theme.line;
@@ -2596,7 +2599,7 @@ export component AppWindow inherits Window {
                     padding: 14px;
                     padding-bottom: 0px;
                     Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 16px;
                         border-width: 1px;
                         border-color: root.connection-settled ? Theme.line : Theme.accent;
@@ -2658,7 +2661,7 @@ export component AppWindow inherits Window {
                     padding: 14px;
                     padding-bottom: 0px;
                     Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 16px;
                         border-width: 1px;
                         border-color: Theme.accent;
@@ -2739,7 +2742,7 @@ export component AppWindow inherits Window {
                         if root.queue-open && !root.streaming: Chip { text: "Resume queue"; height: 26px; clicked => { root.queue-action("resume", ""); } }
                     }
                     if root.queue-open: Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 14px;
                         border-width: 1px;
                         border-color: Theme.line;
@@ -2791,7 +2794,7 @@ export component AppWindow inherits Window {
                             alignment: start;
                             spacing: 8px;
                             for title[index] in root.refs: Rectangle {
-                                background: Theme.solid;
+                                background: Theme.card;
                                 border-radius: 14px;
                                 border-width: 1px;
                                 border-color: Theme.line;
@@ -2808,7 +2811,7 @@ export component AppWindow inherits Window {
                             }
                             for file[index] in root.files: Rectangle {
                                 width: file.has-picture ? 64px : 220px;
-                                background: Theme.solid;
+                                background: Theme.card;
                                 border-radius: 14px;
                                 accessible-role: button;
                                 accessible-label: "Preview " + file.name;
@@ -2838,7 +2841,7 @@ export component AppWindow inherits Window {
                     padding-right: 14px;
                     padding-top: 10px;
                     Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 14px;
                         border-width: 1px;
                         border-color: Theme.line;
@@ -2857,7 +2860,7 @@ export component AppWindow inherits Window {
                 composer-area := HorizontalLayout {
                     padding: 14px;
                     Rectangle {
-                        background: Theme.solid;
+                        background: Theme.card;
                         border-radius: 20px;
                         border-width: root.drop-active || Drag.id != "" ? 2px : 1px;
                         border-color: composer.has-focus || root.drop-active || Drag.id != "" ? Theme.accent : Theme.line;
@@ -3272,6 +3275,14 @@ export component AppWindow inherits Window {
                             most: 0.8;
                             value <=> Theme.glass;
                             shown: round(Theme.glass * 100) + "%";
+                            moving => { root.look-moving(); }
+                            released => { root.look-changed(); }
+                        }
+                        if Theme.has-background: Range {
+                            label: Theme.dark ? "Dim background" : "Fade background";
+                            most: 0.9;
+                            value <=> Theme.dim;
+                            shown: round(Theme.dim * 100) + "%";
                             moving => { root.look-moving(); }
                             released => { root.look-changed(); }
                         }
