@@ -2,7 +2,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review }
 
 export enum MediaState { idle, ready, failed }
 
@@ -45,6 +45,8 @@ export struct SessionItem { id: string, title: string, detail: string, active: b
 export struct ProfileItem { name: string, label: string, detail: string, initial: string, picture: image, has-picture: bool, current: bool, pinned: bool, hidden: bool }
 
 export struct InboxItem { id: string, title: string, source: string, time: string, preview: string, unread: bool, running: bool }
+
+export struct Toast { id: string, text: string, detail: string, level: int, open: bool }
 
 export struct Choice { label: string, selected: bool }
 
@@ -818,6 +820,30 @@ component MessageRow inherits TouchArea {
                 }
             }
         }
+        if root.entry.kind == RowKind.review: HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Path {
+                    width: 13px;
+                    height: 13px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    stroke: Theme.muted;
+                    stroke-width: 1.2px;
+                    commands: "M6 4 H18 V20 L12 16 L6 20 Z";
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: "Self-improvement review: " + root.entry.text;
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
         if root.entry.kind == RowKind.time: Text {
             text: root.entry.label;
             color: Theme.muted;
@@ -1545,6 +1571,53 @@ component AgentGrid inherits VerticalLayout {
     }
 }
 
+component ToastCard inherits Rectangle {
+    in property <Toast> item;
+    callback close;
+    callback toggle;
+    private property <color> tint: item.level == 1 ? (Theme.dark ? #f0b45c : #a8690a) : item.level == 2 ? Theme.danger : item.level == 3 ? Theme.added : Theme.accent;
+    background: Theme.solid;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: tint.with-alpha(0.45);
+    accessible-role: button;
+    accessible-label: "Notification: " + item.text;
+    accessible-action-default => { touch.clicked(); }
+    touch := TouchArea { mouse-cursor: root.item.detail != "" ? pointer : default; clicked => { if root.item.detail != "" { root.toggle(); } } }
+    HorizontalLayout {
+        padding: 11px;
+        padding-left: 13px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Path {
+                width: 17px;
+                height: 17px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: root.tint;
+                stroke-width: 1.5px;
+                commands: root.item.level == 1 || root.item.level == 2 ? "M12 4 L21 20 H3 Z M12 10 V14.5 M12 16.8 V17.4"
+                    : root.item.level == 3 ? "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M8 12.3 L11 15.2 L16.2 9.4"
+                    : "M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M12 11 V16.5 M12 7.6 V8.2";
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+            Text { min-width: 0px; text: root.item.text; color: Theme.ink; font-size: 13px; font-weight: 600; wrap: word-wrap; }
+            if root.item.detail != "" && root.item.open: Text { min-width: 0px; text: root.item.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+            if root.item.detail != "" && !root.item.open: Text { text: "Show details"; color: Theme.muted; font-size: 11.5px; }
+        }
+        VerticalLayout {
+            alignment: start;
+            GlyphButton { label: "Close"; height: 22px; width: 24px; commands: "M7 7 L17 17 M17 7 L7 17"; clicked => { root.close(); } }
+        }
+    }
+}
+
 component InboxCard inherits Rectangle {
     in property <InboxItem> item;
     callback clicked;
@@ -1705,8 +1778,13 @@ export component AppWindow inherits Window {
     in-out property <length> sidebar-width: 270px;
     in property <[InboxItem]> inbox;
     in property <int> inbox-unread;
-    // All, routines, Telegram, Discord.
-    in property <[int]> inbox-counts: [0, 0, 0, 0];
+    // All, routines, Telegram, Discord, system.
+    in property <[int]> inbox-counts: [0, 0, 0, 0, 0];
+    in property <[Toast]> toasts;
+    callback toast-close(string);
+    callback toast-toggle(string);
+    callback open-notice(string);
+    callback test-notice;
     in-out property <int> inbox-filter;
     in-out property <bool> inbox-read;
     // Whether to ask Hermes again as well.
@@ -2849,6 +2927,8 @@ export component AppWindow inherits Window {
                 }
                 HorizontalLayout {
                     alignment: start;
+                    spacing: 8px;
+                    Chip { text: "Test notification"; clicked => { root.settings-open = false; root.test-notice(); } }
                     Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
                 }
                 Text { text: "Drawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; }
@@ -2905,7 +2985,7 @@ export component AppWindow inherits Window {
                 padding-left: 24px;
                 spacing: 8px;
                 alignment: start;
-                for name[index] in ["All", "Routines", "Telegram", "Discord"]: Chip {
+                for name[index] in ["All", "Routines", "Telegram", "Discord", "System"]: Chip {
                     text: name + " (" + root.inbox-counts[index] + ")";
                     primary: root.inbox-filter == index;
                     height: 28px;
@@ -2925,6 +3005,7 @@ export component AppWindow inherits Window {
                 for item in root.inbox: InboxCard {
                     item: item;
                     clicked => {
+                        if item.source == "System" { root.open-notice(item.id); return; }
                         root.page = "";
                         root.open-session(item.id);
                         if item.unread { root.inbox-mark(item.id, true); }
@@ -3187,6 +3268,19 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.signed-in && root.toasts.length > 0: VerticalLayout {
+        x: root.width - self.width - 16px;
+        // The Inbox has its own rows and buttons up there.
+        y: root.page == "inbox" ? root.height - self.height - 16px : 60px;
+        width: min(350px, root.width - root.sidebar-width - 32px);
+        height: self.preferred-height;
+        spacing: 8px;
+        for toast in root.toasts: ToastCard {
+            item: toast;
+            close => { root.toast-close(toast.id); }
+            toggle => { root.toast-toggle(toast.id); }
+        }
+    }
     if Drag.id != "": drag-ghost := Rectangle {
         private property <bool> over-composer: Drag.x > root.sidebar-width && Drag.y >= composer-area.absolute-position.y;
         x: min(Drag.x + 12px, root.width - self.width - 8px);

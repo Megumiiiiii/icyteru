@@ -4,6 +4,7 @@ use slint::{ComponentHandle, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
+    alerts,
     app::{Shared, State},
     client::{Command, View},
     settings::Settings,
@@ -11,7 +12,7 @@ use crate::{
     ui::{AppWindow, InboxItem},
 };
 
-const SOURCES: [&str; 3] = ["Routine", "Telegram", "Discord"];
+const SOURCES: [&str; 4] = ["Routine", "Telegram", "Discord", "System"];
 
 struct Entry {
     id: String,
@@ -25,7 +26,7 @@ struct Entry {
 
 /// Where a chat with outside people comes from; others do not belong here.
 fn social(source: &str) -> Option<&'static str> {
-    SOURCES[1..].iter().find(|s| s.eq_ignore_ascii_case(source)).copied()
+    SOURCES[1..3].iter().find(|s| s.eq_ignore_ascii_case(source)).copied()
 }
 
 fn key(view: &View, id: &str) -> String {
@@ -68,7 +69,16 @@ fn entries(view: &View, settings: &Settings) -> Vec<Entry> {
             running: session.running,
         })
     });
-    let mut all: Vec<Entry> = routines.chain(chats).collect();
+    let notices = settings.notices.iter().map(|notice| Entry {
+        id: notice.id.clone(),
+        title: notice.text.clone(),
+        source: SOURCES[3],
+        at: notice.at,
+        preview: notice.detail.split_whitespace().collect::<Vec<_>>().join(" "),
+        unread: !notice.read,
+        running: false,
+    });
+    let mut all: Vec<Entry> = routines.chain(chats).chain(notices).collect();
     all.sort_by(|a, b| b.at.total_cmp(&a.at));
     all
 }
@@ -103,6 +113,7 @@ pub fn paint(window: &AppWindow, state: &mut State) {
             count(SOURCES[0]),
             count(SOURCES[1]),
             count(SOURCES[2]),
+            count(SOURCES[3]),
         ]))
         .into(),
     );
@@ -112,7 +123,7 @@ pub fn paint(window: &AppWindow, state: &mut State) {
         title: e.title.as_str().into(),
         source: e.source.into(),
         time: ago(e.at).into(),
-        preview: if e.preview.is_empty() { "No preview" } else { e.preview.as_str() }.into(),
+        preview: if e.preview.is_empty() { "No details" } else { e.preview.as_str() }.into(),
         unread: e.unread,
         running: e.running,
     });
@@ -131,6 +142,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_inbox_mark(move |id, read| {
         let mut state = shared.borrow_mut();
+        if alerts::mark(&mut state, &id, read) {
+            return paint(&weak.unwrap(), &mut state);
+        }
         if state.view.inbox.iter().any(|item| item.id == id.as_str()) {
             let _ = tx.send(Command::ReadInbox(id.into(), read));
             return;

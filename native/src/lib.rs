@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod alerts;
 pub mod app;
 pub mod chart;
 pub mod client;

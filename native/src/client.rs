@@ -57,6 +57,28 @@ pub struct Profile {
     meta: Value,
 }
 
+/// How loud an [`Alert`] is.
+pub const INFO: i32 = 0;
+pub const WARN: i32 = 1;
+pub const ERROR: i32 = 2;
+pub const SUCCESS: i32 = 3;
+
+/// Something the system itself has to say, outside of any reply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    /// Counts up, so a reader knows which ones are new.
+    pub number: u64,
+    pub key: String,
+    pub text: String,
+    pub detail: String,
+    pub level: i32,
+    pub at: f64,
+    /// How long to show it; `None` until it is closed.
+    pub stay: Option<Duration>,
+    /// Hermes took it back.
+    pub gone: bool,
+}
+
 /// What a scheduled job left in the Inbox.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Delivery {
@@ -177,6 +199,9 @@ pub struct View {
     pub version: String,
     pub profiles: Arc<Vec<Profile>>,
     pub inbox: Arc<Vec<Delivery>>,
+    pub alerts: Arc<Vec<Alert>>,
+    /// What Hermes learned from the open chat, and when.
+    pub reviews: Vec<(f64, String)>,
     /// Pictures of the profiles, by name.
     pub avatars: Arc<HashMap<String, image::RgbaImage>>,
     pub profile: String,
@@ -446,6 +471,12 @@ struct Client {
     polling: bool,
     thoughts: bool,
     steers: Vec<Steer>,
+    /// Reviews by chat; Hermes does not store them.
+    reviews: HashMap<String, Vec<(f64, String)>>,
+    /// Names the running gateway process; another one means it was restarted.
+    boot: String,
+    restarted: bool,
+    lost_at: Option<Instant>,
     /// The chat whose stored rows are being checked for read steers.
     watching: Option<u64>,
     restores: u64,
@@ -483,6 +514,10 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         polling: false,
         thoughts: false,
         steers: vec![],
+        reviews: HashMap::new(),
+        boot: String::new(),
+        restarted: false,
+        lost_at: None,
         watching: None,
         restores: 0,
         model_pick: None,
@@ -558,6 +593,13 @@ fn rows_of<'a>(value: &'a Value, keys: &[&str]) -> &'a [Value] {
 
 fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+/// How long a passing alert is shown.
+const BRIEF: Duration = Duration::from_secs(8);
+
+fn first_text(value: &Value, keys: &[&str]) -> String {
+    keys.iter().map(|key| string(value, key)).find(|text| !text.is_empty()).unwrap_or_default()
 }
 
 const NOT_CHATS: [&str; 3] = ["cron", "oneshot", "subagent"];
@@ -1037,6 +1079,7 @@ impl Client {
             // Every chat's queue is tracked, but only the open one is shown.
             queued: self.view.queued.iter().filter(|q| q.session == stored).cloned().collect(),
             steers: self.steers.iter().filter(|s| s.chat == self.key()).map(|s| s.draft.body()).collect(),
+            reviews: self.reviews.get(&self.key()).cloned().unwrap_or_default(),
             active: stored,
             messages: self.transcript.messages.clone(),
             streaming: self.transcript.streaming,
@@ -1059,7 +1102,15 @@ impl Client {
         match command {
             Command::Connect { creds, profile, saved } => {
                 self.reset();
-                self.view = View { phase: Phase::Connecting, profile, saved, ..View::default() };
+                self.boot.clear();
+                self.lost_at = None;
+                self.view = View {
+                    phase: Phase::Connecting,
+                    profile,
+                    saved,
+                    alerts: std::mem::take(&mut self.view.alerts),
+                    ..View::default()
+                };
                 self.creds = Some(creds);
                 self.retries = 0;
                 self.connect(Duration::ZERO);
@@ -1086,7 +1137,8 @@ impl Client {
             Command::Disconnect => {
                 self.reset();
                 self.creds = None;
-                self.view = View::default();
+                self.boot.clear();
+                self.view = View { alerts: std::mem::take(&mut self.view.alerts), ..View::default() };
             }
             Command::SelectProfile(name) => {
                 if name != self.view.profile && self.view.profiles.iter().any(|p| p.name == name) {
@@ -1238,6 +1290,32 @@ impl Client {
         self.view.notice = reason;
         self.connect(Duration::from_secs(DELAYS[self.retries.min(DELAYS.len() - 1)]));
         self.retries += 1;
+    }
+
+    /// Tell something outside of the chat; the same key replaces what it said before.
+    fn alert(&mut self, key: &str, level: i32, text: &str, detail: &str, stay: Option<Duration>) {
+        const KEPT: usize = 40;
+        // The words carry their own sign; the card draws one.
+        let text = text.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '"').trim();
+        if text.is_empty() {
+            return;
+        }
+        let alerts = Arc::make_mut(&mut self.view.alerts);
+        if !key.is_empty() {
+            alerts.iter_mut().filter(|a| a.key == key).for_each(|a| a.gone = true);
+        }
+        alerts.push(Alert {
+            number: alerts.last().map_or(1, |a| a.number + 1),
+            key: key.into(),
+            text: text.into(),
+            detail: detail.trim().into(),
+            level,
+            at: now(),
+            stay,
+            gone: false,
+        });
+        let extra = alerts.len().saturating_sub(KEPT);
+        alerts.drain(..extra);
     }
 
     fn change_profile(&mut self, name: String, key: &str, value: bool, change: impl Fn(&mut Profile)) {
@@ -2580,6 +2658,13 @@ impl Client {
         self.view.phase = Phase::Ready;
         self.view.notice.clear();
         self.view.version = ready.version;
+        let away = self.lost_at.take().map(|at| at.elapsed().as_secs());
+        if std::mem::take(&mut self.restarted) {
+            let detail =
+                away.map(|seconds| format!("Back after {seconds} s. A turn that was running was stopped."));
+            let text = format!("Gateway restarted, Hermes {} is online", self.view.version);
+            self.alert("gateway.restart", SUCCESS, &text, &detail.unwrap_or_default(), Some(BRIEF));
+        }
         if !ready.profiles.iter().any(|p| p.name == self.view.profile) {
             let home = ready.profiles.iter().find(|p| p.name == "default").unwrap_or(&ready.profiles[0]);
             self.view.profile = home.name.clone();
@@ -2658,6 +2743,7 @@ impl Client {
         match event {
             SocketEvent::Closed(reason) => {
                 self.conn = None;
+                self.lost_at.get_or_insert_with(Instant::now);
                 self.remote.clear();
                 self.view.prompt = None;
                 self.transcript.settle();
@@ -2688,6 +2774,44 @@ impl Client {
             self.generation = generation;
         }
         match kind {
+            "gateway.ready" => {
+                let boot = payload["replay_epoch"].as_str().unwrap_or("");
+                if !boot.is_empty() && boot != self.boot {
+                    self.restarted = !self.boot.is_empty();
+                    self.boot = boot.into();
+                }
+            }
+            "notification.show" => {
+                let level = match payload["level"].as_str().unwrap_or("") {
+                    "warn" | "warning" => WARN,
+                    "error" => ERROR,
+                    "success" => SUCCESS,
+                    _ => INFO,
+                };
+                let stay = match (payload["kind"].as_str(), payload["ttl_ms"].as_u64()) {
+                    (Some("sticky"), _) => None,
+                    (_, Some(ms)) => Some(Duration::from_millis(ms.clamp(3_000, 60_000))),
+                    _ => Some(BRIEF),
+                };
+                let key = first_text(payload, &["key", "id"]);
+                self.alert(&key, level, &string(payload, "text"), &string(payload, "detail"), stay);
+            }
+            "notification.clear" => {
+                let key = string(payload, "key");
+                if !key.is_empty() {
+                    let alerts = Arc::make_mut(&mut self.view.alerts);
+                    alerts.iter_mut().filter(|a| a.key == key).for_each(|a| a.gone = true);
+                }
+            }
+            "notice" => self.alert("", INFO, &string(payload, "message"), "", Some(BRIEF)),
+            "review.summary" if active => {
+                let text = string(payload, "text");
+                // "💾 Self-improvement review: …": the row names it already.
+                let text = text.split_once("review:").map_or(text.as_str(), |(_, rest)| rest).trim();
+                if !text.is_empty() {
+                    self.reviews.entry(self.key()).or_default().push((now(), text.into()));
+                }
+            }
             "approval.request" | "clarify.request" => {
                 if let Some(prompt) = control_prompt(kind, session, generation, payload) {
                     self.view.prompt = Some(Arc::new(prompt));

@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
-    agents,
+    agents, alerts,
     client::{self, Command, Phase, Prompt, PromptKind, View},
     composer::{self, Composer},
     connection, context,
@@ -36,6 +36,9 @@ pub struct State {
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
     pub inspector: inspector::Inspector,
+    pub alerts: alerts::Alerts,
+    /// When the app was started; tells its alerts from earlier ones.
+    pub started: f64,
     tasks: Rc<VecModel<RowItem>>,
     turn_started: Option<Instant>,
     notice_timer: slint::Timer,
@@ -74,6 +77,8 @@ pub fn run() -> Result<(), String> {
         preview: None,
         player: None,
         inspector: Default::default(),
+        alerts: Default::default(),
+        started: transcript::now(),
         tasks: Default::default(),
         turn_started: None,
         notice_timer: slint::Timer::default(),
@@ -118,6 +123,7 @@ pub fn run() -> Result<(), String> {
         if window.get_compress_running() {
             window.set_compress_text(composer::compress_text(&shared.borrow().view).into());
         }
+        alerts::tick(&mut shared.borrow_mut());
         // Running times go on while nothing else changes.
         if window.get_streaming() {
             let mut state = shared.borrow_mut();
@@ -368,6 +374,7 @@ fn wire(
     context::wire(window, state, commands, selection);
     inspector::wire(window, state, commands);
     inbox::wire(window, state, commands);
+    alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
     let weak = window.as_weak();
@@ -597,8 +604,10 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     }
     if !Arc::ptr_eq(&view.sessions, &previous.sessions)
         || !Arc::ptr_eq(&view.inbox, &previous.inbox)
+        || !Arc::ptr_eq(&view.alerts, &previous.alerts)
         || view.active != previous.active
     {
+        alerts::update(&mut state);
         inbox::paint(window, &mut state);
     }
 
@@ -614,6 +623,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         thoughts: state.settings.thoughts,
         links: state.settings.links,
         steers: state.view.steers.clone(),
+        reviews: state.view.reviews.clone(),
         live: state.view.agents.clone(),
         children: state.view.children.clone(),
     };

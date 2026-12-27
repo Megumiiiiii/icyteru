@@ -482,6 +482,8 @@ pub struct Source {
     pub links: bool,
     /// Steers that wait to be read, below everything else.
     pub steers: Vec<String>,
+    /// What Hermes learned after a turn, and when.
+    pub reviews: Vec<(f64, String)>,
     pub live: Arc<Vec<LiveAgent>>,
     pub children: Arc<Vec<Child>>,
 }
@@ -718,11 +720,16 @@ impl Rows {
             }
             calls.clear();
         };
+        let mut reviews = source.reviews.iter().peekable();
+        let learned = |text: &String| Row { text: text.as_str().into(), ..row(RowKind::Review) };
         let mut group: Option<usize> = None;
         for (index, message) in source.messages.iter().enumerate() {
             if message.role == Role::User {
                 finish(&mut calls, &mut out);
                 out.extend(footer.take().cloned());
+                while let Some((_, text)) = reviews.next_if(|(at, _)| *at < message.timestamp) {
+                    out.push(learned(text));
+                }
             }
             calls.extend(&message.tools);
             for piece in &self.cache[&Arc::as_ptr(message)].1 {
@@ -761,6 +768,7 @@ impl Rows {
                 }
             }
         }
+        out.extend(reviews.map(|(_, text)| learned(text)));
         let running = groups.len().checked_sub(1).filter(|index| {
             let (at, _) = &groups[*index];
             source.streaming && !out[*at..].iter().any(|row| row.kind == RowKind::User)
@@ -969,5 +977,23 @@ mod tests {
         show(&mut rows, &t);
         let notes: Vec<_> = rows.model.iter().filter(|r| r.kind == RowKind::User).map(|r| r.note).collect();
         assert_eq!(notes, ["dua baris", "dua baris", ""]);
+    }
+
+    #[test]
+    fn a_review_follows_the_turn_it_is_about() {
+        let mut rows = Rows::default();
+        let t = Transcript::from_rows(&[
+            json!({"row_id": 1, "role": "user", "content": "satu", "timestamp": 10}),
+            json!({"row_id": 2, "role": "assistant", "content": "beres", "timestamp": 11}),
+            json!({"row_id": 3, "role": "user", "content": "dua", "timestamp": 20}),
+        ]);
+        let reviews = vec![(15.0, "ingat ini".to_string()), (25.0, "dan ini".to_string())];
+        rows.update(Source { messages: t.messages.clone(), reviews, ..Source::default() });
+        let shown: Vec<_> =
+            rows.model.iter().filter(|r| matches!(r.kind, RowKind::User | RowKind::Review)).collect();
+        assert_eq!(
+            shown.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["satu", "ingat ini", "dua", "dan ini"]
+        );
     }
 }

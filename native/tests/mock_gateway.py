@@ -44,6 +44,7 @@ CARD = {}
 REPLIES = {}
 TITLES = {}
 PINS = set()
+BOOT = {"epoch": "satu"}
 READ = set()
 PROCESSES = []
 AGENTS = []
@@ -249,6 +250,19 @@ async def socket(request):
                 await asyncio.sleep(20)
                 await event("tool.complete", {"tool_id": "s99", "name": "terminal", "result": "ok"}, session)
             answer = "Sudah selesai, semuanya aman."
+        elif text == "kabar":
+            await event("notification.show", {"text": "⚠ Low disk (9.4 GB free) · /autoprune on|off|later", "level": "warn", "kind": "sticky", "ttl_ms": None,
+                                              "key": "sessions.auto_prune", "id": "sessions.auto_prune",
+                                              "detail": "Low disk space: 9.4 GB free of 95.8 GB. Your session history (state.db) uses 1.1 GB.\nAuto-prune is off."}, session)
+            answer = "Sudah dikabari."
+        elif text == "pulih":
+            await event("notification.clear", {"key": "sessions.auto_prune"}, session)
+            answer = "Sudah pulih."
+        elif text == "restart":
+            BOOT["epoch"] = "dua"
+            RUNNING.discard(session)
+            await ws.close()
+            return
         elif text == "team":
             todos = [{"id": "a", "content": "Cari penyebab scroll yang loncat", "status": "completed"},
                      {"id": "b", "content": "Benerin pil grup dan blok Input/Output", "status": "in_progress"},
@@ -304,6 +318,8 @@ async def socket(request):
                 return
         rows.append({"role": "assistant", "content": answer, "timestamp": time.time()})
         await event("message.complete", {"text": answer}, session)
+        if text == "kabar":
+            await event("review.summary", {"text": "💾 Self-improvement review: Skill 'icyteru-app' updated: native build notes"}, session)
         RUNNING.discard(session)
         await event("session.info", {"running": False}, session)
         waiting = QUEUES.get(session, [])
@@ -312,7 +328,7 @@ async def socket(request):
             asyncio.create_task(turn(session, entry["text"]))
 
     SOCKETS.append(event)
-    await event("gateway.ready", {})
+    await event("gateway.ready", {"replay_epoch": BOOT["epoch"]})
     async for message in ws:
         frame = json.loads(message.data)
         if "method" not in frame:

@@ -13,6 +13,17 @@ const ACCOUNT: &str = "connection";
 /// Isolated home for automated runs; also keeps them away from the OS vault.
 const HOME: &str = "ICYTERU_NATIVE_HOME";
 
+/// An alert as the Inbox keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: String,
+    pub text: String,
+    pub detail: String,
+    pub level: i32,
+    pub at: f64,
+    pub read: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -41,6 +52,8 @@ pub struct Settings {
     pub sidebar: f32,
     /// Up to when a Telegram or Discord chat was read, by profile and chat.
     pub seen: HashMap<String, f64>,
+    /// What the system said, newest first.
+    pub notices: Vec<Notice>,
     /// Of the audio and video player, 0 to 1.
     pub volume: f32,
 }
@@ -63,6 +76,7 @@ impl Default for Settings {
             pins: vec![],
             sidebar: 270.0,
             seen: HashMap::new(),
+            notices: vec![],
             volume: 1.0,
         }
     }

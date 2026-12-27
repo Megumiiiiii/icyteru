@@ -54,7 +54,10 @@ async fn start() -> Option<(Mock, Harness, impl Fn(&str) -> Credentials)> {
         eprintln!("skipped: set ICYTERU_MOCK to a Python with aiohttp");
         return None;
     };
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // Below the ports systems hand out by themselves, so nothing else takes it first.
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let port = 21_000 + (std::process::id() % 200) as u16 * 50 + offset;
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mock_gateway.py");
     let mock = Mock(Process::new(python).arg(script).arg(port.to_string()).spawn().unwrap());
     for _ in 0..100 {
@@ -493,4 +496,31 @@ async fn agents_and_the_inbox_are_kept_in_order() {
     app.send(Command::NewChat);
     let view = app.until("a new chat", |v| v.active.is_empty()).await;
     assert!(!view.inbox[0].unread);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn system_news_and_reviews_arrive() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Send("kabar".into()));
+    let view = app.until("a review", |v| !v.reviews.is_empty()).await;
+    assert_eq!(view.reviews[0].1, "Skill 'icyteru-app' updated: native build notes");
+    let alert = &view.alerts[0];
+    assert!(alert.text.starts_with("Low disk") && alert.detail.contains("state.db") && alert.stay.is_none());
+    app.send(Command::Send("pulih".into()));
+    app.until("taken back", |v| v.alerts[0].gone).await;
+
+    // A dropped line is no restart, another process is.
+    app.send(Command::Send("drop".into()));
+    app.until("dropped", |v| v.phase == Phase::Reconnecting).await;
+    let view = app.until("back", |v| v.phase == Phase::Ready).await;
+    assert_eq!(view.alerts.len(), 1);
+    app.until("quiet", |v| !v.streaming && !v.loading).await;
+    app.send(Command::Send("restart".into()));
+    let view = app.until("restarted", |v| v.phase == Phase::Ready && v.alerts.len() == 2).await;
+    assert!(view.alerts[1].text.starts_with("Gateway restarted"));
+
+    app.send(Command::NewChat);
+    app.until("another chat", |v| v.active.is_empty() && v.reviews.is_empty()).await;
 }
