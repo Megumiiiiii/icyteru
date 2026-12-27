@@ -480,8 +480,8 @@ pub struct Rows {
     /// Groups, calls and thoughts that were folded or unfolded by hand.
     open: HashMap<String, bool>,
     source: Source,
-    /// Lists inside rows, kept as long as nothing in them changes.
-    lists: HashMap<String, (Vec<RowItem>, ModelRc<RowItem>)>,
+    /// Lists inside rows, updated in place.
+    lists: HashMap<String, Rc<VecModel<RowItem>>>,
     /// Every subagent of the chat, oldest first.
     pub agents: Vec<Agent>,
 }
@@ -513,7 +513,6 @@ fn picture_of(row: &Row) -> Option<&str> {
 fn turn_cards(
     tools: &[&Tool],
     source: &Source,
-    current: bool,
     open: &HashMap<String, bool>,
     agents: &mut Vec<Agent>,
 ) -> Vec<(Row, Vec<RowItem>)> {
@@ -523,21 +522,8 @@ fn turn_cards(
         tools.iter().find(|tool| found(tool)).map_or("", |tool| tool.id.as_str())
     };
     if let Some(steps) = todos_of(tools) {
-        let done = steps.iter().filter(|step| step.state >= agents::DONE).count();
         let key = format!("todo:{}", first(&|tool| todos_of(&[tool]).is_some()));
-        let next =
-            steps.iter().find(|s| s.state == agents::RUNNING).or_else(|| steps.iter().find(|s| s.state == 0));
-        let card = Row {
-            label: "Tasks".into(),
-            note: format!("{done} of {}", steps.len()).into(),
-            text: next.map(|step| step.text.as_str()).unwrap_or("All done").into(),
-            flag: done < steps.len(),
-            open: open.get(&key).copied().unwrap_or(current),
-            added: done as i32,
-            removed: steps.len() as i32,
-            key: key.into(),
-            ..row(RowKind::Todo)
-        };
+        let card = Row { key: key.into(), ..row(RowKind::Todo) };
         let items = steps.into_iter().map(|step| RowItem {
             id: step.id.into(),
             label: step.text.into(),
@@ -551,14 +537,12 @@ fn turn_cards(
     if !team.is_empty() {
         let running = team.iter().filter(|agent| agent.state == agents::RUNNING).count();
         let noun = if team.len() == 1 { "subagent" } else { "subagents" };
-        let calls: i64 = team.iter().map(|agent| agent.tools).sum();
         let key = format!("agents:{}", first(&|tool| crate::transcript::is_delegate(&tool.name)));
         let card = Row {
             label: format!("{} {noun}", team.len()).into(),
-            note: match (running, calls) {
-                (0, 0) => "Finished".into(),
-                (0, calls) => format!("Finished, {calls} tools").into(),
-                (running, _) => format!("{running} working").into(),
+            note: match running {
+                0 => "all finished".into(),
+                running => format!("{running} working").into(),
             },
             flag: running > 0,
             open: open.get(&key).copied().unwrap_or(true),
@@ -580,8 +564,32 @@ pub fn agent_item(agent: &Agent) -> RowItem {
             1 => format!("{}, 1 tool", agent.note).into(),
             count => format!("{}, {count} tools", agent.note).into(),
         },
+        detail: agent.model.rsplit('/').next().unwrap_or("").into(),
+        time: spent(agent.state, agent.started, agent.seconds),
         state: agent.state,
         ..RowItem::default()
+    }
+}
+
+/// How long work has taken: up to now while it runs, `seconds` once it is over.
+pub fn spent(state: agents::State, started: f64, seconds: f64) -> slint::SharedString {
+    let seconds = match state {
+        agents::RUNNING if started > 0.0 => now() - started,
+        agents::RUNNING => 0.0,
+        _ => seconds,
+    };
+    if seconds >= 1.0 { duration(seconds).into() } else { Default::default() }
+}
+
+/// Bring a list up to date line by line, so a click or a hover on it survives.
+pub fn sync(model: &VecModel<RowItem>, next: Vec<RowItem>) {
+    if model.row_count() != next.len() {
+        return model.set_vec(next);
+    }
+    for (at, item) in next.into_iter().enumerate() {
+        if model.row_data(at).as_ref() != Some(&item) {
+            model.set_row_data(at, item);
+        }
     }
 }
 
@@ -684,13 +692,13 @@ impl Rows {
         let mut groups: Vec<(usize, Group)> = Vec::new();
         let mut footer: Option<&Row> = None;
         let mut calls: Vec<&Tool> = Vec::new();
-        let mut finish = |calls: &mut Vec<&Tool>, current: bool, out: &mut Vec<Row>| {
-            for (mut card, items) in turn_cards(calls, source, current, &self.open, &mut team) {
+        let mut finish = |calls: &mut Vec<&Tool>, out: &mut Vec<Row>| {
+            for (mut card, items) in turn_cards(calls, source, &self.open, &mut team) {
                 let key = card.key.to_string();
-                let same = lists.remove(&key).filter(|(old, _)| *old == items);
-                let entry = same.unwrap_or_else(|| (items.clone(), Rc::new(VecModel::from(items)).into()));
-                card.items = entry.1.clone();
-                kept.insert(key, entry);
+                let list = lists.remove(&key).unwrap_or_default();
+                sync(&list, items);
+                card.items = ModelRc::from(list.clone());
+                kept.insert(key, list);
                 out.push(card);
             }
             calls.clear();
@@ -698,7 +706,7 @@ impl Rows {
         let mut group: Option<usize> = None;
         for (index, message) in source.messages.iter().enumerate() {
             if message.role == Role::User {
-                finish(&mut calls, false, &mut out);
+                finish(&mut calls, &mut out);
                 out.extend(footer.take().cloned());
             }
             calls.extend(&message.tools);
@@ -732,7 +740,7 @@ impl Rows {
             }
             let over = !source.streaming || last_user.is_some_and(|last| index < last);
             if index + 1 == source.messages.len() {
-                finish(&mut calls, true, &mut out);
+                finish(&mut calls, &mut out);
                 if over {
                     out.extend(footer.take().cloned());
                 }
@@ -904,8 +912,9 @@ mod tests {
         use RowKind::*;
         assert_eq!(kinds(&rows), [User, Time, Group, Todo, Agents]);
         let card = rows.model.row_data(3).unwrap();
-        assert_eq!((card.note.as_str(), card.text.as_str(), card.open), ("0 of 2", "Satu", true));
-        // Unchanged lists stay the same model, so nothing is built again.
+        let states = |card: &Row| card.items.iter().map(|item| item.state).collect::<Vec<_>>();
+        assert_eq!(states(&card), [1, 0]);
+        // A list stays the same model, so nothing is built again.
         show(&mut rows, &t);
         assert!(rows.model.row_data(3).unwrap().items == card.items);
         assert_eq!(rows.agents[0].goal, "Cari");
@@ -919,7 +928,7 @@ mod tests {
         rows.update(Source { messages: t.messages.clone(), links: true, ..Source::default() });
         assert_eq!(kinds(&rows), [User, Time, Group, Text, Link, Todo, Agents, Copy, User, Time]);
         let card = rows.model.row_data(5).unwrap();
-        assert_eq!((card.note.as_str(), card.open), ("1 of 2", false));
+        assert_eq!(states(&card), [2, 0]);
         let link = rows.model.row_data(4).unwrap();
         assert_eq!((link.label.as_str(), link.note.as_str()), ("a.id", "/b"));
         let video = link_row("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3");

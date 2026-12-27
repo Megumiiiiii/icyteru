@@ -8,7 +8,7 @@ export enum MediaState { idle, ready, failed }
 
 // One line of a todo list, of a turn's subagents, or of the background commands.
 // States: 0 waiting, 1 running, 2 done, 3 failed or dropped.
-export struct RowItem { id: string, label: string, note: string, detail: string, state: int, depth: int }
+export struct RowItem { id: string, label: string, note: string, detail: string, output: string, time: string, state: int, depth: int }
 
 export enum MarkKind { tick, label, bar, segment, dot, legend }
 
@@ -435,28 +435,166 @@ component StateMark inherits Rectangle {
     }
 }
 
-// The top line of a card inside the chat; a click folds or unfolds it.
-component CardHead inherits TouchArea {
-    in property <string> title;
-    in property <string> note;
-    in property <bool> open;
-    in property <bool> working;
-    height: 36px;
-    mouse-cursor: pointer;
+// One beat for everything that moves, so it is all drawn in the same frame.
+global Beat { in-out property <int> phase; }
+
+// Four dots taking turns, for work going on.
+component Working inherits Rectangle {
+    in property <color> ink: Theme.ink;
+    width: 16px;
+    height: 16px;
+    for dot in 4: Rectangle {
+        x: dot == 1 || dot == 2 ? 9px : 3.5px;
+        y: dot >= 2 ? 9px : 3.5px;
+        width: 3.5px;
+        height: 3.5px;
+        border-radius: 1.75px;
+        background: root.ink.with-alpha(dot == Beat.phase ? 1 : dot == mod(Beat.phase + 3, 4) ? 0.6 : 0.28);
+    }
+}
+
+// The mark of a todo step, drawn in outlines.
+component StepMark inherits Rectangle {
+    in property <int> state;
+    width: 16px;
+    height: 16px;
+    if root.state == 1: Working { }
+    if root.state != 1: Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: Theme.muted;
+        stroke-width: 1.25px;
+        commands: "M1.75 8 A6.25 6.25 0 1 0 14.25 8 A6.25 6.25 0 1 0 1.75 8"
+            + (root.state == 2 ? " M5.4 8.2 L7.15 9.95 L10.75 6.35" : root.state == 3 ? " M5.8 5.8 L10.2 10.2 M10.2 5.8 L5.8 10.2" : "");
+    }
+}
+
+// One subagent in the chat: who works, on what, and how it goes.
+component AgentTile inherits Rectangle {
+    in property <RowItem> item;
+    callback clicked;
+    private property <color> tone: item.state == 1 ? Theme.accent : item.state == 3 ? Theme.danger : Theme.added;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : item.state == 1 ? Theme.accent.with-alpha(0.45) : Theme.line;
+    background: Theme.solid.with-alpha(Theme.has-background ? 0.86 : 1);
     accessible-role: button;
-    accessible-label: title + ", " + note;
+    accessible-label: "Subagent: " + item.label + ", " + item.note;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding: 12px;
+        padding-right: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 11px;
+                background: Theme.accent.with-alpha(0.18);
+                Path {
+                    width: 21px;
+                    height: 21px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    stroke: Theme.accent;
+                    stroke-width: 1.5px;
+                    commands: "M7 8 H17 A3 3 0 0 1 20 11 V16 A3 3 0 0 1 17 19 H7 A3 3 0 0 1 4 16 V11 A3 3 0 0 1 7 8 Z M12 8 V4.5 M9 12.5 V14.5 M15 12.5 V14.5 M1.8 12.5 V15 M22.2 12.5 V15";
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text {
+                min-width: 0px;
+                max-height: 36px;
+                text: root.item.label;
+                color: Theme.ink;
+                font-size: 13px;
+                font-weight: 500;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            Text {
+                min-width: 0px;
+                text: root.item.note + (root.item.time != "" ? " · " + root.item.time : "") + (root.item.detail != "" ? " · " + root.item.detail : "");
+                color: Theme.muted;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: badge.preferred-width;
+                height: 24px;
+                border-radius: 7px;
+                background: root.tone.with-alpha(0.16);
+                badge := HorizontalLayout {
+                    padding-left: root.item.state == 1 ? 5px : 9px;
+                    padding-right: 9px;
+                    spacing: 4px;
+                    if root.item.state == 1: VerticalLayout { alignment: center; Working { ink: root.tone; } }
+                    Text { text: root.item.state == 1 ? "Working" : root.item.state == 3 ? "Failed" : "Done"; color: root.tone; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A background command, the way a terminal shows it.
+component TaskLine inherits Rectangle {
+    in property <RowItem> item;
+    in property <bool> open;
+    callback clicked;
+    background: touch.has-hover ? Theme.ink.with-alpha(0.05) : transparent;
+    accessible-role: button;
+    accessible-label: item.label + ", " + item.note;
     accessible-expandable: true;
     accessible-expanded: open;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { touch.clicked(); }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 12px;
+        padding: 9px;
+        padding-left: 13px;
+        padding-right: 13px;
         spacing: 9px;
-        Text { text: root.title; color: Theme.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-        Text { horizontal-stretch: 1; min-width: 0px; text: root.note; color: root.working ? Theme.accent : Theme.muted; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
-        @children
-        Caret { open: root.open; ink: root.has-hover ? Theme.ink : Theme.muted; }
+        Text { text: "$"; color: root.item.state == 3 ? Theme.danger : root.item.state == 2 ? Theme.added : Theme.accent; font-family: Theme.mono; font-size: 12.5px; font-weight: 700; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Text { min-width: 0px; text: root.item.label; color: Theme.ink; font-family: Theme.mono; font-size: 12.5px; wrap: root.open ? TextWrap.char-wrap : TextWrap.no-wrap; overflow: elide; }
+            if root.item.detail != "" || root.item.state == 1: HorizontalLayout {
+                spacing: 5px;
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 0;
+                    text: root.open ? root.item.output : root.item.detail;
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: 12px;
+                    wrap: root.open ? TextWrap.char-wrap : TextWrap.no-wrap;
+                    overflow: elide;
+                }
+                if root.item.state == 1: VerticalLayout {
+                    alignment: end;
+                    padding-bottom: 2px;
+                    Rectangle {
+                        width: 6px;
+                        height: 12px;
+                        background: Theme.accent.with-alpha(Beat.phase >= 2 ? 0.15 : 0.9);
+                    }
+                }
+                Rectangle { min-width: 0px; horizontal-stretch: 1; }
+            }
+        }
+        Text { text: root.item.time != "" ? root.item.time : root.item.state == 2 ? "done" : ""; color: root.item.state == 3 ? Theme.danger : root.item.state == 2 ? Theme.added : Theme.muted; font-family: Theme.mono; font-size: 11.5px; }
     }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 component Card inherits Rectangle {
@@ -946,60 +1084,52 @@ component MessageRow inherits TouchArea {
         }
         if root.entry.kind == RowKind.todo: Card {
             VerticalLayout {
-                CardHead {
-                    title: root.entry.label;
-                    note: root.entry.open ? root.entry.note : root.entry.note + " · " + root.entry.text;
-                    open: root.entry.open;
-                    working: root.entry.flag;
-                    clicked => { root.toggle(root.entry.key, root.entry.open); }
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 90px;
-                            height: 4px;
-                            border-radius: 2px;
-                            background: Theme.line;
-                            Rectangle { x: 0; width: parent.width * root.entry.added / max(1, root.entry.removed); border-radius: 2px; background: root.entry.flag ? Theme.accent : Theme.added; }
-                        }
-                    }
-                }
-                if root.entry.open: VerticalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    padding-bottom: 12px;
-                    spacing: 7px;
-                    for step in root.entry.items: HorizontalLayout {
-                        padding-left: step.depth * 24px;
-                        spacing: 9px;
-                        VerticalLayout { alignment: start; padding-top: 1px; StateMark { state: step.state; } }
-                        Text {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            text: step.label;
-                            color: step.state == 1 ? Theme.ink : step.state == 0 ? Theme.ink.with-alpha(0.85) : Theme.muted;
-                            font-size: 13px;
-                            font-weight: step.state == 1 ? 600 : 400;
-                            wrap: word-wrap;
-                        }
+                padding: 13px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                for step in root.entry.items: HorizontalLayout {
+                    padding-left: step.depth * 27px;
+                    spacing: 11px;
+                    VerticalLayout { alignment: start; padding-top: 1px; StepMark { state: step.state; } }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: step.label;
+                        color: step.state == 1 ? Theme.ink : step.state == 0 ? Theme.ink.with-alpha(0.88) : Theme.muted;
+                        font-size: 13px;
+                        font-weight: step.state == 1 ? 600 : 400;
+                        wrap: word-wrap;
                     }
                 }
             }
         }
-        if root.entry.kind == RowKind.agents: Card {
-            VerticalLayout {
-                CardHead {
-                    title: root.entry.label;
-                    note: root.entry.note;
-                    open: root.entry.open;
-                    working: root.entry.flag;
+        if root.entry.kind == RowKind.agents: VerticalLayout {
+            spacing: 8px;
+            if root.entry.items.length > 1: HorizontalLayout {
+                alignment: start;
+                team-head := TouchArea {
+                    height: 22px;
+                    width: team-line.preferred-width;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: root.entry.label + ", " + root.entry.note;
+                    accessible-expandable: true;
+                    accessible-expanded: root.entry.open;
+                    accessible-action-default => { self.clicked(); }
                     clicked => { root.toggle(root.entry.key, root.entry.open); }
+                    team-line := HorizontalLayout {
+                        padding-left: 2px;
+                        spacing: 8px;
+                        Text { text: root.entry.label; color: Theme.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.entry.note; color: root.entry.flag ? Theme.accent : Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                        Caret { open: root.entry.open; ink: team-head.has-hover ? Theme.ink : Theme.muted; }
+                    }
                 }
-                if root.entry.open: VerticalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    padding-bottom: 6px;
-                    for agent in root.entry.items: AgentLine { item: agent; clicked => { root.inspect(agent.id); } }
-                }
+            }
+            if root.entry.open || root.entry.items.length == 1: VerticalLayout {
+                spacing: 8px;
+                for agent in root.entry.items: AgentTile { item: agent; clicked => { root.inspect(agent.id); } }
             }
         }
         if root.entry.kind == RowKind.link: HorizontalLayout {
@@ -1339,11 +1469,12 @@ export component AppWindow inherits Window {
     in-out property <bool> show-links;
     in property <[RowItem]> tasks;
     in property <string> tasks-label;
+    in-out property <bool> tasks-working;
     private property <bool> tasks-folded;
     // The command shown in full.
     private property <string> task-open;
     in property <int> agent-count;
-    in property <int> agents-working;
+    in-out property <int> agents-working;
     in-out property <bool> agents-open;
     in property <[RowItem]> agents;
     in property <[Row]> agent-rows;
@@ -1352,6 +1483,11 @@ export component AppWindow inherits Window {
     in property <string> agent-detail;
     in property <bool> agent-loading;
     callback inspect(string);
+    Timer {
+        interval: 400ms;
+        running: root.streaming || root.tasks-working || root.agents-working > 0;
+        triggered => { Beat.phase = mod(Beat.phase + 1, 4); }
+    }
     callback agents-close;
     callback agent-toggle(string, bool);
     // Bumped to show the beginning of another subagent's work.
@@ -1681,43 +1817,42 @@ export component AppWindow inherits Window {
                     padding-left: 14px;
                     padding-right: 14px;
                     padding-top: 8px;
-                    Card {
+                    Rectangle {
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: Theme.code.with-alpha(0.95);
+                        clip: true;
                         VerticalLayout {
-                            CardHead {
-                                title: root.tasks.length == 1 ? "Background task" : "Background tasks";
-                                note: root.tasks-label;
-                                open: !root.tasks-folded;
-                                clicked => { root.tasks-folded = !root.tasks-folded; }
+                            padding: 1px;
+                            Rectangle {
+                                height: 28px;
+                                background: Theme.ink.with-alpha(tasks-head.has-hover ? 0.11 : 0.07);
+                                accessible-role: button;
+                                accessible-label: (root.tasks.length == 1 ? "Background task, " : "Background tasks, ") + root.tasks-label;
+                                accessible-expandable: true;
+                                accessible-expanded: !root.tasks-folded;
+                                accessible-action-default => { tasks-head.clicked(); }
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 13px;
+                                    spacing: 8px;
+                                    VerticalLayout { alignment: center; ToolGlyph { family: "terminal"; } }
+                                    Text { text: root.tasks.length == 1 ? "Background task" : "Background tasks"; color: Theme.ink; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                    Text { horizontal-stretch: 1; text: root.tasks-label; color: root.tasks-working ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    Caret { open: !root.tasks-folded; ink: tasks-head.has-hover ? Theme.ink : Theme.muted; }
+                                }
+                                tasks-head := TouchArea { mouse-cursor: pointer; clicked => { root.tasks-folded = !root.tasks-folded; } }
                             }
                             if !root.tasks-folded: task-scroll := Flickable {
-                                height: min(168px, task-list.preferred-height);
+                                height: min(190px, task-list.preferred-height);
                                 content-height: task-list.preferred-height;
                                 task-list := VerticalLayout {
                                     width: task-scroll.width;
-                                    padding-left: 6px;
-                                    padding-right: 6px;
-                                    padding-bottom: 6px;
-                                    for task in root.tasks: Rectangle {
-                                        property <bool> open: root.task-open == task.id;
-                                        border-radius: 8px;
-                                        background: task-touch.has-hover ? Theme.line : transparent;
-                                        accessible-role: button;
-                                        accessible-label: task.label + ", " + task.note;
-                                        accessible-action-default => { task-touch.clicked(); }
-                                        HorizontalLayout {
-                                            padding: 6px;
-                                            padding-left: 8px;
-                                            padding-right: 10px;
-                                            spacing: 9px;
-                                            VerticalLayout { alignment: start; padding-top: 1px; StateMark { state: task.state; } }
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                spacing: 1px;
-                                                Text { min-width: 0px; text: task.label; color: Theme.ink; font-family: Theme.mono; font-size: 12.5px; wrap: open ? TextWrap.char-wrap : TextWrap.no-wrap; overflow: elide; }
-                                                Text { min-width: 0px; text: task.detail != "" ? task.note + " · " + task.detail : task.note; color: task.state == 3 ? Theme.danger : Theme.muted; font-size: 11.5px; wrap: open ? TextWrap.word-wrap : TextWrap.no-wrap; overflow: elide; }
-                                            }
-                                        }
-                                        task-touch := TouchArea { mouse-cursor: pointer; clicked => { root.task-open = open ? "" : task.id; } }
+                                    for task in root.tasks: TaskLine {
+                                        item: task;
+                                        open: root.task-open == task.id;
+                                        clicked => { root.task-open = self.open ? "" : task.id; }
                                     }
                                 }
                             }

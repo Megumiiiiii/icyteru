@@ -8,15 +8,15 @@ use std::{
 };
 
 use serde_json::json;
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
     agents::{Agent, RUNNING},
     app::{Shared, State},
     client::{Command, FetchedRows},
-    rows::{Rows, Source, agent_item, duration},
-    transcript::{Message, Transcript, now},
+    rows::{Rows, Source, agent_item, spent, sync},
+    transcript::{Message, Transcript},
     ui::{AppWindow, RowItem},
 };
 
@@ -44,17 +44,13 @@ impl Inspector {
 thread_local!(static STATE: RefCell<Option<Shared>> = const { RefCell::new(None) });
 
 fn detail(agent: &Agent) -> String {
-    let seconds = match agent.state {
-        RUNNING if agent.started > 0.0 => now() - agent.started,
-        _ => agent.seconds,
-    };
     let model = agent.model.rsplit('/').next().unwrap_or("");
     let tools = match agent.tools {
         0 => String::new(),
         1 => "1 tool".into(),
         count => format!("{count} tools"),
     };
-    let time = if seconds >= 1.0 { duration(seconds) } else { String::new() };
+    let time = spent(agent.state, agent.started, agent.seconds);
     [agent.note.as_str(), &tools, &time, model]
         .iter()
         .filter(|part| !part.is_empty())
@@ -89,9 +85,7 @@ pub fn paint(window: &AppWindow, state: &mut State, commands: &mpsc::UnboundedSe
     let inspector = &mut state.inspector;
     inspector.selected = agent.id.clone();
     let items: Vec<RowItem> = agents.iter().rev().map(agent_item).collect();
-    if !inspector.list.iter().eq(items.iter().cloned()) {
-        inspector.list.set_vec(items);
-    }
+    sync(&inspector.list, items);
     window.set_agent_id(agent.id.as_str().into());
     window.set_agent_title(agent.goal.split_whitespace().collect::<Vec<_>>().join(" ").into());
     window.set_agent_detail(detail(&agent).into());

@@ -19,7 +19,7 @@ use crate::{
     connection, context,
     gateway::Credentials,
     inspector, media, platform,
-    rows::{CHAT_LINK, Rows, Source},
+    rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
     settings::{self, Settings},
     transcript::{self, tool_family},
@@ -122,7 +122,11 @@ pub fn run() -> Result<(), String> {
             let mut state = shared.borrow_mut();
             window.set_status(status_line(&state.view, state.turn_started).into());
             state.rows.refresh();
-            paint_tasks(&window, &state);
+        } else if window.get_agents_working() > 0 {
+            shared.borrow_mut().rows.refresh();
+        }
+        if window.get_tasks_working() {
+            paint_tasks(&window, &shared.borrow());
         }
         if window.get_agents_open() {
             let mut state = shared.borrow_mut();
@@ -648,21 +652,28 @@ fn paint_tasks(window: &AppWindow, state: &State) {
     };
     let shown: Vec<&agents::Task> = state.view.tasks.iter().filter(recent).collect();
     let running = shown.iter().filter(|task| task.state == agents::RUNNING).count();
-    window.set_tasks_label(format!("{running} of {} running", shown.len()).into());
-    let next: Vec<RowItem> = shown
-        .into_iter()
-        .map(|task| RowItem {
-            id: task.id.as_str().into(),
-            label: task.command.split_whitespace().collect::<Vec<_>>().join(" ").into(),
-            note: task.note.as_str().into(),
-            detail: task.detail.as_str().into(),
-            state: task.state,
-            ..RowItem::default()
-        })
-        .collect();
-    if !state.tasks.iter().eq(next.iter().cloned()) {
-        state.tasks.set_vec(next);
-    }
+    let label = match (running, shown.len()) {
+        (0, _) => "finished".into(),
+        (1, 1) => "running".into(),
+        (running, all) => format!("{running} of {all} running"),
+    };
+    window.set_tasks_label(label.into());
+    window.set_tasks_working(running > 0);
+    let next = shown.into_iter().map(|task| RowItem {
+        id: task.id.as_str().into(),
+        label: task.command.split_whitespace().collect::<Vec<_>>().join(" ").into(),
+        note: task.note.as_str().into(),
+        detail: task.detail.as_str().into(),
+        output: task.output.as_str().into(),
+        time: match (task.state, task.exit) {
+            (agents::FAILED, Some(code)) => format!("exit {code}").into(),
+            (agents::FAILED, None) => "failed".into(),
+            _ => spent(task.state, task.started, task.ended - task.started),
+        },
+        state: task.state,
+        ..RowItem::default()
+    });
+    sync(&state.tasks, next.collect());
 }
 
 /// What Hermes is doing, and for how long.

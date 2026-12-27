@@ -32,7 +32,12 @@ pub struct Task {
     pub note: String,
     /// Last line it printed.
     pub detail: String,
+    /// The last few lines it printed.
+    pub output: String,
+    pub exit: Option<i64>,
     pub started: f64,
+    /// 0 while running, and on gateways that do not say.
+    pub ended: f64,
 }
 
 pub fn tasks_from(body: &Value) -> Vec<Task> {
@@ -51,7 +56,8 @@ pub fn tasks_from(body: &Value) -> Vec<Task> {
             DONE
         };
         let output = text(row, &["output_preview", "output_tail"]);
-        let last = output.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+        let lines: Vec<&str> = output.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+        let last = lines.last().map_or("", |line| line.trim());
         Some(Task {
             command: text(row, &["command"]),
             state,
@@ -64,6 +70,9 @@ pub fn tasks_from(body: &Value) -> Vec<Task> {
                 _ => "Completed".into(),
             },
             detail: last.chars().take(220).collect(),
+            output: lines[lines.len().saturating_sub(8)..].join("\n"),
+            exit,
+            ended: row["exited_at"].as_f64().unwrap_or(0.0),
             started: row["started_epoch"].as_f64().unwrap_or(0.0),
             id,
         })
@@ -311,5 +320,6 @@ mod tests {
         let seen: Vec<_> = tasks.iter().map(|t| (t.state, t.note.as_str())).collect();
         assert_eq!(seen, [(RUNNING, "Running, PID 7"), (FAILED, "Failed, exit code 2"), (DONE, "Completed")]);
         assert_eq!((tasks[0].detail.as_str(), tasks[0].started), ("dua", 9.5));
+        assert_eq!((tasks[0].output.as_str(), tasks[1].exit), ("satu\ndua", Some(2)));
     }
 }
