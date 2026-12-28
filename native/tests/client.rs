@@ -801,3 +801,19 @@ async fn the_agent_can_ask_for_a_thread() {
     assert_eq!((&links["dari-laptop"], &request["state"]), (&"short".into(), &"done".into()));
     assert_eq!(links[request["thread"].as_str().unwrap()], "short");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_tells_how_full_it_is() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Open("short".into()));
+    let view = app.until("the context", |v| v.usage.percent.is_some() && v.usage.messages > 0).await;
+    assert_eq!((view.usage.percent, view.usage.limit, view.usage.messages), (Some(43), 200_000, 1234));
+    let before = view.usage.used;
+    app.send(Command::Send("halo".into()));
+    app.until("it grew", |v| !v.streaming && v.usage.used > before).await;
+    // The next chat does not start with the numbers of the last one.
+    app.send(Command::NewChat);
+    app.until("empty again", |v| v.active.is_empty() && v.usage.percent.is_none()).await;
+}

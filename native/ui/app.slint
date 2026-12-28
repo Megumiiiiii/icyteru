@@ -339,6 +339,45 @@ component Drawn inherits Path {
     stroke-width: 1.4px;
 }
 
+// How full the context is.
+component UsageRing inherits Rectangle {
+    in property <int> percent;
+    in property <string> arc;
+    in property <bool> open;
+    callback clicked;
+    height: 32px;
+    width: content.preferred-width;
+    border-radius: 9px;
+    background: open || touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: percent >= 0 ? "Session info, " + percent + "% of the context used" : "Session info";
+    accessible-action-default => { touch.clicked(); }
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                Drawn { width: 16px; height: 16px; commands: "M12 3.5 A8.5 8.5 0 1 1 11.99 3.5 Z"; stroke: Theme.ink.with-alpha(0.22); stroke-width: 2.2px; }
+                if root.arc != "": Drawn { width: 16px; height: 16px; commands: root.arc; stroke: root.percent >= 65 ? Theme.danger : Theme.accent; stroke-width: 2.2px; }
+            }
+        }
+        if root.percent >= 0: Text { text: root.percent + "%"; color: root.percent >= 65 ? Theme.danger : Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component InfoLine inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 12px;
+    Text { width: 84px; text: root.name; color: Theme.muted; font-size: 13px; }
+    Text { horizontal-stretch: 1; min-width: 0px; text: root.value; color: Theme.ink; font-size: 13px; wrap: word-wrap; }
+}
+
 component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
@@ -2285,6 +2324,13 @@ export component AppWindow inherits Window {
     in property <string> wiki-made;
     in property <[WikiTopic]> wiki-topics;
     in property <[WikiLine]> wiki-lines;
+    in property <int> usage-percent: -1;
+    in property <string> usage-arc;
+    in property <string> usage-tokens;
+    in property <string> usage-cache;
+    in property <string> usage-messages;
+    in property <string> chat-id;
+    callback open-info;
     callback wiki-changed;
     callback wiki-visible(bool);
     private property <bool> wiki-open: root.page == "wiki" && root.signed-in;
@@ -3400,6 +3446,12 @@ export component AppWindow inherits Window {
                                     open: root.menu == "reasoning";
                                     clicked => { root.menu = "reasoning"; }
                                 }
+                                if root.chat-id != "": UsageRing {
+                                    percent: root.usage-percent;
+                                    arc: root.usage-arc;
+                                    open: root.menu == "info";
+                                    clicked => { root.menu = "info"; root.open-info(); }
+                                }
                                 SendButton {
                                     stop: root.streaming && !root.has-draft;
                                     enabled: root.online;
@@ -3510,6 +3562,53 @@ export component AppWindow inherits Window {
                 Chip { text: "Back"; quiet: true; clicked => { root.menu = "project"; root.open-projects(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Chip { text: root.project-busy ? "Creating…" : "Create"; primary: true; enabled: ready; clicked => { create(); } }
+            }
+        }
+    }
+
+    if root.menu == "info": Rectangle {
+        property <bool> copied;
+        x: root.width - self.width - root.gutter;
+        y: root.height - composer-area.height - self.height + 6px;
+        width: min(380px, root.width - root.sidebar-width - 40px);
+        height: info.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.menu = ""; composer.focus(); return accept; }
+                return reject;
+            }
+        }
+        info := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text { min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 14.5px; font-weight: 600; overflow: elide; }
+            if root.usage-percent >= 0: Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.line;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.usage-percent / 100;
+                    border-radius: 3px;
+                    background: root.usage-percent >= 65 ? Theme.danger : Theme.accent;
+                }
+            }
+            InfoLine { name: "Context"; value: root.usage-tokens + (root.usage-percent >= 0 ? " (" + root.usage-percent + "%)" : ""); }
+            if root.usage-messages != "": InfoLine { name: "Messages"; value: root.usage-messages; }
+            if root.model != "": InfoLine { name: "Model"; value: root.model; }
+            if root.usage-cache != "": InfoLine { name: "Cache"; value: root.usage-cache; }
+            InfoLine { name: "Session ID"; value: root.chat-id; }
+            HorizontalLayout {
+                spacing: 8px;
+                Chip { text: copied ? "Copied" : "Copy ID"; clicked => { root.copy(root.chat-id); copied = true; } }
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: "Compress context"; enabled: root.online && !root.streaming; clicked => { root.menu = ""; root.compress(); } }
             }
         }
     }

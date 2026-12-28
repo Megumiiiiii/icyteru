@@ -28,7 +28,7 @@ use crate::{
     transcript::{self, tool_family},
     tray,
     ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
-    update, wiki,
+    update, usage, wiki,
 };
 
 pub type Shared = Rc<RefCell<State>>;
@@ -409,6 +409,7 @@ fn wire(
     inspector::wire(window, state, commands);
     inbox::wire(window, state, commands);
     wiki::wire(window, state, commands);
+    usage::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -633,6 +634,9 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         inbox::paint(window, &mut state);
     }
     wiki::update(window, &mut state, &previous.wiki);
+    if state.view.usage != previous.usage || state.view.active != previous.active {
+        usage::paint(window, &state.view);
+    }
     if !Arc::ptr_eq(&state.view.news, &previous.news) {
         toast::update(window, &mut state);
     }

@@ -226,6 +226,7 @@ pub fn menu(state: &State, id: &str) -> Vec<(&'static str, &'static str)> {
         ("rename", "Rename"),
         ("thread", "New thread…"),
         ("branch", "Branch this chat"),
+        ("copy-id", "Copy session ID"),
         ("export", "Export as Markdown…"),
     ]
 }
@@ -250,6 +251,7 @@ pub fn pick(
         "pin" | "unpin" => drop(commands.send(Command::Pin(id, action == "pin"))),
         "rename" => window.set_renaming(id.into()),
         "thread" => ask_thread(window, &id, ""),
+        "copy-id" => window.invoke_copy(id.into()),
         "branch" => drop(commands.send(Command::Branch(id))),
         _ => export(window, state, commands, id),
     }

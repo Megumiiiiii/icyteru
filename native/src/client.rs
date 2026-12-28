@@ -19,6 +19,7 @@ use crate::{
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
     threads::{self, Report, Threads},
     transcript::{Media, Message, Role, STEER, Transcript, is_delegate, is_read_steer, now},
+    usage::Usage,
     wiki::{self, Wiki},
 };
 
@@ -95,13 +96,17 @@ pub struct News {
 /// What happened since then, by the gateway's clock. Without a time it only
 /// finds out what the time is, so old news stays old.
 ///
-/// Also tells the revision of the threads, 0 from a server that has none.
-async fn news(conn: &Conn, since: Option<f64>, profiles: Vec<String>) -> Option<(f64, Vec<News>, u64)> {
+/// Also tells the revision of the threads, `None` from a server without them.
+async fn news(
+    conn: &Conn,
+    since: Option<f64>,
+    profiles: Vec<String>,
+) -> Option<(f64, Vec<News>, Option<u64>)> {
     /// After a long time away the latest are enough.
     const MOST: usize = 3;
     let path = format!("/api/plugins/icyteru-push/events?since={}", since.unwrap_or(0.0));
     let body = conn.get_json(&path).await.ok()?;
-    let threads = body["threads"].as_u64().unwrap_or(0);
+    let threads = body["threads"].as_u64();
     let rows = rows_of(&body, &["events"]);
     let latest = rows.iter().filter_map(|row| row["at"].as_f64()).fold(since.unwrap_or(0.0), f64::max);
     let mut found: Vec<News> = Vec::new();
@@ -381,6 +386,7 @@ pub struct View {
     pub jobs: Arc<Vec<Job>>,
     pub wiki: Arc<Wiki>,
     pub threads: Arc<Threads>,
+    pub usage: Usage,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     /// The latest few, newest last.
@@ -462,6 +468,8 @@ pub enum Command {
     /// Load the Memory Wiki, or drop it.
     ShowWiki(bool),
     ReadSkill(String),
+    /// How full the open chat is.
+    LoadUsage,
     /// Open a chat of any agent, as soon as there is a connection.
     Visit {
         session: String,
@@ -570,13 +578,14 @@ enum Input {
     Avatar(String, image::RgbaImage),
     Jobs(String, Result<Vec<Job>, String>),
     Wiki(String, wiki::Part),
+    Usage(u64, Value, Option<u64>),
     /// The chat it belongs to, the task to give back if it failed, and the new
     /// chat with a note.
     ThreadMade(String, String, Option<String>, Result<(String, String), String>),
     Report(String, String, Report),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
-    News(u64, Option<(f64, Vec<News>, u64)>),
+    News(u64, Option<(f64, Vec<News>, Option<u64>)>),
     /// What the server knows of threads: who belongs where, and what to start.
     Threads(u64, u64, Result<Value, String>),
     /// A thread the agent asked for: its profile, the chat it belongs to, its id.
@@ -1490,6 +1499,7 @@ impl Client {
                     self.read_wiki(format!("/api/skills?profile={profile}"), wiki::Part::Skills);
                 }
             }
+            Command::LoadUsage => return self.load_usage(),
             Command::ReadSkill(name) => {
                 let path = format!(
                     "/api/skills/content?name={}&profile={}",
@@ -1893,6 +1903,7 @@ impl Client {
         self.children_stale = true;
         self.view.model_confirm.clear();
         self.view.reasoning.clear();
+        self.view.usage = Usage::default();
         self.model_pick = None;
         self.generation = 0;
         self.admission.clear();
@@ -2361,6 +2372,25 @@ impl Client {
         );
     }
 
+    fn load_usage(&self) {
+        let Some(chat) = self.chat() else { return };
+        let epoch = self.chat_epoch;
+        self.spawn(async move {
+            let (path, params) = (
+                format!("/api/sessions/{}?profile={}", encode(&chat.stored), encode(&chat.profile)),
+                json!({ "session_id": chat.live, "profile": chat.profile }),
+            );
+            let (row, context) =
+                tokio::join!(chat.conn.get_json(&path), chat.conn.rpc("session.context_breakdown", params));
+            // Older gateways do not know it; then the ring stays empty.
+            Input::Usage(
+                epoch,
+                context.unwrap_or_default(),
+                row.ok().and_then(|r| r["message_count"].as_u64()),
+            )
+        });
+    }
+
     fn load_reasoning(&self) {
         let Some(conn) = self.conn.clone() else { return };
         let (epoch, picks, profile) = (self.chat_epoch, self.effort_picks, self.view.profile.clone());
@@ -2784,6 +2814,7 @@ impl Client {
                         }
                         None => {}
                     }
+                    self.load_usage();
                     self.load_reasoning();
                     if self.thoughts {
                         self.ask_thoughts();
@@ -3048,6 +3079,13 @@ impl Client {
                     self.cards = threads::cards(chat, &profile, all, sessions, &self.reports);
                 }
             }
+            Input::Usage(epoch, body, messages) => {
+                if epoch != self.chat_epoch {
+                    return;
+                }
+                self.view.usage.take(&body);
+                self.view.usage.messages = messages.unwrap_or(self.view.usage.messages);
+            }
             Input::Wiki(profile, part) => {
                 if !self.view.wiki.open || profile != self.view.profile {
                     return;
@@ -3298,8 +3336,9 @@ impl Client {
                 });
                 let Some((latest, found, revision)) = result else { return };
                 self.news_since = Some(latest);
-                self.shares_threads = revision > 0 || self.shares_threads;
-                if revision != self.threads_seen
+                self.shares_threads = revision.is_some();
+                if let Some(revision) = revision
+                    && revision != self.threads_seen
                     && let Some(conn) = self.conn.clone()
                 {
                     self.spawn(async move {
@@ -3631,6 +3670,7 @@ impl Client {
                     Arc::make_mut(&mut self.view.sessions)[index].running = running;
                 }
             }
+            "session.usage" if active => self.view.usage.take(&payload["usage"]),
             "session.title" => {
                 let title = string(payload, "title");
                 let id = if active { self.live.as_ref().unwrap().stored.as_str() } else { session };
@@ -3670,6 +3710,7 @@ impl Client {
                 if applied && kind == "message.complete" {
                     // Too late to be read, so Hermes makes it the next turn.
                     self.land_steers(true);
+                    self.load_usage();
                     self.queue_refresh();
                     self.refresh_sessions();
                 }

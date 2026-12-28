@@ -197,7 +197,7 @@ async def detail(request):
     profile, source, title = known.get(request.match_info["id"], ("", "", ""))
     if profile != request.query.get("profile"):
         return web.json_response({"detail": "Session not found"}, status=404)
-    return web.json_response({"id": request.match_info["id"], "source": source, "title": title})
+    return web.json_response({"id": request.match_info["id"], "source": source, "title": title, "message_count": 1234})
 
 
 # Checked against the real gateway (gateway/session_*.py); anything else must fail here as it does there.
@@ -207,7 +207,7 @@ connectors.operation.status gateway.ping inbox.list inbox.read model.options onb
 profiles.configure profiles.get_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
 prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
-subagent.list image.attach_bytes file.attach
+subagent.list image.attach_bytes file.attach session.context_breakdown
 """.split())
 
 MADE, FOLDERS = [], set()
@@ -532,6 +532,10 @@ async def socket(request):
             for row in rows:
                 row.update(title=TITLES.get(row["id"], row["title"]), pinned=row["id"] in PINS)
             result = {"sessions": rows if params.get("profile") == "default" else []}
+        elif method == "session.context_breakdown":
+            assert set(params) <= {"session_id", "profile"}
+            result = {"context_used": 86000 + len(STORE.get(params["session_id"], [])), "context_max": 200000, "context_percent": 43,
+                      "context_estimated": True, "categories": [], "prompt_cache": {"guaranteed_until": time.time() + 290, "estimated_until": None}}
         elif method == "session.create":
             # A title would open the chat that has it, and a parent is refused.
             assert set(params) <= {"source", "request_id", "client", "cwd", "cwd_explicit", "model", "provider", "profile"}, params

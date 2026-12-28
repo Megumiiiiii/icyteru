@@ -33,6 +33,7 @@ pub mod toast;
 pub mod transcript;
 pub mod tray;
 pub mod update;
+pub mod usage;
 pub mod wiki;
 pub mod window;
 
