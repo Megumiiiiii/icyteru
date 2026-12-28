@@ -217,7 +217,7 @@ fn stroll(at: f32, room: f32, dice: u32) -> Option<(f32, Option<f32>)> {
     if room < 120.0 {
         return None;
     }
-    let far = (90.0 + (dice >> 1) as f32 % 330.0).min(room * 0.8) / room;
+    let far = (30.0 + (dice >> 1) as f32 % 80.0).min(room * 0.8) / room;
     let to = if dice & 1 == 0 { at + far } else { at - far };
     Some(match to {
         to if to < 0.0 => (0.0, Some(-to)),
@@ -312,7 +312,7 @@ impl Keeper {
 
 /// A bit further on the way.
 fn walk(window: &AppWindow, pet: &mut Keeper) {
-    let speed = 150.0 * window.get_pet_scale() / window.get_pet_room().max(1.0);
+    let speed = 80.0 * window.get_pet_scale() / window.get_pet_room().max(1.0);
     let Some(walk) = pet.walk.as_mut().filter(|_| !window.get_pet_hovered()) else { return pet.stand() };
     // Not in one leap after the computer slept.
     let far = speed * walk.last.elapsed().as_secs_f32().min(0.1);
@@ -354,7 +354,9 @@ fn step(window: &AppWindow, state: &mut State) {
         return;
     }
     window.set_pet_frame(slint::Image::from_rgba8_premultiplied(pictures[pet.at % pictures.len()].clone()));
-    let pause = ROUND / pictures.len() as u32;
+    // Small slow steps: the feet of a run would slide over the ground.
+    let round = if pet.walk.is_some() { ROUND * 8 / 5 } else { ROUND };
+    let pause = round / pictures.len() as u32;
     if pet.clock.interval() != pause {
         pet.clock.set_interval(pause);
     }
@@ -511,7 +513,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     let legs = &state.borrow().pet.legs;
-    legs.start(slint::TimerMode::Repeated, Duration::from_millis(40), move || {
+    legs.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || {
         if let Some(window) = weak.upgrade() {
             walk(&window, &mut shared.borrow_mut().pet);
         }
@@ -634,7 +636,9 @@ mod tests {
                     let inside = |place: f32| (0.0..=1.0).contains(&place);
                     assert!(inside(to) && back.is_none_or(inside), "{at} {room} {dice} {to} {back:?}");
                     let far = (to - at).abs() + back.map_or(0.0, |back| (back - to).abs());
-                    assert!(far * room > 80.0 && back.is_none_or(|_| to == 0.0 || to == 1.0));
+                    assert!(
+                        (29.0..111.0).contains(&(far * room)) && back.is_none_or(|_| to == 0.0 || to == 1.0)
+                    );
                 }
             }
         }
