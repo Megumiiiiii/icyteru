@@ -31,15 +31,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
 Source: "..\dist\bin\icyteru-blood.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\icon.png"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; IconFilename: "{app}\icon.ico"; AppUserModelID: "dev.megumii.icyteru.blood"
-Name: "{userdesktop}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; IconFilename: "{app}\icon.ico"; AppUserModelID: "dev.megumii.icyteru.blood"; Tasks: desktopicon
+Name: "{group}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; AppUserModelID: "dev.megumii.icyteru.blood"
+Name: "{userdesktop}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; AppUserModelID: "dev.megumii.icyteru.blood"; Tasks: desktopicon
 
 ; The app writes these itself; the uninstaller takes them away.
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\icyteru-blood"; Flags: dontcreatekey uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\dev.megumii.icyteru.blood"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\dev.megumii.icyteru.blood"; ValueType: string; ValueName: "DisplayName"; ValueData: "Icyteru Blood"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\dev.megumii.icyteru.blood"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\icon.png"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\IcyteruBlood"; Flags: dontcreatekey uninsdeletekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Icyteru Blood"; Flags: dontcreatekey uninsdeletevalue
 
