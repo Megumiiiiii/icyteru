@@ -79,6 +79,8 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
         if not ok:
             k32.EndUpdateResourceW(handle, True)
             raise OSError(f"UpdateResourceW RT_ICON {icon_id} failed (err={ctypes.GetLastError()})")
+        planes = planes or 1
+        bit_count = bit_count or 32
         grp += struct.pack("<BBBBHHIH", w, h, color_count, rsv, planes, bit_count, bytes_in_res, icon_id)
 
     grp_buf = ctypes.create_string_buffer(bytes(grp), len(grp))
