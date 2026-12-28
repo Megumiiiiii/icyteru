@@ -253,11 +253,16 @@ fn markdown(session: &Session, messages: &[Arc<Message>]) -> String {
     out += &format!("- Exported: {}\n- Redacted: true\n", chrono::Local::now().format("%Y-%m-%d %H:%M"));
     let secrets = Secrets::new();
     for message in messages {
-        let text = secrets.hide(message.text.trim());
+        let notice = message.notice.as_ref();
+        let text = secrets.hide(notice.map_or(message.text.trim(), |notice| &notice.body));
         if text.is_empty() && message.tools.is_empty() && message.media.is_empty() {
             continue;
         }
-        out += if message.role == Role::User { "\n## User\n" } else { "\n## Assistant\n" };
+        out += &match (message.role, notice) {
+            (_, Some(notice)) => format!("\n## {}\n", notice.title),
+            (Role::User, _) => "\n## User\n".into(),
+            _ => "\n## Assistant\n".into(),
+        };
         if !text.is_empty() {
             out += &format!("\n{text}\n");
         }

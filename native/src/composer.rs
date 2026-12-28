@@ -494,7 +494,11 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
         }
         let messages = &state.view.messages;
         let end = messages.iter().position(|m| m.id == id.as_str()).unwrap_or(messages.len());
-        let Some(prompt) = messages[..end].iter().rev().find(|m| m.role == Role::User) else { return };
+        let Some(prompt) = messages[..end].iter().rev().find(|m| m.role != Role::Assistant) else { return };
+        if prompt.role == Role::Notice {
+            weak.unwrap().set_notice("That reply answered a notification, not a message of yours.".into());
+            return;
+        }
         let text = &prompt.text;
         if text.trim().is_empty() {
             weak.unwrap().set_notice("That message only had files. Attach them again to resend it.".into());

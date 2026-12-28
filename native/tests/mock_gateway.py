@@ -344,6 +344,11 @@ async def socket(request):
                              "tool_calls": [{"id": f"h{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
                 rows.append({"role": "tool", "tool_call_id": f"h{step}", "content": json.dumps(result), "timestamp": time.time()})
             answer = "Sudah selesai, semuanya aman."
+        elif text == "tugas":
+            rows.append({"role": "user", "display_kind": "steer", "timestamp": time.time(), "content":
+                         "[OUT-OF-BAND USER MESSAGE x]\n[IMPORTANT: Background process proc_1 completed normally (exit code 0).\n"
+                         "Command: export A=1; npm test\nOutput:\nok\n]\n\n[INTERNAL NOTIFICATION — x]\n\nudah kah?\n[/OUT-OF-BAND USER MESSAGE]"})
+            answer = "Udah."
         elif text == "preamble":
             # Claude's way: the words before a call come as a second thought.
             for step, said in enumerate(("Aku cek dulu berkasnya.", "Ketemu, sekarang aku perbaiki.")):

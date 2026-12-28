@@ -1,7 +1,10 @@
 //! Transcript state: stored rows and live gateway events, ported from
 //! `shared/protocol.ts` (`historyFromRows`, `applyGatewayEvent`).
 
-use crate::ops::ReplyTo;
+use crate::{
+    notice::{self, Notice},
+    ops::ReplyTo,
+};
 use std::{collections::HashMap, sync::Arc};
 
 use serde_json::Value;
@@ -10,6 +13,8 @@ use serde_json::Value;
 pub enum Role {
     User,
     Assistant,
+    /// Hermes itself; see `Message::notice`.
+    Notice,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +96,7 @@ pub struct Message {
     pub media: Vec<Media>,
     /// The words this message answers.
     pub reply: Option<ReplyTo>,
+    pub notice: Option<Notice>,
     /// Seconds since the epoch; 0 when unknown.
     pub timestamp: f64,
     segments: Vec<(String, String)>,
@@ -115,6 +121,7 @@ impl Message {
             error: String::new(),
             media: vec![],
             reply: None,
+            notice: None,
             timestamp: 0.0,
             segments: vec![],
         }
@@ -166,7 +173,7 @@ fn text_of(row: &Value) -> String {
 pub const STEER: &str = "local-steer-";
 
 /// The gateway wraps a steered message for the model; readers see what was typed.
-fn strip_steer(text: &str) -> String {
+pub fn strip_steer(text: &str) -> String {
     const OPEN: &str = "[OUT-OF-BAND USER MESSAGE";
     const CLOSE: &str = "[/OUT-OF-BAND USER MESSAGE]";
     let mut value = text.trim().to_string();
@@ -366,7 +373,15 @@ impl Transcript {
             }
             let (role, mut text, media) = match role {
                 "user" => {
-                    let (text, media) = split_user(&text);
+                    let (notices, typed) = notice::of_row(row, &text);
+                    for notice in notices {
+                        messages.push(Message {
+                            timestamp,
+                            notice: Some(notice),
+                            ..Message::new(format!("notice-{}", messages.len()), Role::Notice, String::new())
+                        });
+                    }
+                    let (text, media) = split_user(&typed);
                     (Role::User, text, media)
                 }
                 "assistant" => (Role::Assistant, text, vec![]),

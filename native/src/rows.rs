@@ -1,6 +1,7 @@
 //! Turn messages into list rows, one per block, so the list can recycle them.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, VecDeque},
     rc::Rc,
     sync::Arc,
@@ -13,7 +14,7 @@ use crate::{
     client::Session,
     code,
     markdown::{self, Block},
-    media,
+    media, notice,
     transcript::{
         Detail, Media, Message, Role, Thought, Tool, now, split_media, todos_of, tool_details, tool_diff,
         tool_exit, tool_family, tool_label, tool_summary,
@@ -41,6 +42,7 @@ fn row(kind: RowKind) -> Row {
         removed: 0,
         items: ModelRc::default(),
         marks: ModelRc::default(),
+        inside: false,
     }
 }
 
@@ -230,6 +232,8 @@ enum Piece {
     Shown(Vec<Row>),
     Thought(usize),
     Tool(usize),
+    /// Its card, and the rows under it once they were needed.
+    Notice(Box<Row>, OnceCell<Vec<Row>>),
     /// Buttons and time under a reply; shown once its turn is over.
     Footer(Box<Row>),
 }
@@ -242,7 +246,27 @@ fn bubble(text: &str, sessions: &[Session]) -> StyledText {
 
 fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
     let mut out = Vec::new();
-    if message.role == Role::User {
+    if let Some(notice) = &message.notice {
+        let kind = match notice.kind {
+            notice::Kind::Task => "task",
+            notice::Kind::Team => "team",
+            notice::Kind::Job => "job",
+            notice::Kind::Note => "note",
+        };
+        let card = Row {
+            label: notice.title.as_str().into(),
+            // The card shows one line of it.
+            text: notice.about.chars().take(200).collect::<String>().into(),
+            note: time_label(message.timestamp),
+            badge: kind.into(),
+            flag: notice.failed,
+            open: notice.open,
+            // Its place in the chat changes when older messages load.
+            key: format!("notice:{}:{}", message.timestamp, notice.title).into(),
+            ..row(RowKind::Notice)
+        };
+        out.push(Piece::Notice(Box::new(card), OnceCell::new()));
+    } else if message.role == Role::User {
         let mut rows = Vec::new();
         let (mut text, mut mentions) = (message.text.as_str(), Vec::new());
         while let Some(("", target, after)) = next_mention(text) {
@@ -710,7 +734,7 @@ impl Rows {
         if source.has_more && !source.messages.is_empty() {
             out.push(row(RowKind::Earlier));
         }
-        let last_user = source.messages.iter().rposition(|m| m.role == Role::User);
+        let last_user = source.messages.iter().rposition(|m| m.role != Role::Assistant);
         // The group the work goes on in: the last one of the running turn.
         let is_act = |piece: &Piece| match piece {
             Piece::Thought(_) => source.thoughts,
@@ -735,7 +759,7 @@ impl Rows {
         let learned = |text: &String| Row { text: text.as_str().into(), ..row(RowKind::Review) };
         let mut group: Option<usize> = None;
         for (index, message) in source.messages.iter().enumerate() {
-            if message.role == Role::User {
+            if message.role != Role::Assistant {
                 finish(&mut calls, &mut out);
                 out.extend(footer.take().cloned());
                 while let Some((_, text)) = reviews.next_if(|(at, _)| *at < message.timestamp) {
@@ -764,11 +788,26 @@ impl Rows {
                             out.push(Row { open, ..row.clone() });
                         }
                     }
+                    Piece::Notice(card, inner) => {
+                        let open = self.open.get(card.key.as_str()).copied().unwrap_or(card.open);
+                        out.push(Row { open, ..card.as_ref().clone() });
+                        if open && let Some(notice) = &message.notice {
+                            out.extend(
+                                inner
+                                    .get_or_init(|| {
+                                        let rows = document(&notice.body).into_iter();
+                                        rows.map(|row| Row { inside: true, ..row }).collect()
+                                    })
+                                    .iter()
+                                    .cloned(),
+                            );
+                        }
+                    }
                     Piece::Footer(row) => footer = Some(row.as_ref()),
                     _ => {}
                 }
             }
-            if message.role == Role::User {
+            if message.role != Role::Assistant {
                 group = None;
             }
             let over = !source.streaming || last_user.is_some_and(|last| index < last);
@@ -782,7 +821,8 @@ impl Rows {
         out.extend(reviews.map(|(_, text)| learned(text)));
         let running = groups.len().checked_sub(1).filter(|index| {
             let (at, _) = &groups[*index];
-            source.streaming && !out[*at..].iter().any(|row| row.kind == RowKind::User)
+            source.streaming
+                && !out[*at..].iter().any(|row| matches!(row.kind, RowKind::User | RowKind::Notice))
         });
         // Put the groups in from the back, so the positions noted before stay right.
         for (index, (at, group)) in groups.iter().enumerate().rev() {

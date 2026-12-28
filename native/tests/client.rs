@@ -694,3 +694,18 @@ async fn the_wiki_is_only_kept_while_it_is_shown() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(app.views.borrow().wiki.skill.is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_is_not_a_message_of_the_user() {
+    use icyteru_native::transcript::Role;
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: String::new(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Send("tugas".into()));
+    let view = app.until("the notice", |v| !v.streaming && v.messages.len() == 4).await;
+    let roles: Vec<_> = view.messages.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Notice, Role::User, Role::Assistant]);
+    let notice = view.messages[1].notice.as_ref().unwrap();
+    assert_eq!((notice.title.as_str(), notice.about.as_str()), ("Background task finished", "npm test"));
+    assert_eq!(view.messages[2].text, "udah kah?");
+}

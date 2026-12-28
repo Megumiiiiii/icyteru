@@ -5,7 +5,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review, end }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review, notice, end }
 
 export enum MediaState { idle, ready, failed }
 
@@ -41,6 +41,8 @@ export struct Row {
     removed: int,
     items: [RowItem],
     marks: [Mark],
+    // Belongs to the card above it.
+    inside: bool,
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool }
@@ -1053,12 +1055,15 @@ component MessageRow inherits TouchArea {
     callback inspect(string);
 
     // Reading column: centred, never wider than a comfortable line.
-    private property <length> column: min(root.width - 40px, 820px);
-    private property <length> inset: (root.width - column) / 2;
+    private property <length> margin: (root.width - min(root.width - 40px, 820px)) / 2;
+    private property <length> inset: margin + (root.entry.inside ? 26px : 0px);
+    private property <length> column: root.width - margin - inset;
+
+    if root.entry.inside: Rectangle { x: root.margin + 13px; width: 2px; height: 100%; background: Theme.line; }
 
     VerticalLayout {
         padding-left: root.inset;
-        padding-right: root.inset;
+        padding-right: root.margin;
         private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.thought || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
         private property <bool> attached: root.entry.kind == RowKind.media || root.entry.kind == RowKind.time || root.entry.kind == RowKind.mention;
         padding-top: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
@@ -1100,6 +1105,54 @@ component MessageRow inherits TouchArea {
  owner: root.entry.id;
  line: root.index; link-color: Theme.ink; default-color: Theme.ink.with-alpha(root.entry.depth == 1 ? 0.6 : 1); text: root.entry.styled; link-clicked(link) => { root.open-link(link); } }
                 }
+            }
+        }
+        // Written by Hermes itself: on its side, and smaller than a reply.
+        if root.entry.kind == RowKind.notice: HorizontalLayout {
+            alignment: start;
+            padding-top: 8px;
+            Rectangle {
+                width: min(root.column, 560px);
+                height: 46px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: root.entry.flag ? Theme.danger.with-alpha(0.5) : notice-touch.has-hover ? Theme.accent : Theme.line;
+                background: Theme.card;
+                accessible-role: button;
+                accessible-label: root.entry.label + ", " + root.entry.text;
+                accessible-expandable: true;
+                accessible-expanded: root.entry.open;
+                accessible-action-default => { root.toggle(root.entry.key, root.entry.open); }
+                HorizontalLayout {
+                    padding-left: 13px;
+                    padding-right: 12px;
+                    spacing: 11px;
+                    VerticalLayout {
+                        alignment: center;
+                        Drawn {
+                            width: 16px;
+                            height: 16px;
+                            stroke: root.entry.flag ? Theme.danger : Theme.accent;
+                            commands: root.entry.badge == "task" ? "M5 7 L10 12 L5 17 M12.5 18 H19.5"
+                                : root.entry.badge == "team" ? "M9 4.5 A3.5 3.5 0 0 1 9 11.5 A3.5 3.5 0 0 1 9 4.5 Z M2.5 19.5 C2.5 12.5 15.5 12.5 15.5 19.5 M16 5 A3.4 3.4 0 0 1 16 11.4 M18 14.2 C20.5 15 21.5 17 21.5 19.5"
+                                : root.entry.badge == "job" ? "M12 3.5 A8.5 8.5 0 1 1 11.99 3.5 Z M12 7.5 V12 L15.5 14"
+                                : "M6 3.5 H15 L19 7.5 V20.5 H6 Z M9 11 H16 M9 15 H16";
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { horizontal-stretch: 1; min-width: 0px; text: root.entry.label; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                            Text { text: root.entry.note; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                        }
+                        if root.entry.text != "": Text { min-width: 0px; text: root.entry.text; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    }
+                    Caret { open: root.entry.open; }
+                }
+                notice-touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(root.entry.key, root.entry.open); } }
             }
         }
         if root.entry.kind == RowKind.review: HorizontalLayout {

@@ -16,6 +16,7 @@ pub mod instance;
 pub mod listing;
 pub mod markdown;
 pub mod media;
+pub mod notice;
 pub mod ops;
 pub mod platform;
 pub mod player;
