@@ -838,7 +838,9 @@ impl Rows {
         if !source.steers.is_empty() {
             out.push(Row { label: "Not read yet".into(), ..row(RowKind::Time) });
         }
-        (self.lists, self.agents) = (kept, team);
+        let mut agents = agents::earlier(&team, &source.live, &source.children);
+        agents.append(&mut team);
+        (self.lists, self.agents) = (kept, agents);
         out
     }
 

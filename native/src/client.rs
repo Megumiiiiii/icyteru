@@ -2538,7 +2538,8 @@ impl Client {
         let epoch = self.chat_epoch;
         let delegates =
             self.transcript.messages.iter().flat_map(|m| &m.tools).any(|tool| is_delegate(&tool.name));
-        let children = delegates && std::mem::take(&mut self.children_stale);
+        // Their calls may be in a part of the chat that is not loaded.
+        let children = std::mem::take(&mut self.children_stale);
         self.spawn(async move {
             let params = json!({ "session_id": chat.live, "profile": chat.profile });
             let limit = Duration::from_secs(10);

@@ -247,6 +247,34 @@ pub fn of_turn(tools: &[&Tool], live: &[LiveAgent], children: &[Child]) -> Vec<A
     agents
 }
 
+/// Stored subagents whose call is in a part of the chat that is not loaded.
+/// How they ended is written there only.
+pub fn earlier(known: &[Agent], live: &[LiveAgent], children: &[Child]) -> Vec<Agent> {
+    let unknown = children.iter().filter(|child| !known.iter().any(|agent| agent.child == child.id));
+    let mut agents: Vec<Agent> = unknown
+        .map(|child| {
+            let now = live.iter().find(|agent| agent.child == child.id && agent.running);
+            let goal = child.goal.trim();
+            let goal = goal.strip_prefix("Subagent:").unwrap_or(goal).trim();
+            Agent {
+                id: format!("stored:{}", child.id),
+                goal: if goal.is_empty() { "Delegated task".into() } else { goal.into() },
+                state: if now.is_some() { RUNNING } else { DONE },
+                note: if now.is_some() {
+                    "Working".into()
+                } else {
+                    crate::rows::time_label(child.started).into()
+                },
+                child: child.id.clone(),
+                started: child.started,
+                ..Agent::default()
+            }
+        })
+        .collect();
+    agents.sort_by(|a, b| a.started.total_cmp(&b.started));
+    agents
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +335,18 @@ mod tests {
         let steer = tool("d", json!({"action": "steer", "message": "x"}), json!({"ok": true}), false);
         let refused = tool("e", json!({"goal": "Empat"}), json!({"error": "ditolak"}), false);
         assert!(of_turn(&[&steer, &refused], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn stored_agents_are_listed_without_their_call() {
+        let stored = children_from(&json!({"subagents": [
+            {"id": "b", "title": "Subagent: Dua", "started_at": 20}, {"id": "a", "title": "", "started_at": 10},
+            {"id": "c", "title": "Subagent: Tiga", "started_at": 30}
+        ]}));
+        let known = [Agent { child: "c".into(), ..Agent::default() }];
+        let agents = earlier(&known, &[], &stored);
+        let seen: Vec<_> = agents.iter().map(|a| (a.goal.as_str(), a.child.as_str(), a.state)).collect();
+        assert_eq!(seen, [("Delegated task", "a", DONE), ("Dua", "b", DONE)]);
     }
 
     #[test]

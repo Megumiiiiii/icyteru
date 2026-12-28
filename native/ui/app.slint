@@ -1910,6 +1910,33 @@ component HeadButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// The subagents of the open chat: how many there are, or how many work now.
+component AgentsButton inherits Rectangle {
+    in property <int> count;
+    in property <bool> working;
+    in property <bool> open;
+    callback clicked;
+    private property <color> ink: working ? Theme.accent : open || touch.has-hover ? Theme.ink : Theme.muted;
+    width: content.preferred-width;
+    height: 28px;
+    border-radius: 9px;
+    background: open ? Theme.accent.with-alpha(0.22) : touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: "Subagents, " + count + (working ? " working" : " in this chat");
+    accessible-action-default => { touch.clicked(); }
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Drawn { width: 17px; height: 17px; stroke: root.ink; commands: "M16 21 V19 A4 4 0 0 0 12 15 H6 A4 4 0 0 0 2 19 V21 M9 3 A4 4 0 1 1 8.99 3 Z M22 21 V19 A4 4 0 0 0 19 15.13 M16 3.13 A4 4 0 0 1 16 10.88"; }
+        }
+        Text { text: root.count; color: root.ink; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // An agent on the agents page: chat with it, keep it on top or put it away.
 component AgentCard inherits Rectangle {
     in property <ProfileItem> item;
@@ -2811,7 +2838,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding: 10px;
                     spacing: 8px;
-                    Chip { text: "Settings"; quiet: true; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+                    HeadButton { label: "Settings"; current: root.settings-open; commands: "M19.4 15 A1.65 1.65 0 0 0 19.73 16.82 L19.79 16.88 A2 2 0 1 1 16.96 19.71 L16.9 19.65 A1.65 1.65 0 0 0 14.08 20.83 V21 A2 2 0 0 1 10.08 21 V20.91 A1.65 1.65 0 0 0 7.18 19.73 L7.12 19.79 A2 2 0 1 1 4.29 16.96 L4.35 16.9 A1.65 1.65 0 0 0 3.17 14.08 H3 A2 2 0 0 1 3 10.08 H3.09 A1.65 1.65 0 0 0 4.27 7.18 L4.21 7.12 A2 2 0 1 1 7.04 4.29 L7.1 4.35 A1.65 1.65 0 0 0 9.92 3.17 V3 A2 2 0 0 1 13.92 3 V3.09 A1.65 1.65 0 0 0 16.82 4.27 L16.88 4.21 A2 2 0 1 1 19.71 7.04 L19.65 7.1 A1.65 1.65 0 0 0 20.83 9.92 H21 A2 2 0 0 1 21 13.92 H20.91 A1.65 1.65 0 0 0 19.4 15 Z M12 9 A3 3 0 1 1 11.99 9 Z"; clicked => { root.settings-open = true; } }
                     HeadButton {
                         label: "Hermes hands, " + root.hands-state;
                         current: root.menu == "hands";
@@ -2836,6 +2863,7 @@ export component AppWindow inherits Window {
                             root.page = root.page == "wiki" ? "" : "wiki";
                         }
                     }
+                    Rectangle { horizontal-stretch: 1; }
                     if root.update-version != "": Chip {
                         text: root.update-note != "" ? root.update-note : "Update";
                         primary: true;
@@ -2861,11 +2889,9 @@ export component AppWindow inherits Window {
                     padding-right: 20px;
                     spacing: 12px;
                     Text { height: 28px; horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15.5px; font-weight: 600; overflow: elide; vertical-alignment: center; }
-                    if root.agent-count > 0: Chip {
-                        text: root.agents-working > 0 ? root.agents-working + " working" : root.agent-count + (root.agent-count == 1 ? " subagent" : " subagents");
-                        height: 28px;
-                        quiet: true;
-                        primary: root.agents-working > 0;
+                    if root.agent-count > 0: AgentsButton {
+                        count: root.agents-working > 0 ? root.agents-working : root.agent-count;
+                        working: root.agents-working > 0;
                         clicked => { root.inspect(""); }
                     }
                 }
@@ -4511,6 +4537,13 @@ export component AppWindow inherits Window {
                 Text { text: "Subagents"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
                 Text { horizontal-stretch: 1; text: (root.agents-working > 0 ? root.agents-working + " working, " : "") + root.agent-count + " in this chat"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
                 Chip { text: "Back to chat"; height: 28px; clicked => { root.agents-close(); } }
+                // At the place it was opened from.
+                AgentsButton {
+                    count: root.agents-working > 0 ? root.agents-working : root.agent-count;
+                    working: root.agents-working > 0;
+                    open: true;
+                    clicked => { root.agents-close(); }
+                }
             }
             Rectangle { height: 1px; background: Theme.line; }
             HorizontalLayout {
