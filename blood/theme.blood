@@ -5,6 +5,8 @@ pub struct Palette {
     pub bg: ui.Color
     pub sidebar: ui.Color
     pub card: ui.Color
+    pub code_bg: ui.Color
+    pub active_bg: ui.Color
     pub border: ui.Color
     pub ink: ui.Color
     pub muted: ui.Color
@@ -30,6 +32,8 @@ pub fn palette(dark: bool) -> Palette {
             bg: rgb(0x16, 0x06, 0x0a)
             sidebar: rgb(0x21, 0x09, 0x10)
             card: rgb(0x2c, 0x0d, 0x16)
+            code_bg: rgb(0x0e, 0x03, 0x06)
+            active_bg: rgb(0x42, 0x13, 0x20)
             border: rgb(0x59, 0x1c, 0x2b)
             ink: rgb(0xf7, 0xef, 0xe6)
             muted: rgb(0xcf, 0xb2, 0xb8)
@@ -44,6 +48,8 @@ pub fn palette(dark: bool) -> Palette {
             bg: rgb(0xfa, 0xf3, 0xea)
             sidebar: rgb(0xf0, 0xe3, 0xd3)
             card: rgb(0xff, 0xfa, 0xf4)
+            code_bg: rgb(0xef, 0xe2, 0xd2)
+            active_bg: rgb(0xe6, 0xcf, 0xc0)
             border: rgb(0xd9, 0xc3, 0xb0)
             ink: rgb(0x29, 0x0a, 0x11)
             muted: rgb(0x7a, 0x49, 0x52)

@@ -1,0 +1,148 @@
+namespace icyteru_blood
+
+@derive(Copy, Eq)
+pub enum MdKind {
+    Paragraph
+    Heading
+    Code
+    Quote
+    ListItem
+}
+
+pub struct MdBlock {
+    pub kind: MdKind
+    pub lang: str = ""
+    pub text: str = ""
+}
+
+fn strip_cr(line: str) -> str {
+    if line.ends_with("\r") {
+        line[0..line.len() - 1].clone()
+    } else {
+        line.clone()
+    }
+}
+
+fn strip_heading(line: str) -> Option<str> {
+    if line.starts_with("#### ") {
+        .Some(line[5..line.len()].trim().clone())
+    } else if line.starts_with("### ") {
+        .Some(line[4..line.len()].trim().clone())
+    } else if line.starts_with("## ") {
+        .Some(line[3..line.len()].trim().clone())
+    } else if line.starts_with("# ") {
+        .Some(line[2..line.len()].trim().clone())
+    } else {
+        .None
+    }
+}
+
+fn split_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i..i + 1] == "\n" {
+            out.push(strip_cr(raw[start..i].clone()))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start <= n {
+        out.push(strip_cr(raw[start..n].clone()))
+    }
+    out
+}
+
+pub fn parse_markdown(raw: str) -> Vec<MdBlock> {
+    let lines = split_lines(raw)
+    let blocks: Vec<MdBlock> = []
+    let in_code = false
+    let code_lang = ""
+    let code_buf = ""
+    let para_buf = ""
+
+    for line in lines {
+        if in_code {
+            if line.trim().starts_with("```") {
+                blocks.push(MdBlock { kind: .Code, lang: code_lang.clone(), text: code_buf.clone() })
+                in_code = false
+                code_lang = ""
+                code_buf = ""
+            } else {
+                if code_buf.len() > 0 {
+                    code_buf = "${code_buf}\n${line}"
+                } else {
+                    code_buf = line.clone()
+                }
+            }
+        } else if line.trim().starts_with("```") {
+            if para_buf.len() > 0 {
+                blocks.push(MdBlock { kind: .Paragraph, text: para_buf.clone() })
+                para_buf = ""
+            }
+            let t = line.trim()
+            code_lang = if t.len() > 3 { t[3..t.len()].trim().clone() } else { "" }
+            code_buf = ""
+            in_code = true
+        } else if line.trim().len() == 0 {
+            if para_buf.len() > 0 {
+                blocks.push(MdBlock { kind: .Paragraph, text: para_buf.clone() })
+                para_buf = ""
+            }
+        } else {
+            let h = strip_heading(line)
+            match h {
+                .Some(ht) => {
+                    if para_buf.len() > 0 {
+                        blocks.push(MdBlock { kind: .Paragraph, text: para_buf.clone() })
+                        para_buf = ""
+                    }
+                    blocks.push(MdBlock { kind: .Heading, text: ht })
+                }
+                .None => {
+                    if line.starts_with("> ") {
+                        if para_buf.len() > 0 {
+                            blocks.push(MdBlock { kind: .Paragraph, text: para_buf.clone() })
+                            para_buf = ""
+                        }
+                        blocks.push(MdBlock { kind: .Quote, text: line[2..line.len()].clone() })
+                    } else if line.starts_with("- ") || line.starts_with("* ") {
+                        if para_buf.len() > 0 {
+                            blocks.push(MdBlock { kind: .Paragraph, text: para_buf.clone() })
+                            para_buf = ""
+                        }
+                        blocks.push(MdBlock { kind: .ListItem, text: line[2..line.len()].clone() })
+                    } else {
+                        if para_buf.len() > 0 {
+                            para_buf = "${para_buf}\n${line}"
+                        } else {
+                            para_buf = line.clone()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if in_code {
+        blocks.push(MdBlock { kind: .Code, lang: code_lang, text: code_buf })
+    } else if para_buf.len() > 0 {
+        blocks.push(MdBlock { kind: .Paragraph, text: para_buf })
+    }
+    blocks
+}
+
+test "parse_markdown splits heading, code, quote, list, and paragraph" {
+    let sample = "# Title\n\nHello world\n\n- item one\n> quoted line\n\n```blood\nlet x = 1\n```"
+    let blocks = parse_markdown(sample)
+    assert blocks.len() == 5
+    assert blocks[0].kind == .Heading
+    assert blocks[0].text == "Title"
+    assert blocks[1].kind == .Paragraph
+    assert blocks[2].kind == .ListItem
+    assert blocks[3].kind == .Quote
+    assert blocks[4].kind == .Code
+    assert blocks[4].lang == "blood"
+}

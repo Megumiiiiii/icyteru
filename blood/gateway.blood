@@ -20,6 +20,25 @@ pub struct TicketResp {
 }
 
 @derive(std.Json)
+pub struct ProfileInfo {
+    pub name: str = ""
+    pub display_name: Option<str> = .None
+    pub model: Option<str> = .None
+}
+
+pub fn ProfileInfo.label(p: ProfileInfo) -> str {
+    match p.display_name {
+        .Some(d) => if d.trim().len() > 0 { d.clone() } else { p.name.clone() }
+        .None => p.name.clone()
+    }
+}
+
+@derive(std.Json)
+pub struct ProfilesResp {
+    pub profiles: Vec<ProfileInfo> = []
+}
+
+@derive(std.Json)
 pub struct SessionInfo {
     pub id: str = ""
     pub session_id: Option<str> = .None
@@ -52,6 +71,18 @@ pub struct SessionListResult {
 }
 
 @derive(std.Json)
+pub struct CreateSessionResult {
+    pub session_id: Option<str> = .None
+    pub id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct RpcCreateSessionFrame {
+    pub id: str = ""
+    pub result: CreateSessionResult = CreateSessionResult {}
+}
+
+@derive(std.Json)
 pub struct ChatMessage {
     pub role: Option<str> = .None
     pub content: Option<str> = .None
@@ -60,6 +91,26 @@ pub struct ChatMessage {
 @derive(std.Json)
 pub struct MessagesResp {
     pub messages: Vec<ChatMessage> = []
+}
+
+@derive(std.Json)
+pub struct SkillInfo {
+    pub name: str = ""
+    pub description: Option<str> = .None
+    pub category: Option<str> = .None
+    pub enabled: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct SkillContentResp {
+    pub name: Option<str> = .None
+    pub content: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct MemoryFileResp {
+    pub content: Option<str> = .None
+    pub exists: Option<bool> = .None
 }
 
 @derive(std.Json)
@@ -72,6 +123,12 @@ pub struct RpcEnvelope {
 pub struct RpcSessionListFrame {
     pub id: str = ""
     pub result: SessionListResult = SessionListResult {}
+}
+
+@derive(std.Json)
+pub struct RpcProfilesFrame {
+    pub id: str = ""
+    pub result: ProfilesResp = ProfilesResp {}
 }
 
 @derive(std.Json)
@@ -233,14 +290,110 @@ pub fn mint_ws_ticket(auth: AuthSession) -> Option<str> needs { http.Client } {
     .None
 }
 
-pub fn fetch_messages(auth: AuthSession, session_id: str) -> Vec<ChatMessage>
+pub fn load_profiles_http(auth: AuthSession) -> Vec<ProfileInfo>
     needs { http.Client }
     fails { http.ClientError } {
-    let url = "${auth.base}/api/sessions/${session_id}/messages?limit=40"
+    let url = "${auth.base}/api/profiles"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let body = resp.json<ProfilesResp>()?
+    body.profiles
+}
+
+pub fn load_profiles(auth: AuthSession) -> Vec<ProfileInfo>
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let ws_list: Vec<ProfileInfo> = try {
+        let ws = open_ws(auth.clone())?
+        defer ws.abort()
+        let dl = http.read_deadline(std.sys.Clock.now(), 10_000u64)
+        let frame = r#"{"jsonrpc":"2.0","id":"pr1","method":"profiles.list","params":{"include_sessions":true}}"#
+        ws.send_text(frame, dl)?
+        let out: Vec<ProfileInfo> = []
+        for _ in 0..40u64 {
+            let ev = ws.next_event(dl)?
+            match ev {
+                .Some(e) => match e {
+                    .Message(m) => match m {
+                        .Text(text) => {
+                            let env = try { std.json.decode<RpcEnvelope>(text)? } catch { _ => RpcEnvelope {} }
+                            if env.id == "pr1" {
+                                let parsed = try { std.json.decode<RpcProfilesFrame>(text)? } catch { _ => RpcProfilesFrame {} }
+                                out = parsed.result.profiles
+                                break
+                            }
+                        }
+                        _ => {}
+                    }
+                    .Closed(_) => break
+                    _ => {}
+                }
+                .None => break
+            }
+        }
+        out
+    } catch {
+        _ => []
+    }
+    if ws_list.len() > 0 {
+        return ws_list
+    }
+    let http_list: Vec<ProfileInfo> = try {
+        load_profiles_http(auth)?
+    } catch {
+        _ => []
+    }
+    if http_list.len() > 0 {
+        http_list
+    } else {
+        [ProfileInfo { name: "default" }]
+    }
+}
+
+pub fn fetch_messages(auth: AuthSession, profile: str, session_id: str) -> Vec<ChatMessage>
+    needs { http.Client }
+    fails { http.ClientError } {
+    let url = "${auth.base}/api/sessions/${session_id}/messages?limit=40&profile=${profile}"
     let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
     let resp = http.Client.execute(req)?.filter_status_ok()?
     let body = resp.json<MessagesResp>()?
     body.messages
+}
+
+pub fn fetch_skills(auth: AuthSession, profile: str) -> Vec<SkillInfo>
+    needs { http.Client }
+    fails { http.ClientError } {
+    let url = "${auth.base}/api/skills?profile=${profile}"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    resp.json<Vec<SkillInfo>>()?
+}
+
+pub fn fetch_skill_content(auth: AuthSession, profile: str, name: str) -> str
+    needs { http.Client }
+    fails { http.ClientError } {
+    let url = "${auth.base}/api/skills/content?name=${name}&profile=${profile}"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let body = resp.json<SkillContentResp>()?
+    match body.content {
+        .Some(c) => c.clone()
+        .None => ""
+    }
+}
+
+pub fn fetch_soul(auth: AuthSession, profile: str) -> str needs { http.Client } {
+    let url = "${auth.base}/api/memory/SOUL.md?profile=${profile}"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    try {
+        let resp = http.Client.execute(req)?.filter_status_ok()?
+        let body = resp.json<MemoryFileResp>()?
+        match body.content {
+            .Some(c) => if c.len() > 0 { c.clone() } else { "No SOUL.md content for profile `${profile}`." }
+            .None => "No SOUL.md content for profile `${profile}`."
+        }
+    } catch {
+        e => "Could not load SOUL.md for profile `${profile}`: ${e}"
+    }
 }
 
 fn open_ws(auth: AuthSession) -> http.WsConn
@@ -265,23 +418,23 @@ fn open_ws(auth: AuthSession) -> http.WsConn
     }
 }
 
-pub fn list_sessions_http(auth: AuthSession) -> Vec<SessionInfo>
+pub fn list_sessions_http(auth: AuthSession, profile: str) -> Vec<SessionInfo>
     needs { http.Client }
     fails { http.ClientError } {
-    let url = "${auth.base}/api/sessions?limit=100&offset=0&order=recent&exclude_sources=cron,subagent&profile=default"
+    let url = "${auth.base}/api/sessions?limit=100&offset=0&order=recent&exclude_sources=cron,subagent&profile=${profile}"
     let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
     let resp = http.Client.execute(req)?.filter_status_ok()?
     let body = resp.json<SessionListResult>()?
     body.sessions
 }
 
-pub fn list_sessions_ws(auth: AuthSession) -> Vec<SessionInfo>
+pub fn list_sessions_ws(auth: AuthSession, profile: str) -> Vec<SessionInfo>
     needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()
     let dl = http.read_deadline(std.sys.Clock.now(), 12_000u64)
-    let frame = r#"{"jsonrpc":"2.0","id":"s1","method":"session.list","params":{"scope":"stored","limit":200,"picker":true,"profile":"default"}}"#
+    let frame = "{\"jsonrpc\":\"2.0\",\"id\":\"s1\",\"method\":\"session.list\",\"params\":{\"scope\":\"stored\",\"limit\":200,\"picker\":true,\"profile\":\"${profile}\"}}"
     ws.send_text(frame, dl)?
 
     let out: Vec<SessionInfo> = []
@@ -309,11 +462,11 @@ pub fn list_sessions_ws(auth: AuthSession) -> Vec<SessionInfo>
     out
 }
 
-pub fn load_sessions(auth: AuthSession) -> (Vec<SessionInfo>, str)
+pub fn load_sessions(auth: AuthSession, profile: str) -> (Vec<SessionInfo>, str)
     needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let http_err = ""
     let http_list: Vec<SessionInfo> = try {
-        list_sessions_http(auth.clone())?
+        list_sessions_http(auth.clone(), profile)?
     } catch {
         e => {
             http_err = "${e}"
@@ -326,7 +479,7 @@ pub fn load_sessions(auth: AuthSession) -> (Vec<SessionInfo>, str)
 
     let ws_err = ""
     let ws_list: Vec<SessionInfo> = try {
-        list_sessions_ws(auth)?
+        list_sessions_ws(auth, profile)?
     } catch {
         e => {
             ws_err = "${e}"
@@ -344,17 +497,57 @@ pub fn load_sessions(auth: AuthSession) -> (Vec<SessionInfo>, str)
     }
 }
 
-pub fn submit_and_stream_ws(auth: AuthSession, session_id: str, text: str) -> str
+pub fn create_session_ws(auth: AuthSession, profile: str) -> str
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { http.WsConnError } {
+    let ws = open_ws(auth)?
+    defer ws.abort()
+    let dl = http.read_deadline(std.sys.Clock.now(), 12_000u64)
+    let frame = "{\"jsonrpc\":\"2.0\",\"id\":\"c1\",\"method\":\"session.create\",\"params\":{\"profile\":\"${profile}\",\"source\":\"gui\"}}"
+    ws.send_text(frame, dl)?
+
+    let created = ""
+    for _ in 0..40u64 {
+        let ev = ws.next_event(dl)?
+        match ev {
+            .Some(e) => match e {
+                .Message(m) => match m {
+                    .Text(text) => {
+                        let env = try { std.json.decode<RpcEnvelope>(text)? } catch { _ => RpcEnvelope {} }
+                        if env.id == "c1" {
+                            let parsed = try { std.json.decode<RpcCreateSessionFrame>(text)? } catch { _ => RpcCreateSessionFrame {} }
+                            created = match parsed.result.session_id {
+                                .Some(sid) => sid.clone()
+                                .None => match parsed.result.id {
+                                    .Some(id) => id.clone()
+                                    .None => ""
+                                }
+                            }
+                            break
+                        }
+                    }
+                    _ => {}
+                }
+                .Closed(_) => break
+                _ => {}
+            }
+            .None => break
+        }
+    }
+    created
+}
+
+pub fn submit_and_stream_ws(auth: AuthSession, profile: str, session_id: str, text: str) -> str
     needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()
     let dl = http.read_deadline(std.sys.Clock.now(), 90_000u64)
-    let resume_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"r1\",\"method\":\"session.resume\",\"params\":{\"session_id\":\"${session_id}\",\"omit_messages\":true,\"profile\":\"default\"}}"
+    let resume_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"r1\",\"method\":\"session.resume\",\"params\":{\"session_id\":\"${session_id}\",\"omit_messages\":true,\"profile\":\"${profile}\"}}"
     ws.send_text(resume_frame, dl)?
 
     let escaped_text = std.json.encode<str>(text)
-    let submit_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"prompt.submit\",\"params\":{\"session_id\":\"${session_id}\",\"text\":${escaped_text},\"profile\":\"default\"}}"
+    let submit_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"prompt.submit\",\"params\":{\"session_id\":\"${session_id}\",\"text\":${escaped_text},\"profile\":\"${profile}\"}}"
     ws.send_text(submit_frame, dl)?
 
     let reply = ""
@@ -416,10 +609,20 @@ test "list_sessions_http decodes nullable fields from stub" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/api/sessions", 200, r#"{"sessions":[{"id":"abc","title":null,"source":"gui","model":null}]}"#)
         let auth = AuthSession { base: "http://127.0.0.1:9119", version: "1.1.0", cookie: "", token: "" }
-        let list = list_sessions_http(auth)?
+        let list = list_sessions_http(auth, "default")?
         assert list.len() == 1
         assert list[0].effective_id() == "abc"
         assert list[0].display_title() == "abc"
+    }
+}
+
+test "fetch_skills decodes skill list from stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/skills", 200, r#"[{"name":"git","description":"git helper","category":"dev","enabled":true}]"#)
+        let auth = AuthSession { base: "http://127.0.0.1:9119", version: "1.1.0", cookie: "", token: "" }
+        let list = fetch_skills(auth, "default")?
+        assert list.len() == 1
+        assert list[0].name == "git"
     }
 }
 
