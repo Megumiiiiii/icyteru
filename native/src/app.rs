@@ -17,7 +17,7 @@ use crate::{
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    groups, hands, inbox, inspector,
+    groups, hands, identity, inbox, inspector,
     instance::{self, Request},
     media, platform, registry, report,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
@@ -37,6 +37,7 @@ pub struct State {
     pub settings: Settings,
     pub composer: Composer,
     pub group: groups::Writing,
+    pub identity: identity::Editor,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -94,6 +95,7 @@ pub fn run() -> Result<(), String> {
         settings,
         composer: Composer::default(),
         group: groups::Writing::default(),
+        identity: identity::Editor::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -416,6 +418,7 @@ fn wire(
     usage::wire(window, state, commands);
     hands::wire(window, state);
     groups::wire(window, state, commands);
+    identity::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 

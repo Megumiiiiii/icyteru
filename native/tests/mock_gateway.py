@@ -204,7 +204,7 @@ async def detail(request):
 SERVED = set("""
 approval.respond clarify.respond client.capabilities command.dispatch config.get config.set connection.respond
 connectors.operation.status gateway.ping inbox.list inbox.read model.options onboarding.skip process.list
-profiles.configure profiles.get_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
+profiles.configure profiles.get_asset profiles.set_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
 prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
 subagent.list image.attach_bytes file.attach session.context_breakdown
@@ -349,7 +349,7 @@ def group_call(method, params):
     return {"ok": True}
 
 
-MADE, FOLDERS = [], set()
+MADE, FOLDERS, PINNED = [], set(), {}
 
 
 async def mkdir(request):
@@ -652,8 +652,18 @@ async def socket(request):
             result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}]}
         elif method == "profiles.configure":
             assert set(params["ui_meta"]) == {"hermes-bots"}
+            if "title" in params["ui_meta"]["hermes-bots"]:
+                # Everything else that is stored has to come along.
+                assert params["ui_meta"]["hermes-bots"].get("pinned") == PINNED.get(params["name"]), params
+            PINNED[params["name"]] = params["ui_meta"]["hermes-bots"].get("pinned")
             if params["name"] == "simpan":
                 assert params["ui_meta"]["hermes-bots"] == {"hidden": False}
+        elif method == "profiles.set_asset":
+            assert set(params) == {"name", "asset", "data"} or params == {"name": params["name"], "asset": "avatar", "clear": True}, set(params)
+            if "data" in params:
+                blob = base64.b64decode(params["data"].removeprefix("data:image/png;base64,"), validate=True)
+                assert blob[:4] == b"\x89PNG" and len(blob) <= 2_000_000
+            result = {"ok": True}
         elif method == "profiles.get_asset":
             found = params["name"] == "default"
             result = {"found": found, "data": "data:image/png;base64," + base64.b64encode(png(300, 200)).decode() if found else None}

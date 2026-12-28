@@ -466,6 +466,10 @@ pub enum Command {
     Pin(String, bool),
     PinProfile(String, bool),
     HideProfile(String, bool),
+    /// Only the shown name; the profile itself keeps its own.
+    RenameProfile(String, String),
+    /// Without a picture the stored one is removed.
+    SetAvatar(String, Option<image::RgbaImage>),
     LoadInbox,
     /// Load the Memory Wiki, or drop it.
     ShowWiki(bool),
@@ -601,6 +605,7 @@ enum Input {
     /// `None` from a gateway without an Inbox.
     Inbox(String, Option<Vec<Delivery>>),
     Avatar(String, image::RgbaImage),
+    AvatarSaved(String, Result<Option<image::RgbaImage>, String>),
     Jobs(String, Result<Vec<Job>, String>),
     Wiki(String, wiki::Part),
     Usage(u64, Value, Option<u64>),
@@ -1507,6 +1512,34 @@ impl Client {
             Command::PinProfile(name, pinned) => {
                 self.change_profile(name, "pinned", pinned, |profile| profile.pinned = pinned);
             }
+            Command::RenameProfile(name, label) => {
+                if self.conn.is_none() {
+                    return self.offline();
+                }
+                self.change_profile(name, "title", label.clone(), |profile| profile.label = label.clone());
+            }
+            Command::SetAvatar(name, picture) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                self.spawn(async move {
+                    let prepared = tokio::task::spawn_blocking(move || {
+                        let Some(picture) = picture else { return Ok((None, None)) };
+                        let filter = image::imageops::FilterType::Triangle;
+                        let small = image::imageops::resize(&picture, 144, 144, filter);
+                        crate::identity::encode(picture).map(|data| (Some(small), Some(data)))
+                    });
+                    let (small, data) = match prepared.await.map_err(|e| e.to_string()).and_then(|p| p) {
+                        Ok(prepared) => prepared,
+                        Err(error) => return Input::AvatarSaved(name, Err(error)),
+                    };
+                    let mut params = json!({ "name": name, "asset": "avatar" });
+                    match data {
+                        Some(data) => params["data"] = data.into(),
+                        None => params["clear"] = true.into(),
+                    }
+                    let saved = conn.rpc("profiles.set_asset", params).await;
+                    Input::AvatarSaved(name, saved.map(|_| small))
+                });
+            }
             Command::HideProfile(name, hidden) => {
                 if hidden && self.view.profiles.iter().filter(|p| !p.hidden).count() < 2 {
                     self.view.notice = "Keep at least one visible agent.".into();
@@ -1843,7 +1876,13 @@ impl Client {
         alerts.drain(..extra);
     }
 
-    fn change_profile(&mut self, name: String, key: &str, value: bool, change: impl Fn(&mut Profile)) {
+    fn change_profile(
+        &mut self,
+        name: String,
+        key: &str,
+        value: impl Into<Value>,
+        change: impl Fn(&mut Profile),
+    ) {
         let Some(conn) = self.conn.clone() else { return };
         let before = self.view.profiles.clone();
         let mut profiles = before.to_vec();
@@ -3170,6 +3209,11 @@ impl Client {
             Input::Avatar(name, picture) => {
                 Arc::make_mut(&mut self.view.avatars).insert(name, picture);
             }
+            Input::AvatarSaved(name, saved) => match saved {
+                Ok(Some(picture)) => drop(Arc::make_mut(&mut self.view.avatars).insert(name, picture)),
+                Ok(None) => drop(Arc::make_mut(&mut self.view.avatars).remove(&name)),
+                Err(error) => self.view.notice = format!("Could not change that picture: {error}"),
+            },
             Input::Inbox(profile, items) => {
                 if let (Some(items), true) = (items, profile == self.view.profile) {
                     self.view.inbox = Arc::new(items);

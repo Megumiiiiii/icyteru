@@ -12,6 +12,7 @@ pub mod fonts;
 pub mod gateway;
 pub mod groups;
 pub mod hands;
+pub mod identity;
 pub mod inbox;
 pub mod inspector;
 pub mod instance;

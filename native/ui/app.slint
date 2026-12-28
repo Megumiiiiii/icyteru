@@ -1955,7 +1955,8 @@ component AgentCard inherits Rectangle {
     callback clicked;
     callback pin;
     callback hide;
-    private property <bool> hovered: touch.has-hover || pin-button.hovered || hide-button.hovered;
+    callback edit;
+    private property <bool> hovered: touch.has-hover || edit-button.hovered || pin-button.hovered || hide-button.hovered;
     height: 74px;
     border-radius: 14px;
     border-width: 1px;
@@ -1978,6 +1979,15 @@ component AgentCard inherits Rectangle {
             Text { min-width: 0px; text: root.item.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
         }
         HorizontalLayout {
+            VerticalLayout {
+                alignment: center;
+                edit-button := GlyphButton {
+                    label: "Change name and picture of " + root.item.label;
+                    opacity: root.hovered ? 1 : 0;
+                    commands: Sign.pencil;
+                    clicked => { root.edit(); }
+                }
+            }
             VerticalLayout {
                 alignment: center;
                 pin-button := GlyphButton {
@@ -2006,6 +2016,7 @@ component AgentGrid inherits VerticalLayout {
     callback open(string);
     callback pin(string, bool);
     callback hide(string, bool);
+    callback edit(string);
     spacing: 10px;
     for pair in root.pairs: HorizontalLayout {
         spacing: 10px;
@@ -2016,6 +2027,7 @@ component AgentGrid inherits VerticalLayout {
             clicked => { root.open(agent.name); }
             pin => { root.pin(agent.name, !agent.pinned); }
             hide => { root.hide(agent.name, !agent.hidden); }
+            edit => { root.edit(agent.name); }
         }
         // Keeps a lone card in its column.
         if pair.length == 1: Rectangle { horizontal-stretch: 1; preferred-width: 200px; }
@@ -2570,6 +2582,25 @@ export component AppWindow inherits Window {
     callback run-job(string);
     callback pin-agent(string, bool);
     callback hide-agent(string, bool);
+    // The agent whose name and picture are being changed.
+    in-out property <string> identity-name;
+    in-out property <string> identity-label;
+    in property <string> identity-initial;
+    in property <image> identity-picture;
+    in property <bool> identity-has-picture;
+    // A new picture is being framed.
+    in property <bool> identity-framing;
+    in property <float> identity-zoom: 1;
+    in property <string> identity-note;
+    callback identity-open(string);
+    callback identity-pick;
+    callback identity-remove;
+    callback identity-drag(float, float);
+    callback identity-set-zoom(float);
+    callback identity-save;
+    callback identity-closed;
+    private property <bool> identity-shown: root.identity-name != "" && root.page == "bots" && root.signed-in;
+    changed identity-shown => { if !self.identity-shown { root.identity-name = ""; root.identity-closed(); } }
     callback sidebar-resized;
     // Whether the dragged chat was let go over the composer.
     callback session-dropped(bool);
@@ -4815,9 +4846,22 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     Rectangle {
                         vertical-stretch: 1;
+                        group-settle := Timer {
+                            interval: 120ms;
+                            running: false;
+                            triggered => {
+                                if group-list.content-y == group-list.resting-y {
+                                    self.running = false;
+                                    if group-list.below < 24px { group-list.follow = true; }
+                                }
+                                group-list.resting-y = group-list.content-y;
+                            }
+                        }
                         group-list := ListView {
                             property <bool> follow: true;
                             property <int> news: root.group-news;
+                            property <length> resting-y;
+                            property <length> below: self.content-y + self.content-height - self.visible-height;
                             width: 100%;
                             height: 100%;
                             function down() {
@@ -4829,7 +4873,18 @@ export component AppWindow inherits Window {
                             init => { self.down(); }
                             changed news => { if self.follow { self.down(); } }
                             changed content-height => { if self.follow { self.down(); } }
-                            scrolled => { self.follow = self.content-y - 40px <= self.visible-height - self.content-height; }
+                            changed visible-height => { if self.follow { self.down(); } }
+                            // As in the chat: this comes before anything moved, so let go now and
+                            // decide once the list is at rest.
+                            scrolled => {
+                                if root.wheel-down && self.below < 2px {
+                                    self.follow = true;
+                                } else {
+                                    self.follow = false;
+                                    self.resting-y = 1px;
+                                    group-settle.running = true;
+                                }
+                            }
                             for line in root.group-lines: Rectangle {
                                 VerticalLayout {
                                     if line.name != "": HorizontalLayout {
@@ -4880,6 +4935,12 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                        if !group-list.follow && root.group-lines.length > 0 && group-list.below > 40px: JumpButton {
+                            x: (parent.width - self.width) / 2;
+                            y: parent.height - self.height - 12px;
+                            working: root.group-working;
+                            clicked => { group-list.follow = true; group-list.down(); }
                         }
                         if root.group-lines.length == 0: Text {
                             text: root.group-id == "" ? (root.groups.length == 0 ? "Create a group to talk with several agents at once" : "Pick a group") : root.group-loading ? "Loading…" : "Say something to start the conversation";
@@ -5079,6 +5140,7 @@ export component AppWindow inherits Window {
                         open(name) => { root.page = ""; root.select-profile(name); }
                         pin(name, pinned) => { root.pin-agent(name, pinned); }
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
+                        edit(name) => { root.identity-open(name); }
                     }
                     if root.hidden-agents > 0: HorizontalLayout {
                         alignment: start;
@@ -5092,6 +5154,95 @@ export component AppWindow inherits Window {
                         open(name) => { root.hide-agent(name, false); }
                         pin(name, pinned) => { root.pin-agent(name, pinned); }
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
+                        edit(name) => { root.identity-open(name); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.identity-shown: Rectangle {
+        function save() {
+            if root.online && root.identity-label != "" { root.identity-save(); root.identity-name = ""; }
+        }
+        background: #00000080;
+        TouchArea { clicked => { root.identity-name = ""; } }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.identity-name = ""; return accept; }
+                return reject;
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 340px;
+                height: identity-box.preferred-height;
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.solid;
+                TouchArea { }
+                identity-box := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text { text: "Name and picture"; color: Theme.ink; font-size: 15px; font-weight: 600; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 160px;
+                            height: 160px;
+                            Avatar { width: 160px; picture: root.identity-picture; has-picture: root.identity-has-picture; initial: root.identity-initial; }
+                            if root.identity-framing: pan := TouchArea {
+                                property <length> last-x;
+                                property <length> last-y;
+                                mouse-cursor: move;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down { self.last-x = self.mouse-x; self.last-y = self.mouse-y; }
+                                }
+                                moved => {
+                                    root.identity-drag((self.mouse-x - self.last-x) / self.width, (self.mouse-y - self.last-y) / self.height);
+                                    self.last-x = self.mouse-x;
+                                    self.last-y = self.mouse-y;
+                                }
+                                scroll-event(event) => {
+                                    root.identity-set-zoom(root.identity-zoom + (event.delta-y > 0px ? 0.15 : -0.15));
+                                    return accept;
+                                }
+                            }
+                        }
+                    }
+                    if root.identity-framing: Rectangle {
+                        height: 22px;
+                        accessible-role: slider;
+                        accessible-label: "Zoom";
+                        accessible-value: root.identity-zoom;
+                        accessible-value-minimum: 1;
+                        accessible-value-maximum: 3;
+                        accessible-action-set-value(value) => { root.identity-set-zoom(value.to-float()); }
+                        Rectangle { height: 4px; border-radius: 2px; background: Theme.line; }
+                        Rectangle { x: 0px; width: 8px + (parent.width - 16px) * (root.identity-zoom - 1) / 2; height: 4px; border-radius: 2px; background: Theme.accent; }
+                        Rectangle { x: (parent.width - 16px) * (root.identity-zoom - 1) / 2; width: 16px; height: 16px; border-radius: 8px; background: Theme.accent; }
+                        TouchArea {
+                            function to(x: length) { root.identity-set-zoom(1 + 2 * (x - 8px) / (self.width - 16px)); }
+                            mouse-cursor: pointer;
+                            pointer-event(event) => { if event.kind == PointerEventKind.down { self.to(self.mouse-x); } }
+                            moved => { self.to(self.mouse-x); }
+                        }
+                    }
+                    if root.identity-framing: Text { text: "Drag to move, slide or scroll to zoom"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Chip { text: root.identity-has-picture ? "Change picture" : "Choose picture"; clicked => { root.identity-pick(); } }
+                        if root.identity-has-picture: Chip { text: "Remove"; quiet: true; danger: true; clicked => { root.identity-remove(); } }
+                    }
+                    Field { init => { self.focus(); } placeholder: "Name"; text <=> root.identity-label; escape-clears: false; accepted => { save(); } }
+                    Text { text: root.identity-note != "" ? root.identity-note : "Only what is shown changes. The profile stays \"" + root.identity-name + "\"."; color: root.identity-note != "" ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Chip { text: "Cancel"; quiet: true; clicked => { root.identity-name = ""; } }
+                        Chip { text: "Save"; primary: true; enabled: root.online && root.identity-label != ""; clicked => { save(); } }
                     }
                 }
             }

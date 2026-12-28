@@ -582,6 +582,14 @@ async fn agents_and_the_inbox_are_kept_in_order() {
 
     app.send(Command::PinProfile("rin".into(), true));
     app.until("rin first", |v| v.profiles[0].name == "rin").await;
+    app.send(Command::RenameProfile("rin".into(), "Rin-chan".into()));
+    app.send(Command::SetAvatar("rin".into(), Some(image::RgbaImage::new(512, 512))));
+    let new = |v: &View| v.profiles[0].label == "Rin-chan" && v.avatars.contains_key("rin");
+    let view = app.until("a new name and picture", new).await;
+    assert_eq!(view.avatars["rin"].dimensions(), (144, 144));
+    app.send(Command::SetAvatar("rin".into(), None));
+    let view = app.until("no picture", |v| !v.avatars.contains_key("rin")).await;
+    assert_eq!((view.profiles[0].label.as_str(), view.notice.as_str()), ("Rin-chan", ""));
     app.send(Command::HideProfile("rin".into(), true));
     app.send(Command::HideProfile("default".into(), true));
     app.until("one must stay", |v| v.notice.contains("at least one")).await;
