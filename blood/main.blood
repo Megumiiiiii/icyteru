@@ -1,25 +1,34 @@
 namespace icyteru_blood
 
-const SESSIONS: [str; 3] = [
-    "General",
-    "Blood port notes",
-    "Gateway smoke",
-]
-
-@derive(Copy, Eq)
 enum Msg {
-    ToggleTheme,
-    Select(u64),
-    CheckGateway,
-    Ping,
+    ToggleTheme
+    ToggleLogin
+    SetUrl { value: str }
+    SetUsername { value: str }
+    SetPassword { value: str }
+    SetToken { value: str }
+    SetDraft { value: str }
+    Connect
+    RefreshSessions
+    SelectSession { index: u64 }
+    SendMessage
 }
 
-@derive(Copy)
 struct State {
     dark: bool = true
-    selected: u64 = 0
-    pings: u64 = 0
-    gw_state: u8 = 0
+    show_login: bool = true
+    url: str = "http://127.0.0.1:9119"
+    username: str = ""
+    password: str = ""
+    token: str = ""
+    auth: Option<AuthSession> = .None
+    status: str = "Enter your Hermes gateway URL and credentials."
+    status_ok: bool = false
+    sessions: Vec<SessionInfo> = []
+    active_session_id: str = ""
+    active_session_title: str = ""
+    messages: Vec<ChatMessage> = []
+    draft: str = ""
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
@@ -27,82 +36,130 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.ink) })
     let sidebar = v.style(ui.Style {
         bg: .Some(p.sidebar)
-        pad: ui.Insets.all(16.0)
+        pad: ui.Insets.all(14.0)
         border_w: 1.0
         border: .Some(p.border)
         color: .Some(p.ink)
     })
     let main_pane = v.style(ui.Style {
         bg: .Some(p.bg)
-        pad: ui.Insets.all(24.0)
+        pad: ui.Insets.all(20.0)
         color: .Some(p.ink)
     })
     let card = v.style(ui.Style {
         bg: .Some(p.card)
-        pad: ui.Insets.all(20.0)
-        radius: 12.0
+        pad: ui.Insets.all(16.0)
+        radius: 10.0
         border_w: 1.0
         border: .Some(p.border)
         color: .Some(p.ink)
+    })
+    let user_bubble = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.accent_ink)
+        pad: ui.Insets.xy(14.0, 10.0)
+        radius: 10.0
+    })
+    let bot_bubble = v.style(ui.Style {
+        bg: .Some(p.card)
+        color: .Some(p.ink)
+        pad: ui.Insets.xy(14.0, 10.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(p.border)
     })
     let accent_btn = v.style(ui.Style {
         bg: .Some(p.accent)
         color: .Some(p.accent_ink)
         radius: 8.0
-        pad: ui.Insets.xy(14.0, 8.0)
+        pad: ui.Insets.xy(12.0, 7.0)
     })
     let title = v.style(ui.Style {
-        font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD)
+        font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD)
         color: .Some(p.ink)
     })
     let heading = v.style(ui.Style {
-        font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+        font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
         color: .Some(p.ink)
     })
     let muted = v.style(ui.Style { color: .Some(p.muted) })
     let ok_style = v.style(ui.Style { color: .Some(p.ok) })
     let err_style = v.style(ui.Style { color: .Some(p.danger) })
+    let status_style = if s.status_ok { ok_style } else { err_style }
     let theme_label = if s.dark { "Blood Cream" } else { "Blood Dark" }
-    let active = if s.selected < 3 { SESSIONS[s.selected] } else { SESSIONS[0] }
-    let gw_label = if s.gw_state == 1 {
-        "Gateway: reachable (127.0.0.1:9119)"
-    } else if s.gw_state == 2 {
-        "Gateway: unreachable (127.0.0.1:9119)"
-    } else {
-        "Gateway: not checked yet"
-    }
-    let gw_style = if s.gw_state == 1 {
-        ok_style
-    } else if s.gw_state == 2 {
-        err_style
-    } else {
-        muted
-    }
+    let login_label = if s.show_login { "Back to chat" } else { "Gateway" }
+    let connected = match s.auth { .Some(_) => true, .None => false }
 
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("sidebar", ui.Box { w: .Fixed(240.0), h: .Fill, gap: 10.0, style: sidebar }) { mut v =>
+        v.col("sidebar", ui.Box { w: .Fixed(260.0), h: .Fill, gap: 8.0, style: sidebar }) { mut v =>
             v.text("brand", "Icyteru Blood", title)
             v.text("sub", "Crimson / Cream", muted)
-            v.button_styled("theme", theme_label, accent_btn, .ToggleTheme)
-            v.text("sessions_label", "Sessions", muted)
-            for i in 0..3u64 {
-                let prefix = if s.selected == i { "> " } else { "" }
-                v.button("s_${i}", "${prefix}${SESSIONS[i]}", .Select(i))
+            v.row("nav", ui.Box { gap: 6.0 }) { mut v =>
+                v.button_styled("theme", theme_label, accent_btn, .ToggleTheme)
+                if connected {
+                    v.button("toggle_login", login_label, .ToggleLogin)
+                }
+            }
+            if connected {
+                v.button("refresh", "Refresh sessions", .RefreshSessions)
+            }
+            v.text("sessions_label", "Sessions (${s.sessions.len()})", muted)
+            v.scroll("sessions_scroll", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0..s.sessions.len() {
+                    let sess = s.sessions[i]
+                    let label = if sess.title.len() > 0 { sess.title } else { sess.id }
+                    let prefix = if sess.id == s.active_session_id { "> " } else { "" }
+                    v.button("s_${i}", "${prefix}${label}", .SelectSession { index: i })
+                }
             }
         }
-        v.col("main", ui.Box { h: .Fill, gap: 16.0, style: main_pane }) { mut v =>
-            v.text("header", active, title)
-            v.col("gw_card", ui.Box { gap: 10.0, style: card }) { mut v =>
-                v.text("gw_title", "Hermes Gateway", heading)
-                v.text("gw_url", "Endpoint: http://127.0.0.1:9119/api/status", muted)
-                v.text("gw_status", gw_label, gw_style)
-                v.button_styled("gw_check", "Test connection", accent_btn, .CheckGateway)
-            }
-            v.col("card", ui.Box { gap: 10.0, style: card }) { mut v =>
-                v.text("status_title", "Isolated Blood client", heading)
-                v.text("status_body", "Runs beside Icyteru (Tauri) and Icyteru Native (Slint).", muted)
-                v.text("ping_count", "Pings: ${s.pings}", ui.StyleId.none())
-                v.button("ping", "Ping state", .Ping)
+
+        v.col("main", ui.Box { h: .Fill, gap: 12.0, style: main_pane }) { mut v =>
+            if s.show_login || !connected {
+                v.text("login_header", "Connect to Hermes Gateway", title)
+                v.col("login_card", ui.Box { gap: 10.0, style: card }) { mut v =>
+                    v.text("lbl_url", "Gateway URL", muted)
+                    v.field("url", "Gateway URL", s.url, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move val| .SetUrl { value: move val })
+                    v.text("lbl_user", "Username", muted)
+                    v.field("username", "Username", s.username, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move val| .SetUsername { value: move val })
+                    v.text("lbl_pass", "Password", muted)
+                    v.field("password", "Password", s.password, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move val| .SetPassword { value: move val })
+                    v.text("lbl_tok", "Session Token (optional)", muted)
+                    v.field("token", "Session Token", s.token, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move val| .SetToken { value: move val })
+                    v.text("gw_status", s.status, status_style)
+                    v.button_styled("connect", "Connect", accent_btn, .Connect)
+                }
+            } else {
+                let header = if s.active_session_title.len() > 0 {
+                    s.active_session_title
+                } else {
+                    "Select a session"
+                }
+                v.row("chat_head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("header", header, title)
+                    v.space()
+                    v.text("status_inline", s.status, muted)
+                }
+                v.scroll("transcript", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+                    if s.messages.len() == 0 {
+                        v.text("empty", "No messages loaded yet.", muted)
+                    } else {
+                        for i in 0..s.messages.len() {
+                            let m = s.messages[i]
+                            let is_user = m.role == "user"
+                            let role_label = if is_user { "You" } else { "Hermes" }
+                            let st = if is_user { user_bubble } else { bot_bubble }
+                            v.col("msg_${i}", ui.Box { gap: 4.0, style: st }) { mut v =>
+                                v.text("r_${i}", role_label, heading)
+                                v.text("t_${i}", m.content, ui.StyleId.none())
+                            }
+                        }
+                    }
+                }
+                v.row("composer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.field("draft", "Message Hermes...", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move val| .SetDraft { value: move val })
+                    v.button_styled("send", "Send", accent_btn, .SendMessage)
+                }
             }
         }
     }
@@ -110,41 +167,120 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 
 pub fn main() -> u8 {
     provide { http.Client.Host, ui.WindowHost } {
-        ui.run("Icyteru Blood", 1080.0, 720.0, State {}, draw, |mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>| {
+        let creds = load_credentials()
+        let initial = State {
+            url: if creds.url.len() > 0 { creds.url } else { "http://127.0.0.1:9119" }
+            username: creds.username
+            password: creds.password
+            token: creds.token
+        }
+        ui.run("Icyteru Blood", 1080.0, 720.0, move initial, draw, |mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>| {
             match msg {
                 .ToggleTheme => s.dark = !s.dark
-                .Select(i) => s.selected = i
-                .Ping => s.pings += 1
-                .CheckGateway => {
-                    let ok = try {
-                        let _ = check_gateway("http://127.0.0.1:9119")?
-                        true
-                    } catch {
-                        _ => false
+                .ToggleLogin => s.show_login = !s.show_login
+                .SetUrl { value } => s.url = value.clone()
+                .SetUsername { value } => s.username = value.clone()
+                .SetPassword { value } => s.password = value.clone()
+                .SetToken { value } => s.token = value.clone()
+                .SetDraft { value } => s.draft = value.clone()
+                .Connect => {
+                    let c = Credentials {
+                        url: s.url.clone()
+                        username: s.username.clone()
+                        password: s.password.clone()
+                        token: s.token.clone()
                     }
-                    s.gw_state = if ok { 1u8 } else { 2u8 }
+                    save_credentials(c.clone())
+                    let auth_res: Option<AuthSession> = try {
+                        Option.Some(connect_http(c)?)
+                    } catch {
+                        e => {
+                            s.status = "Login failed: ${e}"
+                            s.status_ok = false
+                            .None
+                        }
+                    }
+                    match auth_res {
+                        .Some(a) => {
+                            let ver = a.version.clone()
+                            s.auth = .Some(a.clone())
+                            let list = try {
+                                list_sessions_ws(a.clone())?
+                            } catch {
+                                e => {
+                                    s.status = "HTTP OK (${ver}), WS failed: ${e}"
+                                    s.status_ok = false
+                                    []
+                                }
+                            }
+                            s.sessions = list
+                            s.status = "Connected (Hermes ${ver}) — ${s.sessions.len()} sessions"
+                            s.status_ok = true
+                            s.show_login = false
+                            if s.sessions.len() > 0 {
+                                let first = s.sessions[0]
+                                s.active_session_id = first.id.clone()
+                                s.active_session_title = if first.title.len() > 0 { first.title.clone() } else { first.id.clone() }
+                                s.messages = try { fetch_messages(a, first.id)? } catch { _ => [] }
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+                .RefreshSessions => {
+                    match s.auth {
+                        .Some(a) => {
+                            s.sessions = try {
+                                list_sessions_ws(a.clone())?
+                            } catch {
+                                e => {
+                                    s.status = "Refresh failed: ${e}"
+                                    s.status_ok = false
+                                    s.sessions
+                                }
+                            }
+                            s.status = "${s.sessions.len()} sessions"
+                            s.status_ok = true
+                        }
+                        .None => {}
+                    }
+                }
+                .SelectSession { index } => {
+                    if index < s.sessions.len() {
+                        let chosen = s.sessions[index]
+                        s.active_session_id = chosen.id.clone()
+                        s.active_session_title = if chosen.title.len() > 0 { chosen.title.clone() } else { chosen.id.clone() }
+                        s.show_login = false
+                        match s.auth {
+                            .Some(a) => {
+                                s.messages = try { fetch_messages(a, chosen.id)? } catch { _ => [] }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                .SendMessage => {
+                    let body = s.draft.trim().clone()
+                    if body.len() > 0 && s.active_session_id.len() > 0 {
+                        match s.auth {
+                            .Some(a) => {
+                                s.messages.push(ChatMessage { role: "user", content: body.clone() })
+                                s.draft = ""
+                                let reply = try {
+                                    submit_and_stream_ws(a, s.active_session_id.clone(), body)?
+                                } catch {
+                                    e => "Error: ${e}"
+                                }
+                                if reply.len() > 0 {
+                                    s.messages.push(ChatMessage { role: "assistant", content: reply })
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
                 }
             }
             move cmds
         })
     }
-}
-
-test "toggle theme flips dark flag" {
-    let s = State {}
-    assert s.dark == true
-    s.dark = !s.dark
-    assert s.dark == false
-}
-
-test "select session updates index" {
-    let s = State {}
-    s.selected = 2
-    assert s.selected == 2
-}
-
-test "ping increments counter" {
-    let s = State {}
-    s.pings += 1
-    assert s.pings == 1
 }

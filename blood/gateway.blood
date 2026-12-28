@@ -3,6 +3,83 @@ namespace icyteru_blood
 @derive(std.Json)
 pub struct StatusResp {
     pub version: str = ""
+    pub auth_required: bool = false
+    pub auth_providers: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct LoginReq {
+    pub provider: str
+    pub username: str
+    pub password: str
+}
+
+@derive(std.Json)
+pub struct TicketResp {
+    pub ticket: str = ""
+}
+
+@derive(std.Json)
+pub struct SessionInfo {
+    pub id: str = ""
+    pub title: str = ""
+    pub source: str = ""
+    pub model: str = ""
+}
+
+@derive(std.Json)
+pub struct SessionListResult {
+    pub sessions: Vec<SessionInfo> = []
+}
+
+@derive(std.Json)
+pub struct ChatMessage {
+    pub role: str = ""
+    pub content: str = ""
+}
+
+@derive(std.Json)
+pub struct MessagesResp {
+    pub messages: Vec<ChatMessage> = []
+}
+
+@derive(std.Json)
+pub struct RpcEnvelope {
+    pub id: str = ""
+    pub method: str = ""
+}
+
+@derive(std.Json)
+pub struct RpcSessionListFrame {
+    pub id: str = ""
+    pub result: SessionListResult = SessionListResult {}
+}
+
+@derive(std.Json)
+pub struct DeltaPayload {
+    pub text: str = ""
+    pub delta: str = ""
+    pub running: bool = true
+}
+
+@derive(std.Json)
+pub struct EventParams {
+    pub r#type: str = ""
+    pub session_id: str = ""
+    pub payload: DeltaPayload = DeltaPayload {}
+}
+
+@derive(std.Json)
+pub struct EventFrame {
+    pub method: str = ""
+    pub params: EventParams = EventParams {}
+}
+
+pub struct AuthSession {
+    pub base: str = ""
+    pub version: str = ""
+    pub cookie: str = ""
+    pub token: str = ""
 }
 
 pub fn normalize_base(raw: str) -> str {
@@ -12,6 +89,48 @@ pub fn normalize_base(raw: str) -> str {
     } else {
         s.clone()
     }
+}
+
+pub fn ws_url(base: str, query: str) -> str {
+    let clean = normalize_base(base)
+    let ws_base = if clean.starts_with("https://") {
+        "wss://${clean[8..clean.len()]}"
+    } else if clean.starts_with("http://") {
+        "ws://${clean[7..clean.len()]}"
+    } else {
+        "ws://${clean}"
+    }
+    if query.len() > 0 {
+        "${ws_base}/api/ws?${query}"
+    } else {
+        "${ws_base}/api/ws"
+    }
+}
+
+fn cookie_from_response(resp: http.ClientResponse) -> str {
+    match resp.header("set-cookie") {
+        .Some(raw) => {
+            let val = raw.trim()
+            try {
+                let idx = val.find(";")?
+                val[0..idx].trim().clone()
+            } catch {
+                _ => val.clone()
+            }
+        }
+        .None => ""
+    }
+}
+
+fn with_auth_headers(req: http.ClientRequest, cookie: str, token: str) -> http.ClientRequest {
+    let r = req.clone()
+    if token.len() > 0 {
+        r = try { r.clone().with_header("X-Hermes-Session-Token", token)? } catch { _ => r.clone() }
+    }
+    if cookie.len() > 0 {
+        r = try { r.clone().with_header("Cookie", cookie)? } catch { _ => r.clone() }
+    }
+    r
 }
 
 pub fn check_gateway(base: str) -> str needs { http.Client } fails { http.ClientError } {
@@ -26,9 +145,192 @@ pub fn check_gateway(base: str) -> str needs { http.Client } fails { http.Client
     }
 }
 
+pub fn connect_http(creds: Credentials) -> AuthSession
+    needs { http.Client }
+    fails { http.ClientError } {
+    let base = normalize_base(creds.url)
+    let status_req = http.ClientRequest.get("${base}/api/status")
+    let status_resp = http.Client.execute(status_req)?.filter_status_ok()?
+    let status = status_resp.json<StatusResp>()?
+
+    let has_basic = false
+    let has_password = false
+    for p in status.auth_providers {
+        if p == "basic" { has_basic = true }
+        if p == "password" { has_password = true }
+    }
+    let provider = if !has_basic && has_password { "password" } else { "basic" }
+
+    let cookie = ""
+    if creds.username.trim().len() > 0 && creds.password.len() > 0 {
+        let body = std.json.encode<LoginReq>(LoginReq {
+            provider: provider.clone()
+            username: creds.username.trim().clone()
+            password: creds.password.clone()
+        })
+        let login_req = http.ClientRequest.post("${base}/auth/password-login")
+            .with_json_body(body)
+        let login_resp = http.Client.execute(login_req)?.filter_status_ok()?
+        cookie = cookie_from_response(login_resp)
+    }
+
+    AuthSession {
+        base: base.clone()
+        version: status.version.clone()
+        cookie: cookie.clone()
+        token: creds.token.trim().clone()
+    }
+}
+
+pub fn mint_ws_ticket(auth: AuthSession) -> Option<str> needs { http.Client } {
+    if auth.cookie.len() == 0 && auth.token.len() == 0 {
+        return .None
+    }
+    let paths: [str; 2] = ["/api/auth/ws-ticket", "/api/webapp/socket-ticket?socket=gateway"]
+    for p in paths {
+        let req = with_auth_headers(
+            http.ClientRequest.post("${auth.base}${p}"),
+            auth.cookie,
+            auth.token,
+        )
+        let got = try {
+            let resp = http.Client.execute(req)?.filter_status_ok()?
+            let body = resp.json<TicketResp>()?
+            if body.ticket.len() > 0 { body.ticket.clone() } else { "" }
+        } catch {
+            _ => ""
+        }
+        if got.len() > 0 {
+            return .Some(got)
+        }
+    }
+    .None
+}
+
+pub fn fetch_messages(auth: AuthSession, session_id: str) -> Vec<ChatMessage>
+    needs { http.Client }
+    fails { http.ClientError } {
+    let url = "${auth.base}/api/sessions/${session_id}/messages?limit=40"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let body = resp.json<MessagesResp>()?
+    body.messages
+}
+
+fn open_ws(auth: AuthSession) -> http.WsConn
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { http.WsConnError } {
+    let ticket = mint_ws_ticket(auth)
+    match ticket {
+        .Some(t) => {
+            let u = ws_url(auth.base, "native_dial=browser")
+            let proto = "hermes-gateway-v1, hermes-gateway-ticket.${t}"
+            http.WsConn.connect(u, [], .Some(proto), http.WsDialConfig {})?
+        }
+        .None => {
+            if auth.token.len() > 0 {
+                let u = ws_url(auth.base, "token=${auth.token}")
+                http.WsConn.connect(u, [], .None, http.WsDialConfig {})?
+            } else {
+                let u = ws_url(auth.base, "")
+                http.WsConn.connect(u, [], .None, http.WsDialConfig {})?
+            }
+        }
+    }
+}
+
+pub fn list_sessions_ws(auth: AuthSession) -> Vec<SessionInfo>
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { http.WsConnError } {
+    let ws = open_ws(auth)?
+    defer ws.abort()
+    let dl = http.read_deadline(std.sys.Clock.now(), 12_000u64)
+    let frame = r#"{"jsonrpc":"2.0","id":"s1","method":"session.list","params":{"profile":"default"}}"#
+    ws.send_text(frame, dl)?
+
+    let out: Vec<SessionInfo> = []
+    for _ in 0..80u64 {
+        let ev = ws.next_event(dl)?
+        match ev {
+            .Some(e) => match e {
+                .Message(m) => match m {
+                    .Text(text) => {
+                        let env = try { std.json.decode<RpcEnvelope>(text)? } catch { _ => RpcEnvelope {} }
+                        if env.id == "s1" {
+                            let parsed = try { std.json.decode<RpcSessionListFrame>(text)? } catch { _ => RpcSessionListFrame {} }
+                            out = parsed.result.sessions
+                            break
+                        }
+                    }
+                    _ => {}
+                }
+                .Closed(_) => break
+                _ => {}
+            }
+            .None => break
+        }
+    }
+    out
+}
+
+pub fn submit_and_stream_ws(auth: AuthSession, session_id: str, text: str) -> str
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { http.WsConnError } {
+    let ws = open_ws(auth)?
+    defer ws.abort()
+    let dl = http.read_deadline(std.sys.Clock.now(), 90_000u64)
+    let resume_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"r1\",\"method\":\"session.resume\",\"params\":{\"session_id\":\"${session_id}\",\"omit_messages\":true,\"profile\":\"default\"}}"
+    ws.send_text(resume_frame, dl)?
+
+    let escaped_text = std.json.encode<str>(text)
+    let submit_frame = "{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"prompt.submit\",\"params\":{\"session_id\":\"${session_id}\",\"text\":${escaped_text},\"profile\":\"default\"}}"
+    ws.send_text(submit_frame, dl)?
+
+    let reply = ""
+    let started = false
+    for _ in 0..2000u64 {
+        let ev = ws.next_event(dl)?
+        match ev {
+            .Some(e) => match e {
+                .Message(m) => match m {
+                    .Text(raw) => {
+                        let ef = try { std.json.decode<EventFrame>(raw)? } catch { _ => EventFrame {} }
+                        if ef.method == "event" {
+                            let kind = ef.params.r#type
+                            if kind == "text.delta" || kind == "assistant.delta" || kind == "message.delta" || kind == "content.delta" {
+                                started = true
+                                let chunk = if ef.params.payload.text.len() > 0 {
+                                    ef.params.payload.text
+                                } else {
+                                    ef.params.payload.delta
+                                }
+                                reply = "${reply}${chunk}"
+                            } else if kind == "turn.complete" || kind == "response.complete" {
+                                break
+                            } else if kind == "session.info" && started && !ef.params.payload.running {
+                                break
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                .Closed(_) => break
+                _ => {}
+            }
+            .None => break
+        }
+    }
+    reply
+}
+
 test "normalize_base trims slash and whitespace" {
     assert normalize_base("  http://127.0.0.1:9119/ ") == "http://127.0.0.1:9119"
     assert normalize_base("http://127.0.0.1:9119") == "http://127.0.0.1:9119"
+}
+
+test "ws_url maps http and https schemes" {
+    assert ws_url("http://127.0.0.1:9119/", "") == "ws://127.0.0.1:9119/api/ws"
+    assert ws_url("https://hermes.example", "native_dial=browser") == "wss://hermes.example/api/ws?native_dial=browser"
 }
 
 test "check_gateway parses status version from stub" {

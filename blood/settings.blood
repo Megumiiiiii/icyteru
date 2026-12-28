@@ -1,0 +1,53 @@
+namespace icyteru_blood
+
+@derive(std.Json)
+pub struct Credentials {
+    pub url: str = "http://127.0.0.1:9119"
+    pub username: str = ""
+    pub password: str = ""
+    pub token: str = ""
+}
+
+pub fn settings_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("APPDATA") {
+        .Some(base) => if base.len() > 0 { "${base}\\IcyteruBlood" } else { "IcyteruBlood" }
+        .None => "IcyteruBlood"
+    }
+}
+
+pub fn credentials_path() -> str needs { std.sys.Env } {
+    "${settings_dir()}\\credentials.json"
+}
+
+pub fn load_credentials() -> Credentials needs { std.sys.Env, std.sys.Fs } {
+    let path = credentials_path()
+    try {
+        let raw = std.sys.Fs.read_text(path)?
+        std.json.decode<Credentials>(raw)?
+    } catch {
+        _ => Credentials {}
+    }
+}
+
+pub fn save_credentials(creds: Credentials) needs { std.sys.Env, std.sys.Fs } {
+    let dir = settings_dir()
+    let path = "${dir}\\credentials.json"
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    let raw = std.json.encode<Credentials>(creds)
+    let _ = try { std.sys.write_text(path, raw)?; true } catch { _ => false }
+}
+
+test "credentials json roundtrip" {
+    let c = Credentials {
+        url: "https://hermes.example"
+        username: "demo"
+        password: "secret"
+        token: "tok"
+    }
+    let encoded = std.json.encode<Credentials>(c)
+    let decoded = std.json.decode<Credentials>(encoded)?
+    assert decoded.url == "https://hermes.example"
+    assert decoded.username == "demo"
+    assert decoded.password == "secret"
+    assert decoded.token == "tok"
+}
