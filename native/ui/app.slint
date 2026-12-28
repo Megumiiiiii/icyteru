@@ -1882,8 +1882,8 @@ component Avatar inherits Rectangle {
     in property <string> initial;
     height: self.width;
     border-radius: self.width / 2;
-    // Also under a picture: one that was made smaller does not fill the circle.
-    background: Theme.accent.with-alpha(0.25);
+    // Nothing under a picture: many are only a figure without a background.
+    background: has-picture ? transparent : Theme.accent.with-alpha(0.25);
     if root.has-picture: Image { width: 100%; height: 100%; source: root.picture; }
     if !root.has-picture: Text { text: root.initial; color: Theme.accent; font-size: root.width * 0.42; font-weight: 700; }
 }
