@@ -2534,6 +2534,10 @@ export component AppWindow inherits Window {
     in-out property <float> pet-at-x: 0.97;
     in-out property <float> pet-at-y: 0.76;
     in-out property <bool> pet-hovered;
+    in-out property <bool> pet-roams;
+    // How far it can go from side to side.
+    out property <length> pet-room: max(1px, root.width - root.sidebar-width - 192px * root.pet-scale);
+    callback pet-roam(bool);
     out property <bool> pet-seen: root.pet-on && root.signed-in && root.page == "" && !root.agents-open && !root.preview-visible;
     in property <[PetPair]> pets;
     in property <string> pets-note;
@@ -3812,7 +3816,7 @@ export component AppWindow inherits Window {
     }
 
     if root.pet-seen: pet := Rectangle {
-        private property <length> room-x: max(1px, root.width - root.sidebar-width - self.width);
+        private property <length> room-x: root.pet-room;
         private property <length> room-y: max(1px, root.height - 48px - self.height);
         x: root.sidebar-width + self.room-x * root.pet-at-x;
         y: 48px + self.room-y * root.pet-at-y;
@@ -4472,6 +4476,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout { alignment: center; Chip { text: root.pets-open ? "Close" : root.pet-on ? "Change pet" : "Choose a pet"; clicked => { root.pets-open = !root.pets-open; } } }
                             }
                             Toggle { text: "Show the pet in the chat"; checked <=> root.pet-wished; toggled => { root.pet-turn(root.pet-wished); } }
+                            if root.pet-on: Toggle { text: "Let it walk around while nothing happens"; checked <=> root.pet-roams; toggled => { root.pet-roam(root.pet-roams); } }
                             if root.pet-on: HorizontalLayout {
                                 spacing: 12px;
                                 Text { text: "Size"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }

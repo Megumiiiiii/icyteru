@@ -210,6 +210,26 @@ pub fn explain(error: &str) -> String {
     if error.contains("unknown method") { "This Hermes does not have pets yet.".into() } else { error.into() }
 }
 
+/// Where to walk to from `at`, as parts of `room` pixels, and where to after
+/// that: at an end it turns around and walks the rest of the way back. None
+/// where there is too little room to walk in.
+fn stroll(at: f32, room: f32, dice: u32) -> Option<(f32, Option<f32>)> {
+    if room < 120.0 {
+        return None;
+    }
+    let far = (90.0 + (dice >> 1) as f32 % 330.0).min(room * 0.8) / room;
+    let to = if dice & 1 == 0 { at + far } else { at - far };
+    Some(match to {
+        to if to < 0.0 => (0.0, Some(-to)),
+        to if to > 1.0 => (1.0, Some(2.0 - to)),
+        to => (to, None),
+    })
+}
+
+fn dice() -> u32 {
+    uuid::Uuid::new_v4().as_u128() as u32
+}
+
 /// What Hermes does right now, as a movement.
 fn mood(view: &View) -> &'static str {
     if view.prompt.is_some() {
@@ -249,28 +269,84 @@ pub struct Keeper {
     /// Shown for a moment, whatever else happens.
     passing: Option<(&'static str, Instant)>,
     carried: Option<&'static str>,
+    /// Runs only while it walks.
+    legs: slint::Timer,
+    walk: Option<Walk>,
+    /// When it walks again.
+    rest: Option<Instant>,
     filter: String,
     pairs: Rc<VecModel<PetPair>>,
 }
 
+struct Walk {
+    to: f32,
+    back: Option<f32>,
+    last: Instant,
+}
+
 impl Keeper {
+    fn stand(&mut self) {
+        self.legs.stop();
+        (self.walk, self.rest) = (None, None);
+    }
+
+    /// Think about walking; which way it goes, once it does.
+    fn wander(&mut self, window: &AppWindow) -> Option<&'static str> {
+        let at = window.get_pet_at_x();
+        if self.walk.is_none() {
+            let pause = || Instant::now() + Duration::from_millis(u64::from(5_000 + dice() % 10_000));
+            if Instant::now() < *self.rest.get_or_insert_with(pause) {
+                return None;
+            }
+            self.rest = None;
+            let (to, back) = stroll(at, window.get_pet_room(), dice())?;
+            self.walk = Some(Walk { to, back, last: Instant::now() });
+            self.legs.restart();
+        }
+        self.walk.as_ref().map(|walk| if walk.to < at { "running-left" } else { "running-right" })
+    }
     fn pass(&mut self, mood: &'static str) {
         self.passing = Some((mood, Instant::now() + ROUND * 2));
     }
+}
+
+/// A bit further on the way.
+fn walk(window: &AppWindow, pet: &mut Keeper) {
+    let speed = 150.0 * window.get_pet_scale() / window.get_pet_room().max(1.0);
+    let Some(walk) = pet.walk.as_mut().filter(|_| !window.get_pet_hovered()) else { return pet.stand() };
+    // Not in one leap after the computer slept.
+    let far = speed * walk.last.elapsed().as_secs_f32().min(0.1);
+    walk.last = Instant::now();
+    let left = walk.to - window.get_pet_at_x();
+    if left.abs() <= far {
+        window.set_pet_at_x(walk.to);
+        let Some(back) = walk.back.take() else { return pet.stand() };
+        walk.to = back;
+        return;
+    }
+    window.set_pet_at_x(window.get_pet_at_x() + far.copysign(left));
 }
 
 /// The next picture.
 fn step(window: &AppWindow, state: &mut State) {
     use slint::winit_030::WinitWindowAccessor;
     tell_density(window, state);
-    let Some(sheet) = state.view.pet.clone() else { return state.pet.clock.stop() };
+    let Some(sheet) = state.view.pet.clone() else {
+        state.pet.stand();
+        return state.pet.clock.stop();
+    };
     let gone = window.window().with_winit_window(|native| native.is_minimized() == Some(true));
     if !window.window().is_visible() || gone == Some(true) || !window.get_pet_seen() {
-        return;
+        return state.pet.stand();
     }
     let pet = &mut state.pet;
     pet.passing = pet.passing.filter(|(_, until)| Instant::now() < *until);
-    let now = pet.carried.or(pet.passing.map(|(mood, _)| mood)).unwrap_or_else(|| mood(&state.view));
+    let mut now = pet.carried.or(pet.passing.map(|(mood, _)| mood)).unwrap_or_else(|| mood(&state.view));
+    if now == "idle" && state.settings.pet_roams && !window.get_pet_hovered() {
+        now = pet.wander(window).unwrap_or(now);
+    } else {
+        pet.stand();
+    }
     pet.at = if now == pet.mood { pet.at + 1 } else { 0 };
     pet.mood = now;
     let pictures = sheet.row(now);
@@ -424,6 +500,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         window.set_pets(state.pet.pairs.clone().into());
         window.set_pet_at_x(state.settings.pet_at.0);
         window.set_pet_at_y(state.settings.pet_at.1);
+        window.set_pet_roams(state.settings.pet_roams);
         state.pet.mood = "";
     }
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -431,6 +508,20 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         if let Some(window) = weak.upgrade() {
             step(&window, &mut shared.borrow_mut());
         }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    let legs = &state.borrow().pet.legs;
+    legs.start(slint::TimerMode::Repeated, Duration::from_millis(40), move || {
+        if let Some(window) = weak.upgrade() {
+            walk(&window, &mut shared.borrow_mut().pet);
+        }
+    });
+    legs.stop();
+    let shared = state.clone();
+    window.on_pet_roam(move |on| {
+        let mut state = shared.borrow_mut();
+        state.settings.pet_roams = on;
+        let _ = state.settings.save();
     });
     let shared = state.clone();
     window.on_pet_carried(move |way| {
@@ -532,6 +623,22 @@ mod tests {
         assert_eq!(slugs(" BOBA"), ["cat", "boba"]);
         assert_eq!(slugs("cat"), ["cat"]);
         assert!(slugs("zzz").is_empty());
+    }
+
+    #[test]
+    fn it_walks_within_its_room() {
+        for dice in 0..2000 {
+            for at in [0.0, 0.03, 0.5, 0.97, 1.0] {
+                for room in [120.0, 400.0, 1500.0] {
+                    let (to, back) = stroll(at, room, dice).unwrap();
+                    let inside = |place: f32| (0.0..=1.0).contains(&place);
+                    assert!(inside(to) && back.is_none_or(inside), "{at} {room} {dice} {to} {back:?}");
+                    let far = (to - at).abs() + back.map_or(0.0, |back| (back - to).abs());
+                    assert!(far * room > 80.0 && back.is_none_or(|_| to == 0.0 || to == 1.0));
+                }
+            }
+        }
+        assert_eq!(stroll(0.5, 60.0, 1), None);
     }
 
     #[test]
