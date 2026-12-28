@@ -240,8 +240,8 @@ fn paint_colors(window: &AppWindow, state: &mut State) {
         (Some(accent), _) => blend(look.card, accent, if look.dark { 0.38 } else { 0.24 }),
         _ => look.user,
     };
+    let accent = accent.map(|accent| readable(look, accent));
     let accent_ink = accent.map_or(look.accent_ink, ink_on);
-    // An accent too close to the background still has to be readable as text.
     let accent = accent.unwrap_or(look.accent);
     theme.set_dark(look.dark);
     theme.set_has_background(picture || look.scene.is_some());
@@ -271,6 +271,14 @@ fn paint_colors(window: &AppWindow, state: &mut State) {
         state.rows.recolor(look.dark);
     }
     code::set_dark(look.dark);
+}
+
+/// The user's accent, moved towards the text colour until it stands out from
+/// everything it is drawn on.
+fn readable(look: &Preset, accent: u32) -> u32 {
+    let clear =
+        |color: &u32| [look.bg, look.card, look.sidebar].iter().all(|on| contrast(*color, *on) >= 3.0);
+    (0..=20).map(|step| blend(accent, look.ink, step as f32 / 20.0)).find(clear).unwrap_or(look.ink)
 }
 
 /// The title bar takes on the user's own accent, as far as its text stays readable.
@@ -493,13 +501,13 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     let weak = window.as_weak();
     window.on_custom_typed(move |text| {
         let window = weak.unwrap();
-        if let Some(value) = parse_hex(&text) {
-            let (hue, saturation, brightness) = to_hsv(value);
-            window.set_custom_hue(hue);
-            window.set_custom_saturation(saturation);
-            window.set_custom_brightness(brightness);
-        }
+        let Some(value) = parse_hex(&text) else { return false };
+        let (hue, saturation, brightness) = to_hsv(value);
+        window.set_custom_hue(hue);
+        window.set_custom_saturation(saturation);
+        window.set_custom_brightness(brightness);
         window.invoke_custom_changed();
+        true
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -574,6 +582,20 @@ mod tests {
         assert_eq!(parse_hex(" #0AF "), Some(0x00aaff));
         assert_eq!((parse_hex("#12345"), parse_hex("ééé")), (None, None));
         assert_eq!((ink_on(0xffee88), ink_on(0x102080)), (0x0f172a, 0xffffff));
+    }
+
+    #[test]
+    fn a_custom_accent_can_always_be_seen() {
+        for base in ["liquid-dark", "liquid-light", "github-dark", "github-light"].map(preset) {
+            for accent in [0x000000, 0xffffff, 0x1020ff, 0xffee00, 0x7f7f7f, 0x00ff00, 0xeb3480] {
+                let shown = readable(base, accent);
+                for on in [base.bg, base.card, base.sidebar] {
+                    assert!(contrast(shown, on) >= 3.0, "{} {accent:06x} as {shown:06x}", base.id);
+                }
+                assert!(contrast(ink_on(shown), shown) >= 3.6);
+            }
+            assert_eq!(readable(base, 0xeb3480), 0xeb3480, "a clear colour stays as chosen: {}", base.id);
+        }
     }
 
     #[test]

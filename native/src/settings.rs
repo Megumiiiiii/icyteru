@@ -2,9 +2,15 @@
 //!
 //! Every name here differs from the main app's, so the two never share state.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::gateway::Credentials;
 
@@ -132,11 +138,55 @@ impl Settings {
         }
     }
 
-    pub fn load() -> Self {
-        path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default()
+    /// The settings, and what to tell the user when not all of them could be read.
+    pub fn load() -> (Self, Option<String>) {
+        path().map_or_else(Default::default, |path| Self::read(&path))
+    }
+
+    fn read(path: &Path) -> (Self, Option<String>) {
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Default::default(),
+            Err(error) => return (Self::default(), Some(format!("Could not read the settings: {error}"))),
+        };
+        if let Ok(settings) = serde_json::from_slice(&raw) {
+            return (settings, None);
+        }
+        // The next save replaces the file, so what cannot be used stays in a copy.
+        let copy = path.with_extension("broken.json");
+        let kept = match fs::write(&copy, &raw) {
+            Ok(()) => format!("The old file is kept as {}.", copy.display()),
+            Err(error) => format!("The old file could not be copied: {error}"),
+        };
+        (
+            Self::rescue(&raw),
+            Some(format!("Some settings were damaged and went back to their defaults. {kept}")),
+        )
+    }
+
+    /// Everything that can be read on its own, down to single entries of lists.
+    fn rescue(raw: &[u8]) -> Self {
+        let Ok(Value::Object(found)) = serde_json::from_slice(raw) else { return Self::default() };
+        let fits = |key: &str, value: Value| {
+            serde_json::from_value::<Self>(Value::Object(Map::from_iter([(key.to_string(), value)]))).is_ok()
+        };
+        let mut good = Map::new();
+        for (key, mut value) in found {
+            if !fits(&key, value.clone()) {
+                match &mut value {
+                    Value::Array(items) => items.retain(|item| fits(&key, Value::Array(vec![item.clone()]))),
+                    Value::Object(items) => items.retain(|name, item| {
+                        fits(&key, Value::Object(Map::from_iter([(name.clone(), item.clone())])))
+                    }),
+                    _ => continue,
+                }
+                if !fits(&key, value.clone()) {
+                    continue;
+                }
+            }
+            good.insert(key, value);
+        }
+        serde_json::from_value(Value::Object(good)).unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -180,6 +230,33 @@ pub fn clear_credentials() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_damaged_value_costs_only_itself() {
+        let folder = std::env::temp_dir().join(format!("icyteru-settings-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("settings.json");
+        assert!(Settings::read(&path).1.is_none(), "a first start is no trouble");
+
+        let raw = r#"{"theme": "sakura", "volume": null, "favorites": ["a:b", 5], "pins": ["x"],
+            "threads": {"t": "p", "u": 1}, "custom": {"hue": "red", "dark": false}, "window": {"x": "?"}}"#;
+        fs::write(&path, raw).unwrap();
+        let (settings, trouble) = Settings::read(&path);
+        assert_eq!((settings.theme.as_str(), settings.volume), ("sakura", 1.0));
+        assert_eq!((settings.favorites, settings.pins), (vec!["a:b".to_string()], vec!["x".to_string()]));
+        assert_eq!(settings.threads, HashMap::from([("t".to_string(), "p".to_string())]));
+        assert!(!settings.custom.dark && settings.window.is_none());
+        assert!(trouble.is_some());
+        assert_eq!(fs::read_to_string(folder.join("settings.broken.json")).unwrap(), raw);
+
+        fs::write(&path, "{\"theme\": \"sak").unwrap();
+        let (settings, trouble) = Settings::read(&path);
+        assert!(settings.theme.is_empty() && trouble.is_some());
+
+        fs::write(&path, r#"{"theme": "paper"}"#).unwrap();
+        assert!(Settings::read(&path).1.is_none());
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     /// Touches the real vault, so it runs only on CI (`--ignored`).
     #[test]

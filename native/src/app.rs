@@ -73,7 +73,7 @@ pub fn run() -> Result<(), String> {
     let Some(listener) = runtime.block_on(async { instance::claim(&request) }) else {
         return Ok(());
     };
-    let settings = Settings::load();
+    let (settings, trouble) = Settings::load();
     let software = settings.software_renderer && !std::env::args().any(|a| a == "--gpu");
     let start =
         |renderer: &str| platform::start(renderer).and_then(|_| AppWindow::new().map_err(|e| e.to_string()));
@@ -81,6 +81,10 @@ pub fn run() -> Result<(), String> {
     let window = start(renderer).map_err(|e| format!("Could not open the window ({renderer}): {e}"))?;
     crate::fonts::complete();
     let crashed = report::start(if software { "CPU" } else { "GPU" });
+    if let Some(trouble) = trouble {
+        report::note("settings", &trouble);
+        window.set_notice(trouble.into());
+    }
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
 
     let (commands, receiver) = mpsc::unbounded_channel();
@@ -556,12 +560,13 @@ fn open_artifact(source: &str) -> Result<(), String> {
 
 fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     let mut state = shared.borrow_mut();
-    if view.phase == Phase::Ready
-        && let Some(creds) = state.unsaved.take()
-    {
+    if view.phase == Phase::Ready && state.view.phase != Phase::Ready {
+        // Whether remembered or not, the form must not offer them after signing out.
         window.set_password("".into());
         window.set_token("".into());
-        if let Err(error) = settings::save_credentials(&creds) {
+        if let Some(creds) = state.unsaved.take()
+            && let Err(error) = settings::save_credentials(&creds)
+        {
             window.set_notice(error.into());
         }
     }

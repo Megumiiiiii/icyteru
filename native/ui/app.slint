@@ -242,12 +242,15 @@ component Field inherits Rectangle {
     forward-focus: input;
     in property <string> placeholder;
     in-out property <string> text;
+    in property <bool> wrong;
+    // Escape empties the field first; off where it should go straight to the dialog.
+    in property <bool> escape-clears: true;
     callback edited;
     callback accepted;
     height: 32px;
     border-radius: 10px;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent : Theme.line;
+    border-color: root.wrong ? Theme.danger : input.has-focus ? Theme.accent : Theme.line;
     background: Theme.bg.with-alpha(0.35);
     clip: true;
     if root.text == "": Text { x: 11px; width: parent.width - 22px; text: root.placeholder; color: Theme.muted; font-size: 13.5px; overflow: elide; }
@@ -265,7 +268,7 @@ component Field inherits Rectangle {
         edited => { root.edited(); }
         accepted => { root.accepted(); }
         key-pressed(event) => {
-            if event.text == Key.Escape && root.text != "" { root.text = ""; root.edited(); return accept; }
+            if event.text == Key.Escape && root.escape-clears && root.text != "" { root.text = ""; root.edited(); return accept; }
             return reject;
         }
     }
@@ -2494,7 +2497,7 @@ export component AppWindow inherits Window {
     in property <string> custom-hex;
     callback custom-changed;
     callback custom-reset;
-    callback custom-typed(string);
+    callback custom-typed(string) -> bool;
     in-out property <bool> show-links;
     in-out property <bool> group-chats;
     in property <[RowItem]> tasks;
@@ -2622,6 +2625,16 @@ export component AppWindow inherits Window {
         } else {
             root.context-pick(action);
         }
+    }
+    // Typing goes on in the chat once a dialog over it is gone.
+    function back-to-chat() { if root.page == "" && !root.agents-open { composer.focus(); } }
+    function close-settings() {
+        root.settings-open = false;
+        root.back-to-chat();
+    }
+    function close-report() {
+        root.report-open = false;
+        root.back-to-chat();
     }
     public function end-draft() { composer.set-selection-offsets(100000000, 100000000); }
     public function focus-composer() {
@@ -3684,255 +3697,261 @@ export component AppWindow inherits Window {
     if root.settings-open: Rectangle {
         // Lighter than other dialogs, so the look can be judged while it changes.
         background: #00000059;
-        TouchArea { clicked => { root.settings-open = false; } }
         FocusScope {
             init => { self.focus(); }
             key-pressed(event) => {
-                if event.text == Key.Escape { root.settings-open = false; return accept; }
+                if event.text == Key.Escape { root.close-settings(); return accept; }
                 return reject;
             }
-        }
-        Rectangle {
-            width: min(600px, parent.width - 40px);
-            height: min(parent.height - 40px, settings.preferred-height + 116px);
-            background: Theme.solid;
-            border-radius: 20px;
-            border-width: 1px;
-            border-color: Theme.line;
-            clip: true;
-            TouchArea { }
-            VerticalLayout {
-                HorizontalLayout {
-                    height: 56px;
-                    padding-left: 24px;
-                    Text { text: "Settings"; color: Theme.ink; font-size: 19px; font-weight: 700; vertical-alignment: center; }
-                }
-                Rectangle { height: 1px; background: Theme.line; }
-                ScrollView {
-                    vertical-stretch: 1;
-                    horizontal-scrollbar-policy: always-off;
-                    content-width: self.width;
-                    content-height: settings.preferred-height;
-                    settings := VerticalLayout {
-                        width: parent.width;
-                        alignment: start;
-                        padding: 20px;
+            TouchArea { clicked => { root.close-settings(); } }
+            Rectangle {
+                width: min(600px, parent.width - 40px);
+                height: min(parent.height - 40px, settings.preferred-height + 116px);
+                background: Theme.solid;
+                border-radius: 20px;
+                border-width: 1px;
+                border-color: Theme.line;
+                clip: true;
+                TouchArea { }
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 56px;
+                        padding-left: 24px;
+                        Text { text: "Settings"; color: Theme.ink; font-size: 19px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
+                        content-width: self.width;
+                        content-height: settings.preferred-height;
+                        settings := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            padding: 20px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 12px;
+                            Heading { text: "Theme"; }
+                            Rectangle {
+                                private property <int> columns: 4;
+                                private property <length> cell: (self.width - (columns - 1) * 8px) / columns;
+                                height: ceil(root.themes.length / columns) * 70px - 8px;
+                                for item[index] in root.themes: ThemeCard {
+                                    x: mod(index, parent.columns) * (parent.cell + 8px);
+                                    y: floor(index / parent.columns) * 70px;
+                                    width: parent.cell;
+                                    item: item;
+                                    clicked => { root.pick-theme(item.id); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Chip { text: "Custom theme"; primary: root.custom-current; clicked => { if root.custom-current { root.custom-open = !root.custom-open; } else { root.custom-open = true; root.pick-theme("custom"); } } }
+                                Rectangle { width: 22px; Rectangle { width: 20px; height: 20px; border-radius: 10px; background: root.custom-accent; border-width: 1px; border-color: Theme.line; } }
+                            }
+                            if root.custom-open && root.custom-current: Rectangle {
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { width: 76px; text: "Panels"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                        Chip { text: "Liquid Glass"; primary: root.custom-liquid; clicked => { root.custom-liquid = true; root.custom-changed(); } }
+                                        Chip { text: "Solid"; primary: !root.custom-liquid; clicked => { root.custom-liquid = false; root.custom-changed(); } }
+                                        Rectangle { }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { width: 76px; text: "Text"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                        Chip { text: "Light text"; primary: root.custom-dark; clicked => { root.custom-dark = true; root.custom-changed(); } }
+                                        Chip { text: "Dark text"; primary: !root.custom-dark; clicked => { root.custom-dark = false; root.custom-changed(); } }
+                                        Rectangle { }
+                                    }
+                                    shade := Rectangle {
+                                        height: 132px;
+                                        border-radius: 10px;
+                                        clip: true;
+                                        background: hsv(root.custom-hue, 1, 1);
+                                        accessible-role: slider;
+                                        accessible-label: "Saturation and brightness";
+                                        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+                                        Rectangle { background: @linear-gradient(0deg, #000000 0%, #00000000 100%); }
+                                        Rectangle {
+                                            x: root.custom-saturation * parent.width - 9px;
+                                            y: (1 - root.custom-brightness) * parent.height - 9px;
+                                            width: 18px;
+                                            height: 18px;
+                                            border-radius: 9px;
+                                            border-width: 3px;
+                                            border-color: white;
+                                            background: root.custom-accent;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: crosshair;
+                                            function pick() {
+                                                root.custom-saturation = max(0, min(1, self.mouse-x / self.width));
+                                                root.custom-brightness = max(0, min(1, 1 - self.mouse-y / self.height));
+                                                root.look-moving();
+                                            }
+                                            moved => { if self.pressed { self.pick(); } }
+                                            pointer-event(event) => {
+                                                if event.kind == PointerEventKind.down { self.pick(); }
+                                                else if event.kind == PointerEventKind.up { root.custom-changed(); }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        height: 18px;
+                                        accessible-role: slider;
+                                        accessible-label: "Hue";
+                                        accessible-value: round(root.custom-hue);
+                                        Rectangle {
+                                            height: 12px;
+                                            border-radius: 6px;
+                                            background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+                                        }
+                                        Rectangle { x: root.custom-hue / 360 * (parent.width - 18px); width: 18px; height: 18px; border-radius: 9px; border-width: 3px; border-color: white; background: hsv(root.custom-hue, 1, 1); }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            function pick() {
+                                                root.custom-hue = max(0, min(359, (self.mouse-x - 9px) / (self.width - 18px) * 360));
+                                                root.look-moving();
+                                            }
+                                            moved => { if self.pressed { self.pick(); } }
+                                            pointer-event(event) => {
+                                                if event.kind == PointerEventKind.down { self.pick(); }
+                                                else if event.kind == PointerEventKind.up { root.custom-changed(); }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        hex := Field {
+                                            width: 110px;
+                                            placeholder: "#rrggbb";
+                                            private property <string> now: root.custom-hex;
+                                            init => { self.text = root.custom-hex; }
+                                            changed now => { self.text = self.now; self.wrong = false; }
+                                            escape-clears: false;
+                                            function use() {
+                                                self.wrong = !root.custom-typed(self.text);
+                                                if !self.wrong { self.text = root.custom-hex; }
+                                            }
+                                            edited => { self.wrong = false; }
+                                            accepted => { self.use(); }
+                                        }
+                                        Chip { text: "Use colour"; height: 32px; clicked => { hex.use(); } }
+                                        Text { horizontal-stretch: 1; min-width: 0px; text: hex.wrong ? "Not a colour. Try #eb3480." : ""; color: Theme.danger; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                        Chip { text: "Reset"; height: 32px; clicked => { root.custom-reset(); hex.text = root.custom-hex; hex.wrong = false; } }
+                                    }
+                                }
+                            }
+                            if Theme.liquid: Range {
+                                label: "Glass tint";
+                                value <=> Theme.tint;
+                                shown: round(Theme.tint * 100) + "%";
+                                moving => { root.look-moving(); }
+                                released => { root.look-changed(); }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                Chip { text: Theme.picture ? "Change background picture" : "Choose background picture"; clicked => { root.pick-background(); } }
+                                if Theme.picture: Chip { text: "Remove"; clicked => { root.clear-background(); } }
+                            }
+                            if Theme.picture && !Theme.liquid: Range {
+                                label: "See-through";
+                                most: 0.8;
+                                value <=> Theme.glass;
+                                shown: round(Theme.glass * 100) + "%";
+                                moving => { root.look-moving(); }
+                                released => { root.look-changed(); }
+                            }
+                            if Theme.has-background: Range {
+                                label: Theme.dark ? "Dim background" : "Fade background";
+                                most: 0.9;
+                                value <=> Theme.dim;
+                                shown: round(Theme.dim * 100) + "%";
+                                moving => { root.look-moving(); }
+                                released => { root.look-changed(); }
+                            }
+                            if Theme.picture: Range {
+                                label: "Blur";
+                                most: 40;
+                                value <=> root.blur;
+                                shown: round(root.blur) + " px";
+                                released => { root.look-changed(); }
+                            }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Heading { text: "Text"; }
+                            Rectangle {
+                                private property <length> cell: (self.width - 16px) / 3;
+                                height: ceil(root.fonts.length / 3) * 40px - 8px;
+                                for name[index] in root.fonts: Chip {
+                                    x: mod(index, 3) * (parent.cell + 8px);
+                                    y: floor(index / 3) * 40px;
+                                    width: parent.cell;
+                                    height: 32px;
+                                    text: name;
+                                    primary: index == root.font-index;
+                                    clicked => { root.pick-font(index); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Size"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                for percent in [90, 100, 110, 125, 150]: Chip { text: percent + "%"; primary: percent == root.zoom; clicked => { root.pick-zoom(percent); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Heading { text: "Chat"; }
+                            Toggle { text: "Show what the model thinks"; checked <=> root.show-thoughts; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Show cards for links in replies"; checked <=> root.show-links; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Group the chat list by source"; checked <=> root.group-chats; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Low memory: draw without the GPU (after restart)"; checked <=> root.software-renderer; toggled => { root.settings-changed(); } }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                Chip { text: "Test notification"; clicked => { root.close-settings(); root.test-notice(); } }
+                                Chip { text: "Test approval card"; clicked => { root.close-settings(); root.test-approval(); } }
+                                Chip { text: "Report a problem"; clicked => { root.settings-open = false; root.open-report(); } }
+                            }
+                            if root.on-windows: Rectangle { height: 1px; background: Theme.line; }
+                            if root.on-windows: Heading { text: "Windows"; }
+                            if root.on-windows: Toggle { text: "Keep running in the tray when the window is closed"; checked <=> root.stay; toggled => { root.system-changed(); } }
+                            if root.on-windows: Toggle { text: "Start with Windows, in the tray"; checked <=> root.autostart; toggled => { root.system-changed(); } }
+                            if root.on-windows: Toggle { text: "Windows notifications for replies, approvals and system news"; checked <=> root.toasts-on; toggled => { root.system-changed(); } }
+                            if root.on-windows: Toggle { text: "\"Send to Icyteru Native\" when right-clicking a file"; checked <=> root.explorer; toggled => { root.system-changed(); } }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Text { text: "Icyteru Native " + root.version + "\nDrawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                            if root.updates: HorizontalLayout {
+                                spacing: 10px;
+                                Chip {
+                                    text: root.update-version != "" ? "Update to " + root.update-version : "Check for updates";
+                                    primary: root.update-version != "";
+                                    enabled: !root.update-busy;
+                                    clicked => { if root.update-version != "" { root.install-update(); } else { root.check-update(); } }
+                                }
+                                Text { horizontal-stretch: 1; min-width: 0px; text: root.update-note; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; vertical-alignment: center; }
+                            }
+                            AboutSlint { height: 90px; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    HorizontalLayout {
+                        padding: 13px;
                         padding-left: 24px;
                         padding-right: 24px;
-                        spacing: 12px;
-                        Heading { text: "Theme"; }
-                        Rectangle {
-                            private property <int> columns: 4;
-                            private property <length> cell: (self.width - (columns - 1) * 8px) / columns;
-                            height: ceil(root.themes.length / columns) * 70px - 8px;
-                            for item[index] in root.themes: ThemeCard {
-                                x: mod(index, parent.columns) * (parent.cell + 8px);
-                                y: floor(index / parent.columns) * 70px;
-                                width: parent.cell;
-                                item: item;
-                                clicked => { root.pick-theme(item.id); }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            alignment: start;
-                            Chip { text: "Custom theme"; primary: root.custom-current; clicked => { if root.custom-current { root.custom-open = !root.custom-open; } else { root.custom-open = true; root.pick-theme("custom"); } } }
-                            Rectangle { width: 22px; Rectangle { width: 20px; height: 20px; border-radius: 10px; background: root.custom-accent; border-width: 1px; border-color: Theme.line; } }
-                        }
-                        if root.custom-open && root.custom-current: Rectangle {
-                            border-radius: 14px;
-                            border-width: 1px;
-                            border-color: Theme.line;
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 12px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { width: 76px; text: "Panels"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                                    Chip { text: "Liquid Glass"; primary: root.custom-liquid; clicked => { root.custom-liquid = true; root.custom-changed(); } }
-                                    Chip { text: "Solid"; primary: !root.custom-liquid; clicked => { root.custom-liquid = false; root.custom-changed(); } }
-                                    Rectangle { }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { width: 76px; text: "Text"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                                    Chip { text: "Light text"; primary: root.custom-dark; clicked => { root.custom-dark = true; root.custom-changed(); } }
-                                    Chip { text: "Dark text"; primary: !root.custom-dark; clicked => { root.custom-dark = false; root.custom-changed(); } }
-                                    Rectangle { }
-                                }
-                                shade := Rectangle {
-                                    height: 132px;
-                                    border-radius: 10px;
-                                    clip: true;
-                                    background: hsv(root.custom-hue, 1, 1);
-                                    accessible-role: slider;
-                                    accessible-label: "Saturation and brightness";
-                                    Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
-                                    Rectangle { background: @linear-gradient(0deg, #000000 0%, #00000000 100%); }
-                                    Rectangle {
-                                        x: root.custom-saturation * parent.width - 9px;
-                                        y: (1 - root.custom-brightness) * parent.height - 9px;
-                                        width: 18px;
-                                        height: 18px;
-                                        border-radius: 9px;
-                                        border-width: 3px;
-                                        border-color: white;
-                                        background: root.custom-accent;
-                                    }
-                                    TouchArea {
-                                        mouse-cursor: crosshair;
-                                        function pick() {
-                                            root.custom-saturation = max(0, min(1, self.mouse-x / self.width));
-                                            root.custom-brightness = max(0, min(1, 1 - self.mouse-y / self.height));
-                                            root.look-moving();
-                                        }
-                                        moved => { if self.pressed { self.pick(); } }
-                                        pointer-event(event) => {
-                                            if event.kind == PointerEventKind.down { self.pick(); }
-                                            else if event.kind == PointerEventKind.up { root.custom-changed(); }
-                                        }
-                                    }
-                                }
-                                Rectangle {
-                                    height: 18px;
-                                    accessible-role: slider;
-                                    accessible-label: "Hue";
-                                    accessible-value: round(root.custom-hue);
-                                    Rectangle {
-                                        height: 12px;
-                                        border-radius: 6px;
-                                        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
-                                    }
-                                    Rectangle { x: root.custom-hue / 360 * (parent.width - 18px); width: 18px; height: 18px; border-radius: 9px; border-width: 3px; border-color: white; background: hsv(root.custom-hue, 1, 1); }
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        function pick() {
-                                            root.custom-hue = max(0, min(359, (self.mouse-x - 9px) / (self.width - 18px) * 360));
-                                            root.look-moving();
-                                        }
-                                        moved => { if self.pressed { self.pick(); } }
-                                        pointer-event(event) => {
-                                            if event.kind == PointerEventKind.down { self.pick(); }
-                                            else if event.kind == PointerEventKind.up { root.custom-changed(); }
-                                        }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    hex := Field {
-                                        width: 110px;
-                                        placeholder: "#rrggbb";
-                                        private property <string> now: root.custom-hex;
-                                        init => { self.text = root.custom-hex; }
-                                        changed now => { self.text = self.now; }
-                                        accepted => { root.custom-typed(self.text); self.text = root.custom-hex; }
-                                    }
-                                    Chip { text: "Use colour"; height: 32px; clicked => { root.custom-typed(hex.text); hex.text = root.custom-hex; } }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Chip { text: "Reset"; height: 32px; clicked => { root.custom-reset(); } }
-                                }
-                            }
-                        }
-                        if Theme.liquid: Range {
-                            label: "Glass tint";
-                            value <=> Theme.tint;
-                            shown: round(Theme.tint * 100) + "%";
-                            moving => { root.look-moving(); }
-                            released => { root.look-changed(); }
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            Chip { text: Theme.picture ? "Change background picture" : "Choose background picture"; clicked => { root.pick-background(); } }
-                            if Theme.picture: Chip { text: "Remove"; clicked => { root.clear-background(); } }
-                        }
-                        if Theme.picture && !Theme.liquid: Range {
-                            label: "See-through";
-                            most: 0.8;
-                            value <=> Theme.glass;
-                            shown: round(Theme.glass * 100) + "%";
-                            moving => { root.look-moving(); }
-                            released => { root.look-changed(); }
-                        }
-                        if Theme.has-background: Range {
-                            label: Theme.dark ? "Dim background" : "Fade background";
-                            most: 0.9;
-                            value <=> Theme.dim;
-                            shown: round(Theme.dim * 100) + "%";
-                            moving => { root.look-moving(); }
-                            released => { root.look-changed(); }
-                        }
-                        if Theme.picture: Range {
-                            label: "Blur";
-                            most: 40;
-                            value <=> root.blur;
-                            shown: round(root.blur) + " px";
-                            released => { root.look-changed(); }
-                        }
-                        Rectangle { height: 1px; background: Theme.line; }
-                        Heading { text: "Text"; }
-                        Rectangle {
-                            private property <length> cell: (self.width - 16px) / 3;
-                            height: ceil(root.fonts.length / 3) * 40px - 8px;
-                            for name[index] in root.fonts: Chip {
-                                x: mod(index, 3) * (parent.cell + 8px);
-                                y: floor(index / 3) * 40px;
-                                width: parent.cell;
-                                height: 32px;
-                                text: name;
-                                primary: index == root.font-index;
-                                clicked => { root.pick-font(index); }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "Size"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                            for percent in [90, 100, 110, 125, 150]: Chip { text: percent + "%"; primary: percent == root.zoom; clicked => { root.pick-zoom(percent); } }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                        Rectangle { height: 1px; background: Theme.line; }
-                        Heading { text: "Chat"; }
-                        Toggle { text: "Show what the model thinks"; checked <=> root.show-thoughts; toggled => { root.settings-changed(); } }
-                        Toggle { text: "Show cards for links in replies"; checked <=> root.show-links; toggled => { root.settings-changed(); } }
-                        Toggle { text: "Group the chat list by source"; checked <=> root.group-chats; toggled => { root.settings-changed(); } }
-                        Toggle { text: "Low memory: draw without the GPU (after restart)"; checked <=> root.software-renderer; toggled => { root.settings-changed(); } }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            Chip { text: "Test notification"; clicked => { root.settings-open = false; root.test-notice(); } }
-                            Chip { text: "Test approval card"; clicked => { root.settings-open = false; root.test-approval(); } }
-                            Chip { text: "Report a problem"; clicked => { root.settings-open = false; root.open-report(); } }
-                        }
-                        if root.on-windows: Rectangle { height: 1px; background: Theme.line; }
-                        if root.on-windows: Heading { text: "Windows"; }
-                        if root.on-windows: Toggle { text: "Keep running in the tray when the window is closed"; checked <=> root.stay; toggled => { root.system-changed(); } }
-                        if root.on-windows: Toggle { text: "Start with Windows, in the tray"; checked <=> root.autostart; toggled => { root.system-changed(); } }
-                        if root.on-windows: Toggle { text: "Windows notifications for replies, approvals and system news"; checked <=> root.toasts-on; toggled => { root.system-changed(); } }
-                        if root.on-windows: Toggle { text: "\"Send to Icyteru Native\" when right-clicking a file"; checked <=> root.explorer; toggled => { root.system-changed(); } }
-                        Rectangle { height: 1px; background: Theme.line; }
-                        Text { text: "Icyteru Native " + root.version + "\nDrawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
-                        if root.updates: HorizontalLayout {
-                            spacing: 10px;
-                            Chip {
-                                text: root.update-version != "" ? "Update to " + root.update-version : "Check for updates";
-                                primary: root.update-version != "";
-                                enabled: !root.update-busy;
-                                clicked => { if root.update-version != "" { root.install-update(); } else { root.check-update(); } }
-                            }
-                            Text { horizontal-stretch: 1; min-width: 0px; text: root.update-note; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; vertical-alignment: center; }
-                        }
-                        AboutSlint { height: 90px; }
+                        spacing: 8px;
+                        Chip { text: "Sign out"; clicked => { root.settings-open = false; root.disconnect(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Chip { text: "Done"; primary: true; clicked => { root.close-settings(); } }
                     }
-                }
-                Rectangle { height: 1px; background: Theme.line; }
-                HorizontalLayout {
-                    padding: 13px;
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    spacing: 8px;
-                    Chip { text: "Sign out"; clicked => { root.settings-open = false; root.disconnect(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                    Chip { text: "Done"; primary: true; clicked => { root.settings-open = false; } }
                 }
             }
         }
@@ -3962,56 +3981,56 @@ export component AppWindow inherits Window {
 
     if root.report-open: Rectangle {
         background: #00000059;
-        TouchArea { clicked => { root.report-open = false; } }
         init => { words.focus(); }
         FocusScope {
             key-pressed(event) => {
-                if event.text == Key.Escape { root.report-open = false; return accept; }
+                if event.text == Key.Escape { root.close-report(); return accept; }
                 return reject;
             }
-        }
-        Rectangle {
-            width: min(680px, parent.width - 40px);
-            height: min(560px, parent.height - 40px);
-            background: Theme.solid;
-            border-radius: 20px;
-            border-width: 1px;
-            border-color: Theme.line;
-            TouchArea { }
-            VerticalLayout {
-                padding: 22px;
-                spacing: 11px;
-                Text { text: "Report a problem"; color: Theme.ink; font-size: 19px; font-weight: 700; }
-                Text { text: "Starts a new chat with " + root.assistant + " on the Hermes you are connected to. Nothing is sent anywhere else."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                words := Field {
-                    placeholder: "What happened? (optional)";
-                    accepted => { if root.online { root.send-report(self.text); } }
-                }
-                Text { text: "This goes along:"; color: Theme.muted; font-size: 12.5px; }
-                Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.bg.with-alpha(0.4);
-                    border-radius: 11px;
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    clip: true;
-                    ScrollView {
-                        x: 12px;
-                        y: 8px;
-                        width: parent.width - 16px;
-                        height: parent.height - 16px;
-                        horizontal-scrollbar-policy: always-off;
-                        content-width: self.width - 14px;
-                        content-height: report-body.preferred-height;
-                        report-body := Text { width: parent.width - 14px; text: root.report-text; color: Theme.ink; font-family: Theme.mono; font-size: 11.5px; wrap: word-wrap; }
+            TouchArea { clicked => { root.close-report(); } }
+            Rectangle {
+                width: min(680px, parent.width - 40px);
+                height: min(560px, parent.height - 40px);
+                background: Theme.solid;
+                border-radius: 20px;
+                border-width: 1px;
+                border-color: Theme.line;
+                TouchArea { }
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 11px;
+                    Text { text: "Report a problem"; color: Theme.ink; font-size: 19px; font-weight: 700; }
+                    Text { text: "Starts a new chat with " + root.assistant + " on the Hermes you are connected to. Nothing is sent anywhere else."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    words := Field {
+                        placeholder: "What happened? (optional)";
+                        accepted => { if root.online { root.send-report(self.text); } }
                     }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Chip { text: "Open log folder"; quiet: true; clicked => { root.show-log(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                    Chip { text: "Cancel"; clicked => { root.report-open = false; } }
-                    Chip { text: root.online ? "Send" : "Not connected"; primary: true; enabled: root.online; clicked => { root.send-report(words.text); } }
+                    Text { text: "This goes along:"; color: Theme.muted; font-size: 12.5px; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.bg.with-alpha(0.4);
+                        border-radius: 11px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        clip: true;
+                        ScrollView {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            horizontal-scrollbar-policy: always-off;
+                            content-width: self.width - 14px;
+                            content-height: report-body.preferred-height;
+                            report-body := Text { width: parent.width - 14px; text: root.report-text; color: Theme.ink; font-family: Theme.mono; font-size: 11.5px; wrap: word-wrap; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Chip { text: "Open log folder"; quiet: true; clicked => { root.show-log(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Chip { text: "Cancel"; clicked => { root.close-report(); } }
+                        Chip { text: root.online ? "Send" : "Not connected"; primary: true; enabled: root.online; clicked => { root.send-report(words.text); } }
+                    }
                 }
             }
         }
