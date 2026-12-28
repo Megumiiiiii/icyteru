@@ -975,3 +975,23 @@ async fn a_pet_is_chosen_resized_and_put_away() {
     app.send(Command::RemovePet("linnea-2".into()));
     app.until("removed", |v| v.pet.is_none()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_and_changes_are_looked_up() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    let read = |app: &Harness, path: &str| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.send(Command::Read(path.into(), Box::new(move |answer| drop(tx.send(answer)))));
+        rx
+    };
+    assert!(read(&app, "/api/fs/list?path=/home/u").await.unwrap().is_err());
+
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Open("short".into()));
+    app.until("where it works", |v| v.place.folder == "/home/u/repo-lepas").await;
+    let list = read(&app, "/api/fs/list?path=/home/u/repo-lepas").await.unwrap().unwrap();
+    assert_eq!(list["entries"][0]["name"], "src");
+    let changes = read(&app, "/api/git/review/list?path=/home/u/repo-lepas&scope=uncommitted").await.unwrap();
+    assert_eq!(changes.unwrap()["files"].as_array().unwrap().len(), 3);
+}

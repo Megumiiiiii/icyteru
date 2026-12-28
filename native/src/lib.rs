@@ -2,6 +2,7 @@ pub mod agents;
 pub mod alerts;
 pub mod app;
 pub mod artifact;
+pub mod browse;
 pub mod chart;
 pub mod client;
 pub mod code;

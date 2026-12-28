@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
-    agents, alerts, artifact,
+    agents, alerts, artifact, browse,
     client::{self, Command, Phase, Prompt, PromptKind, View},
     composer::{self, Composer},
     connection, context,
@@ -40,6 +40,7 @@ pub struct State {
     pub identity: identity::Editor,
     pub pet: pet::Keeper,
     pub side: artifact::Side,
+    pub browser: browse::Browser,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -100,6 +101,7 @@ pub fn run() -> Result<(), String> {
         identity: identity::Editor::default(),
         pet: pet::Keeper::default(),
         side: artifact::Side::default(),
+        browser: browse::Browser::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -432,6 +434,7 @@ fn wire(
     identity::wire(window, state, commands);
     pet::wire(window, state, commands);
     artifact::wire(window, state);
+    browse::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -655,6 +658,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     groups::update(window, &mut state, &previous.groups);
     pet::update(window, &mut state, &previous);
     artifact::update(window, &mut state, &previous);
+    browse::update(window, &mut state, &previous);
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

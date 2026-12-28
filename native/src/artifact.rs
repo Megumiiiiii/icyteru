@@ -17,6 +17,7 @@ use slint::{ComponentHandle, VecModel};
 
 use crate::{
     app::{Shared, State},
+    browse,
     client::View,
     live::{Act, Look, News, Program, Size},
     markdown::{self, Block},
@@ -322,7 +323,6 @@ fn show(window: &AppWindow, state: &mut State) {
     label(window, &state.side);
     let Some((item, source)) = state.side.current().map(|(item, source)| (item.clone(), source.clone()))
     else {
-        window.set_side_open(false);
         return;
     };
     let source = &source;
@@ -442,6 +442,7 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
             show(window, state);
         }
     } else if newest.is_some() && grown && state.settings.side_auto && !window.get_side_over() {
+        window.set_side_place(browse::MADE.into());
         window.set_side_code(false);
         window.set_side_open(true);
         show(window, state);
@@ -463,6 +464,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         let (window, mut state) = (weak.unwrap(), shared.borrow_mut());
         // Also from places that are not the chat, which it is not a part of then.
         state.side.shown = add(&mut state.side.items, Kind::of(&lang), &source);
+        window.set_side_place(browse::MADE.into());
         window.set_side_code(false);
         window.set_side_count(state.side.items.len() as i32);
         window.set_side_open(true);
@@ -474,10 +476,21 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         let open = !window.get_side_open();
         window.set_side_open(open);
         if open {
+            // The one tab that can have nothing in it.
+            if state.side.items.is_empty() && window.get_side_place() == browse::MADE {
+                window.set_side_place("files".into());
+            }
             show(&window, &mut state);
+            browse::show(&window, &mut state);
         } else {
             clear(&window, &mut state.side);
         }
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_side_turn(move |place| {
+        let window = weak.unwrap();
+        window.set_side_place(place);
+        browse::show(&window, &mut shared.borrow_mut());
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_side_pick(move |index, version| {

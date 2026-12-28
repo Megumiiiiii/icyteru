@@ -208,9 +208,10 @@ fn perform(start: &Start, acts: &mpsc::Receiver<Act>) -> Result<(), String> {
         }
         let idle = if window.has_active_animations() { FRAME } else { Duration::from_millis(250) };
         let timer = slint::platform::duration_until_next_timer_update().unwrap_or(idle);
-        // A picture that is due after an act must not wait for the next one.
-        let wait =
-            idle.min(timer).min(next.saturating_duration_since(Instant::now()).max(Duration::from_millis(4)));
+        // A picture held back by the frame limit must not wait for the next act.
+        let held = next.saturating_duration_since(Instant::now());
+        let wait = if held.is_zero() { idle.min(timer) } else { idle.min(timer).min(held) };
+        let wait = wait.max(Duration::from_millis(1));
         let Ok(first) = acts.recv_timeout(wait) else { continue };
         for act in std::iter::once(first).chain(acts.try_iter()) {
             let at = LogicalPosition::new;

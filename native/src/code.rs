@@ -389,10 +389,14 @@ fn hidden(c: char) -> bool {
 /// Inline Markdown that shows `source` exactly, line by line. Spaces at the
 /// start of a line would be dropped, so they do not break; `unspaced` undoes that.
 fn markup(source: &str, lang: &str) -> String {
-    let mut out = String::with_capacity(source.len() * 2);
+    marked(&tokens(source, lang))
+}
+
+fn marked(tokens: &[Token]) -> String {
+    let mut out = String::new();
     let mut line_start = true;
     let mut open: Option<&str> = None;
-    for (kind, text) in tokens(source, lang) {
+    for (kind, text) in tokens {
         let color = kind.color();
         for c in text.chars() {
             if c == '\n' {
@@ -431,6 +435,27 @@ fn markup(source: &str, lang: &str) -> String {
         out.push_str("</font>");
     }
     out
+}
+
+/// Each line on its own, coloured as a part of the whole.
+pub fn lines(source: &str, lang: &str) -> Vec<StyledText> {
+    let mut lines: Vec<Vec<Token>> = vec![vec![]];
+    for (kind, text) in tokens(source, lang) {
+        for (index, part) in text.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(vec![]);
+            }
+            if !part.is_empty() {
+                lines.last_mut().unwrap().push((kind, part));
+            }
+        }
+    }
+    let plain =
+        |line: &[Token]| StyledText::from_plain_text(&line.iter().map(|(_, text)| *text).collect::<String>());
+    lines
+        .iter()
+        .map(|line| StyledText::from_markdown(&marked(line)).unwrap_or_else(|_| plain(line)))
+        .collect()
 }
 
 pub fn styled(source: &str, lang: &str) -> StyledText {

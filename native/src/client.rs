@@ -219,6 +219,8 @@ pub struct Place {
     /// The folder of the project; empty outside of one.
     pub project: String,
     pub branch: String,
+    /// Where its commands run, inside of a project or not.
+    pub folder: String,
 }
 
 impl Place {
@@ -232,7 +234,7 @@ impl Place {
             }
             name => name,
         };
-        Some(Place { name, project: string(project, "primary_path"), branch })
+        Some(Place { name, project: string(project, "primary_path"), branch, folder: folder.into() })
     }
 }
 
@@ -456,8 +458,13 @@ pub type Fetched = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
 /// Receives the stored rows of a chat, off the UI thread.
 pub type FetchedRows = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
 
+/// Receives an answer of the gateway, off the UI thread.
+pub type Answered = Box<dyn FnOnce(Result<Value, String>) + Send>;
+
 pub enum Command {
     Fetch(String, Fetched),
+    /// Look something up that only its asker cares about.
+    Read(String, Answered),
     /// The newest messages of another chat of this profile, without opening it.
     ReadChat(String, FetchedRows),
     Connect {
@@ -929,7 +936,7 @@ pub fn rows_of<'a>(value: &'a Value, keys: &[&str]) -> &'a [Value] {
     keys.iter().find_map(|key| value[*key].as_array()).map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn encode(value: &str) -> String {
+pub fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
@@ -1504,6 +1511,11 @@ impl Client {
                 tokio::spawn(async move {
                     done(latest_history(conn, id, profile).await.map(|history| history.rows));
                 });
+                return;
+            }
+            Command::Read(path, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                tokio::spawn(async move { done(conn.get_json(&path).await) });
                 return;
             }
             Command::Fetch(path, done) => {
@@ -2799,6 +2811,7 @@ impl Client {
             let known = self.view.projects.iter().flat_map(|all| all.iter()).find(|p| p.path == path);
             self.next_place = known.map_or_else(Place::default, |project| Place {
                 name: project.name.clone(),
+                folder: project.path.clone(),
                 project: project.path.clone(),
                 branch: String::new(),
             });

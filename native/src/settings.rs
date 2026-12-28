@@ -81,6 +81,8 @@ pub struct Settings {
     pub pet_roams: bool,
     /// Rounds a talk may take, for groups that go on past the limit of Hermes.
     pub rounds: HashMap<String, u64>,
+    /// Folders picked in the panel, by chat.
+    pub folders: HashMap<String, String>,
     /// The panel opens by itself for what a reply made.
     pub side_auto: bool,
     /// Width of the panel beside the chat.
@@ -126,6 +128,7 @@ impl Default for Settings {
             pet_at: (0.97, 0.76),
             pet_roams: true,
             rounds: HashMap::new(),
+            folders: HashMap::new(),
             side_auto: true,
             side: 460.0,
             sidebar: 270.0,

@@ -1080,7 +1080,68 @@ async def log(_):
     return web.json_response(LOG)
 
 
+HOST = {
+    "/home/u": ["proyek/", "repo-lepas/", "catatan.txt"],
+    "/home/u/proyek": ["kirame/"],
+    "/home/u/repo-lepas": ["src/", "foto.png", "README.md", "main.py"],
+    "/home/u/repo-lepas/src": ["alat.rs"],
+}
+MAIN = "import os\n\n\ndef halo(nama):\n    # Sapa dulu\n    print(f\"Halo {nama}\")\n    return 42\n"
+CHANGED = [
+    {"path": "main.py", "added": 3, "removed": 1, "status": "M", "staged": False},
+    {"path": "src/alat.rs", "added": 12, "removed": 0, "status": "A", "staged": True},
+    {"path": "baru/", "added": 0, "removed": 0, "status": "?", "staged": False},
+]
+DIFF = """diff --git a/main.py b/main.py
+--- a/main.py
++++ b/main.py
+@@ -1,6 +1,8 @@ def halo
+ import os
+ 
+ 
+-def halo():
++def halo(nama):
++    # Sapa dulu
++    print(f"Halo {nama}")
+     return 42
+"""
+
+
+async def folder(request):
+    path = request.query["path"]
+    if path not in HOST:
+        return web.json_response({"entries": [], "error": "ENOENT"})
+    return web.json_response({"entries": [
+        {"name": n.rstrip("/"), "path": f"{path}/{n.rstrip('/')}", "isDirectory": n.endswith("/")} for n in HOST[path]]})
+
+
+async def file_text(request):
+    path = request.query["path"]
+    text = MAIN if path.endswith("main.py") else "isi\n"
+    return web.json_response({"binary": False, "byteSize": len(text), "path": path, "text": text, "truncated": False})
+
+
+async def git_root(request):
+    path = request.query["path"]
+    return web.json_response({"root": "/home/u/repo-lepas" if "repo-lepas" in path else None})
+
+
+async def review(request):
+    return web.json_response({"files": CHANGED if request.query["scope"] == "uncommitted" else CHANGED[:1], "base": None})
+
+
+async def file_diff(request):
+    return web.json_response({"diff": DIFF if request.query["file"] == "main.py" else ""})
+
+
 app = web.Application()
+app.router.add_get("/api/fs/list", folder)
+app.router.add_get("/api/fs/read-text", file_text)
+app.router.add_get("/api/fs/git-root", git_root)
+app.router.add_get("/api/fs/default-cwd", lambda _: asyncio.sleep(0, web.json_response({"cwd": "/home/u", "branch": ""})))
+app.router.add_get("/api/git/review/list", review)
+app.router.add_get("/api/git/review/diff", file_diff)
+app.router.add_get("/api/git/file-diff", file_diff)
 app.router.add_get("/api/status", status)
 app.router.add_post("/auth/password-login", login)
 app.router.add_post("/api/auth/ws-ticket", ticket)
