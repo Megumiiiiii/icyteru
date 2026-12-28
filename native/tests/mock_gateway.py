@@ -157,7 +157,31 @@ EVENTS = [{"at": 1000.5, "title": "Icyteru", "body": "Kabar lama", "session_id":
 
 
 async def events(request):
-    return web.json_response({"events": [e for e in EVENTS if e["at"] > float(request.query.get("since", 0))]})
+    return web.json_response({"events": [e for e in EVENTS if e["at"] > float(request.query.get("since", 0))], "threads": SHARED["rev"]})
+
+
+SHARED = {"rev": 1, "links": {"dari-server": "short"}, "requests": []}
+
+
+async def shared(request):
+    """The threads the server knows; `ask` stands in for the agent's tool."""
+    action = request.match_info.get("action")
+    if action is None:
+        return web.json_response({**SHARED, "requests": [r for r in SHARED["requests"] if r["state"] == "waiting"]})
+    body = await request.json()
+    if action == "link":
+        SHARED["links"].update(body["links"])
+    elif action == "ask":
+        SHARED["requests"].append({**body, "state": "waiting"})
+    else:
+        found = [r for r in SHARED["requests"] if r["id"] == body["id"] and r["state"] == ("waiting" if action == "take" else "taken")]
+        if not found:
+            return web.json_response({"detail": "gone"}, status=409)
+        found[0].update(state="taken" if action == "take" else "done", **body)
+        if body.get("thread"):
+            SHARED["links"][body["thread"]] = found[0]["parent"]
+    SHARED["rev"] += 1
+    return web.json_response({"ok": True, "all": SHARED})
 
 
 async def happen(request):
@@ -733,6 +757,8 @@ app.router.add_get("/api/skills", skills)
 app.router.add_get("/api/skills/content", skill)
 app.router.add_get("/api/plugins/icyteru-push/events", events)
 app.router.add_post("/happen", happen)
+app.router.add_get("/api/plugins/icyteru-push/threads", shared)
+app.router.add_post("/api/plugins/icyteru-push/threads/{action}", shared)
 app.router.add_get("/api/sessions/{id}", detail)
 app.router.add_post("/api/files/mkdir", mkdir)
 app.router.add_post("/api/cron/jobs/{id}/trigger", trigger)

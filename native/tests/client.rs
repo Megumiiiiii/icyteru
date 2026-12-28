@@ -727,7 +727,9 @@ async fn a_thread_works_aside_and_reports_back() {
     let card = |v: &View| v.messages.last().and_then(|m| m.notice.clone()).filter(|n| n.kind == Kind::Thread);
     let view = app.until("it works", |v| card(v).is_some_and(|n| n.title == "Thread working: Urusan")).await;
     // The chat itself stays open and free.
-    assert_eq!((view.active.as_str(), view.streaming, view.threads.len()), ("short", false, 2));
+    assert_eq!((view.active.as_str(), view.streaming), ("short", false));
+    assert_eq!(view.threads.values().filter(|parent| *parent == "short").count(), view.threads.len());
+    assert!(view.threads.contains_key("lama"));
     app.send(Command::Send("halo".into()));
     app.until("an answer meanwhile", |v| {
         !v.streaming
@@ -759,4 +761,43 @@ async fn a_thread_works_aside_and_reports_back() {
     app.send(Command::NewThread { parent: "short".into(), title: "x".into(), task: "jangan hilang".into() });
     let view = app.until("given back", |v| !v.restore.is_empty()).await;
     assert_eq!(view.restore[0].2.text, "jangan hilang");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_can_ask_for_a_thread() {
+    use icyteru_native::notice::Kind;
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    let creds = creds("smoke");
+    let shared = format!("{}/api/plugins/icyteru-push/threads", creds.url);
+    app.send(Command::KnowThreads([("dari-laptop".to_string(), "short".to_string())].into()));
+    app.send(Command::Connect { creds, profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    // Both sides learn what the other one knew.
+    app.until("the server's", |v| v.threads.contains_key("dari-server")).await;
+    app.send(Command::Open("short".into()));
+    app.until("the chat", |v| v.active == "short" && !v.messages.is_empty()).await;
+
+    let web = reqwest::Client::new();
+    let ask = serde_json::json!({ "id": "r1", "profile": "default", "parent": "short", "title": "Titipan", "task": "kerjain utas" });
+    web.post(format!("{shared}/ask")).json(&ask).send().await.unwrap();
+    let running = |v: &View| {
+        v.messages
+            .iter()
+            .filter_map(|m| m.notice.as_ref())
+            .any(|n| n.kind == Kind::Thread && n.title.ends_with(": Titipan"))
+    };
+    let view = app.until("it was started", running).await;
+    assert_eq!(view.active, "short");
+    let state: serde_json::Value = web
+        .post(format!("{shared}/link"))
+        .json(&serde_json::json!({ "links": {} }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let (links, request) = (&state["all"]["links"], &state["all"]["requests"][0]);
+    assert_eq!((&links["dari-laptop"], &request["state"]), (&"short".into(), &"done".into()));
+    assert_eq!(links[request["thread"].as_str().unwrap()], "short");
 }

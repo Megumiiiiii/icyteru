@@ -1,7 +1,8 @@
 //! Chats that belong to another one: a task that moved out of it, or a branch.
 //!
 //! The gateway cannot link a new chat to another one, so the app remembers which
-//! belongs where. What a thread has to say is shown as a card in the chat it
+//! belongs where and shares it through the plugin on the server. There the agent
+//! can also ask for a thread, which an app then starts. What a thread has to say is shown as a card in the chat it
 //! came from; Hermes is not asked for it, so it costs nothing.
 
 use std::{collections::HashMap, sync::Arc};
@@ -19,6 +20,9 @@ use crate::{
 
 /// The chat each thread belongs to.
 pub type Threads = HashMap<String, String>;
+
+/// Where the server keeps them, for every app.
+pub const SHARED: &str = "/api/plugins/icyteru-push/threads";
 
 /// What a thread said last, and the state of the chat it was read in.
 #[derive(Clone, Debug, PartialEq)]

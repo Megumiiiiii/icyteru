@@ -306,7 +306,8 @@ fn page(view: &View, chapter: usize, topic: &Topic) -> Vec<WikiLine> {
         WikiLine {
             entry: true,
             chat: entry.chat.as_str().into(),
-            title: entry.title.as_str().into(),
+            // A subject also holds the threads of its chat, which have names of their own.
+            title: chat.map_or(entry.title.as_str(), |chat| chat.title.as_str()).into(),
             time: rows::time_label(entry.at),
             text: words.into(),
             ..WikiLine::default()

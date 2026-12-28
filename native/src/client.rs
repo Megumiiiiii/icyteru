@@ -94,16 +94,19 @@ pub struct News {
 
 /// What happened since then, by the gateway's clock. Without a time it only
 /// finds out what the time is, so old news stays old.
-async fn news(conn: &Conn, since: Option<f64>, profiles: Vec<String>) -> Option<(f64, Vec<News>)> {
+///
+/// Also tells the revision of the threads, 0 from a server that has none.
+async fn news(conn: &Conn, since: Option<f64>, profiles: Vec<String>) -> Option<(f64, Vec<News>, u64)> {
     /// After a long time away the latest are enough.
     const MOST: usize = 3;
     let path = format!("/api/plugins/icyteru-push/events?since={}", since.unwrap_or(0.0));
     let body = conn.get_json(&path).await.ok()?;
+    let threads = body["threads"].as_u64().unwrap_or(0);
     let rows = rows_of(&body, &["events"]);
     let latest = rows.iter().filter_map(|row| row["at"].as_f64()).fold(since.unwrap_or(0.0), f64::max);
     let mut found: Vec<News> = Vec::new();
     if since.is_none() {
-        return Some((latest, found));
+        return Some((latest, found, threads));
     }
     for row in rows.iter().rev() {
         let session = string(row, "session_id");
@@ -138,7 +141,7 @@ async fn news(conn: &Conn, since: Option<f64>, profiles: Vec<String>) -> Option<
         found.push(news);
     }
     found.reverse();
-    Some((latest, found))
+    Some((latest, found, threads))
 }
 
 /// A workspace Hermes knows by name.
@@ -573,7 +576,11 @@ enum Input {
     Report(String, String, Report),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
-    News(u64, Option<(f64, Vec<News>)>),
+    News(u64, Option<(f64, Vec<News>, u64)>),
+    /// What the server knows of threads: who belongs where, and what to start.
+    Threads(u64, u64, Result<Value, String>),
+    /// A thread the agent asked for: its profile, the chat it belongs to, its id.
+    AskedThread(String, String, Option<String>),
     PollNews(u64),
     ProjectMade(u64, String, Result<Project, String>),
     JobStarted(String, Result<(), String>),
@@ -689,6 +696,9 @@ struct Client {
     next_place: Place,
     /// The gateway's time of the last news.
     news_since: Option<f64>,
+    /// The revision of the server's threads that was read last.
+    threads_seen: u64,
+    shares_threads: bool,
     /// The chat and agent to open once connected.
     visit: Option<(String, String)>,
     transcript: Transcript,
@@ -744,6 +754,8 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         effort_picks: 0,
         next_place: Place::default(),
         news_since: None,
+        threads_seen: u64::MAX,
+        shares_threads: false,
         visit: None,
         transcript: Transcript::default(),
         cursor: String::new(),
@@ -1385,6 +1397,8 @@ impl Client {
                 self.reset();
                 self.boot.clear();
                 self.news_since = None;
+                self.threads_seen = u64::MAX;
+                self.shares_threads = false;
                 self.lost_at = None;
                 self.view = View {
                     phase: Phase::Connecting,
@@ -1422,6 +1436,8 @@ impl Client {
                 self.creds = None;
                 self.boot.clear();
                 self.news_since = None;
+                self.threads_seen = u64::MAX;
+                self.shares_threads = false;
                 self.next_place = Place::default();
                 let (alerts, threads) = (std::mem::take(&mut self.view.alerts), self.view.threads.clone());
                 self.view = View { alerts, threads, ..View::default() };
@@ -1711,6 +1727,21 @@ impl Client {
         self.touch();
     }
 
+    /// What a new thread is created with, and whether it may name a model.
+    fn thread_params(&self, profile: &str) -> (Value, bool) {
+        let mut create = self.create_params();
+        // The project of the next new chat has no say here.
+        let fields = create.as_object_mut().unwrap();
+        fields.remove("cwd");
+        fields.remove("cwd_explicit");
+        create["profile"] = profile.into();
+        let model_too = self
+            .create_keys
+            .as_ref()
+            .is_some_and(|(_, keys)| ["model", "provider"].iter().all(|key| keys.iter().any(|k| k == key)));
+        (create, model_too)
+    }
+
     fn new_thread(&mut self, parent: String, title: String, task: String) {
         let Some(conn) = self.conn.clone() else {
             let chat = chat_key(&self.view.profile, &parent);
@@ -1718,20 +1749,47 @@ impl Client {
             return self.touch();
         };
         let profile = self.view.profile.clone();
-        let mut create = self.create_params();
-        // The project of the next new chat has no say here.
-        let fields = create.as_object_mut().unwrap();
-        fields.remove("cwd");
-        fields.remove("cwd_explicit");
-        let model_too = self
-            .create_keys
-            .as_ref()
-            .is_some_and(|(_, keys)| ["model", "provider"].iter().all(|key| keys.iter().any(|k| k == key)));
+        let (create, model_too) = self.thread_params(&profile);
         let origin = ops::SessionRef { id: parent.clone(), title: String::new(), profile: profile.clone() };
         self.spawn(async move {
             let made = threads::start(conn, create, model_too, origin, &title, &task).await;
             Input::ThreadMade(profile, parent, Some(task), made)
         });
+    }
+
+    /// Start a thread that the agent asked for, unless another app has it.
+    fn start_asked(&self, request: &Value) {
+        let Some(conn) = self.conn.clone() else { return };
+        let [id, profile, parent, title, task] =
+            ["id", "profile", "parent", "title", "task"].map(|key| string(request, key));
+        if id.is_empty() || parent.is_empty() || task.is_empty() {
+            return;
+        }
+        let (create, model_too) = self.thread_params(&profile);
+        self.spawn(async move {
+            if conn.post_json(&format!("{}/take", threads::SHARED), &json!({ "id": id })).await.is_err() {
+                return Input::AskedThread(profile, parent, None);
+            }
+            let origin =
+                ops::SessionRef { id: parent.clone(), title: String::new(), profile: profile.clone() };
+            let made = threads::start(conn.clone(), create, model_too, origin, &title, &task).await;
+            let (thread, error) = match made {
+                Ok((thread, _)) => (Some(thread), String::new()),
+                Err(error) => (None, error),
+            };
+            let told = json!({ "id": id, "thread": thread.as_deref().unwrap_or(""), "error": error });
+            let _ = conn.post_json(&format!("{}/finish", threads::SHARED), &told).await;
+            Input::AskedThread(profile, parent, thread)
+        });
+    }
+
+    /// Let the other apps and the wiki know where threads belong.
+    fn share_threads(&self, links: &Threads) {
+        let Some(conn) = self.conn.clone().filter(|_| self.shares_threads && !links.is_empty()) else {
+            return;
+        };
+        let body = json!({ "links": links });
+        tokio::spawn(async move { conn.post_json(&format!("{}/link", threads::SHARED), &body).await });
     }
 
     /// Bring the cards of the open chat up to date, and read new reports.
@@ -2921,12 +2979,42 @@ impl Client {
                 Err(error) => self.view.notice = format!("Could not load the schedules: {error}"),
                 _ => {}
             },
+            Input::Threads(epoch, revision, answer) => {
+                if epoch != self.conn_epoch {
+                    return;
+                }
+                // Not marked as seen after a failure, so the next look tries again.
+                let Ok(shared) = answer else { return };
+                self.threads_seen = revision;
+                let links: Threads = serde_json::from_value(shared["links"].clone()).unwrap_or_default();
+                let missing: Threads = self
+                    .view
+                    .threads
+                    .iter()
+                    .filter(|(id, _)| !links.contains_key(*id))
+                    .map(|(id, parent)| (id.clone(), parent.clone()))
+                    .collect();
+                self.share_threads(&missing);
+                Arc::make_mut(&mut self.view.threads).extend(links);
+                self.look_at_threads();
+                for request in rows_of(&shared, &["requests"]) {
+                    self.start_asked(request);
+                }
+            }
+            Input::AskedThread(profile, parent, made) => {
+                let Some(id) = made else { return };
+                Arc::make_mut(&mut self.view.threads).insert(id, parent);
+                if profile == self.view.profile {
+                    self.refresh_sessions();
+                }
+            }
             Input::ThreadMade(profile, parent, task, made) => {
                 self.view.notice.clear();
                 match made {
                     Ok((id, note)) => {
                         let threads = Arc::make_mut(&mut self.view.threads);
-                        threads.insert(id.clone(), parent);
+                        threads.insert(id.clone(), parent.clone());
+                        self.share_threads(&[(id.clone(), parent)].into());
                         self.view.notice = note;
                         if profile == self.view.profile {
                             self.refresh_sessions();
@@ -3208,8 +3296,16 @@ impl Client {
                     sleep(Duration::from_secs(4)).await;
                     Input::PollNews(epoch)
                 });
-                let Some((latest, found)) = result else { return };
+                let Some((latest, found, revision)) = result else { return };
                 self.news_since = Some(latest);
+                self.shares_threads = revision > 0 || self.shares_threads;
+                if revision != self.threads_seen
+                    && let Some(conn) = self.conn.clone()
+                {
+                    self.spawn(async move {
+                        Input::Threads(epoch, revision, conn.get_json(threads::SHARED).await)
+                    });
+                }
                 if found.is_empty() {
                     return;
                 }
