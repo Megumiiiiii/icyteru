@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::State,
     client::{self, Command, QueueState, View},
-    listing, media,
+    groups, listing, media,
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
     rows, sessions,
     transcript::Role,
@@ -122,9 +122,13 @@ fn receive_files(window: &AppWindow, state: &Shared) {
         let Some(window) = weak.upgrade() else { return };
         if !files.is_empty() {
             let mut state = state.borrow_mut();
-            state.composer.files.extend(files);
-            paint_files(&window, &state.composer.files);
-            window.invoke_focus_composer();
+            if window.get_page() == "groups" {
+                groups::add_files(&window, &mut state, files);
+            } else {
+                state.composer.files.extend(files);
+                paint_files(&window, &state.composer.files);
+                window.invoke_focus_composer();
+            }
         }
         if let Some(error) = error {
             window.set_notice(error.into());
@@ -188,6 +192,10 @@ fn paste(window: &AppWindow, state: &Shared) -> bool {
         bytes: Arc::new(bytes.into_inner()),
     };
     let mut state = state.borrow_mut();
+    if window.get_page() == "groups" {
+        groups::add_files(window, &mut state, vec![ops::compress_image(file)]);
+        return true;
+    }
     state.composer.files.push(ops::compress_image(file));
     paint_files(window, &state.composer.files);
     true

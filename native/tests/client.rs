@@ -832,14 +832,14 @@ async fn a_group_is_made_talked_to_and_disbanded() {
     assert_eq!(view.groups.room.id, view.groups.list[0].id);
     assert_eq!(view.groups.list[0].members[1].profile, "rin");
 
-    app.send(Command::SendGroup("halo".into()));
+    app.send(Command::SendGroup { text: "halo".into(), files: vec![], thread: None });
     app.until("they work", |v| v.groups.room.working && !v.groups.room.sending).await;
     let view =
         app.until("both answered", |v| !v.groups.room.working && v.groups.room.events.len() == 3).await;
     let said: Vec<_> = view.groups.room.events.iter().map(|e| e.said.clone()).collect();
     assert_eq!(said, [Said::Me, Said::Agent("default".into()), Said::Agent("rin".into())]);
 
-    app.send(Command::SendGroup("lagi".into()));
+    app.send(Command::SendGroup { text: "lagi".into(), files: vec![], thread: None });
     app.until("they work again", |v| v.groups.room.working).await;
     app.send(Command::StopGroup);
     app.until("stopped", |v| {
@@ -859,4 +859,69 @@ async fn a_group_is_made_talked_to_and_disbanded() {
     app.until("read again", |v| v.groups.room.events.len() == count).await;
     app.send(Command::DisbandGroup(id));
     app.until("gone", |v| v.groups.list.is_empty() && v.groups.room.id.is_empty() && !v.groups.loading).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_asks_goes_on_and_is_changed() {
+    use icyteru_native::{groups, ops::Attachment};
+    use serde_json::json;
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::ShowGroups(true));
+    let members = vec!["default".to_string(), "rin".to_string()];
+    app.send(Command::MakeGroup { name: "Rapat".into(), members });
+    app.until("the new room", |v| v.groups.list.len() == 1 && v.groups.room.about.is_some()).await;
+    let say = |text: &str| Command::SendGroup { text: text.into(), files: vec![], thread: None };
+
+    app.send(say("minta izin"));
+    let view = app.until("a question", |v| !v.groups.room.actions.is_empty()).await;
+    let action = &view.groups.room.actions[0];
+    assert_eq!((action.member.as_str(), action.can_allow), ("rin", true));
+    assert_eq!((view.groups.room.round, view.groups.room.max_rounds), (1, 3));
+    app.send(Command::ChangeGroup(vec![action.call("once").unwrap()]));
+    app.until("the round is over", |v| {
+        let room = &v.groups.room;
+        room.actions.is_empty() && !room.working && !room.changing && room.events.len() == 3
+    })
+    .await;
+
+    app.send(say("sampai batas"));
+    let view = app.until("the limit", |v| v.groups.room.paused().is_some()).await;
+    let talk = view.groups.room.paused().unwrap().to_string();
+    app.send(Command::ChangeGroup(vec![("groups.continue", json!({ "discussion_event_id": talk }))]));
+    app.until("it went on", |v| v.groups.room.working && v.groups.room.paused().is_none()).await;
+    app.until("over again", |v| !v.groups.room.working).await;
+
+    // A file goes along and comes back whole.
+    let file = Attachment { name: "a.txt".into(), mime: "text/plain".into(), bytes: b"isi".to_vec().into() };
+    app.send(Command::SendGroup { text: String::new(), files: vec![file], thread: Some(talk.clone()) });
+    let view = app.until("the file", |v| v.groups.room.events.iter().any(|e| !e.files.is_empty())).await;
+    let event = view.groups.room.events.iter().find(|e| !e.files.is_empty()).unwrap();
+    assert_eq!((event.thread.as_str(), event.files[0].name.as_str()), (talk.as_str(), "a.txt"));
+    let target = std::env::temp_dir().join(format!("group-{}.txt", std::process::id()));
+    let (event, file) = (event.id.clone(), event.files[0].id.clone());
+    app.send(Command::SaveGroupFile { event, file, target: target.clone() });
+    app.until("saved", |v| v.notice.contains("Saved to")).await;
+    assert_eq!(std::fs::read(&target).unwrap(), b"isi");
+    let _ = std::fs::remove_file(target);
+
+    let view = app.until("quiet", |v| !v.groups.room.working && v.groups.room.sent == 3).await;
+    let room = &view.groups.room;
+    let more = groups::reseat(&room.seats, &["default".into(), "rin".into(), "simpan".into()]);
+    app.send(Command::ChangeGroup(vec![
+        (
+            "groups.members.update",
+            json!({ "event_id": "m", "expected_revision": room.revision, "members": more }),
+        ),
+        ("groups.rename", json!({ "event_id": "n", "name": "Baru" })),
+    ]));
+    app.until("changed", |v| v.groups.list[0].name == "Baru" && v.groups.list[0].members.len() == 3).await;
+
+    // A refusal is told and stays to be read.
+    let stale = json!({ "event_id": "o", "expected_revision": 1, "members": more });
+    app.send(Command::ChangeGroup(vec![("groups.members.update", stale)]));
+    app.until("refused", |v| !v.groups.room.failed.is_empty() && !v.groups.room.changing).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert!(!app.views.borrow().groups.room.failed.is_empty());
 }

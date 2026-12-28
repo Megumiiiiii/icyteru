@@ -475,7 +475,20 @@ pub enum Command {
     /// Load the group chats, or drop them.
     ShowGroups(bool),
     OpenGroup(String),
-    SendGroup(String),
+    SendGroup {
+        text: String,
+        files: Vec<crate::ops::Attachment>,
+        /// The conversation to answer in; a new one without.
+        thread: Option<String>,
+    },
+    /// Any other change to the open room; its id and the agent are added here.
+    /// Several are made one after the other, up to the first that fails.
+    ChangeGroup(Vec<(&'static str, Value)>),
+    SaveGroupFile {
+        event: String,
+        file: String,
+        target: std::path::PathBuf,
+    },
     StopGroup,
     MakeGroup {
         name: String,
@@ -596,6 +609,8 @@ enum Input {
     Room(String, Result<groups::News, String>, bool),
     PollRoom(String),
     GroupSent(String, Result<(), String>),
+    GroupChanged(String, Result<(), String>),
+    GroupFile(String),
     GroupMade(String, Result<String, String>),
     GroupGone(String, Result<(), String>),
     /// The chat it belongs to, the task to give back if it failed, and the new
@@ -1532,18 +1547,32 @@ impl Client {
                     self.load_room(true);
                 }
             }
-            Command::SendGroup(text) => {
+            Command::SendGroup { text, files, thread } => {
                 let room = self.view.groups.room.id.clone();
                 let Some(conn) = self.conn.clone() else { return self.offline() };
                 if room.is_empty() || self.view.groups.room.sending {
                     return;
                 }
                 let state = &mut Arc::make_mut(&mut self.view.groups).room;
-                (state.sending, state.error) = (true, String::new());
+                (state.sending, state.failed) = (true, String::new());
                 let profile = self.view.profile.clone();
                 self.spawn(async move {
                     let event = uuid::Uuid::new_v4().to_string();
-                    let payload = json!({ "text": text, "thread_id": event });
+                    let mut kept = Vec::new();
+                    for file in &files {
+                        match groups::upload(&conn, &profile, &room, file).await {
+                            Ok(file) => kept.push(file),
+                            Err(error) => {
+                                let error = format!("Could not send {}: {error}", file.name);
+                                return Input::GroupSent(room, Err(error));
+                            }
+                        }
+                    }
+                    let thread = thread.unwrap_or_else(|| event.clone());
+                    let mut payload = json!({ "text": text, "thread_id": thread });
+                    if !kept.is_empty() {
+                        payload["attachments"] = kept.into();
+                    }
                     let params =
                         json!({ "room_id": room, "event_id": event, "payload": payload, "profile": profile });
                     Input::GroupSent(room, conn.rpc("groups.send", params).await.map(drop))
@@ -1555,7 +1584,34 @@ impl Client {
                 self.spawn(async move {
                     let cancel = uuid::Uuid::new_v4().to_string();
                     let params = json!({ "room_id": room, "cancel_id": cancel, "profile": profile });
-                    Input::GroupSent(room, conn.rpc("groups.stop", params).await.map(drop))
+                    Input::GroupChanged(room, conn.rpc("groups.stop", params).await.map(drop))
+                });
+            }
+            Command::ChangeGroup(changes) => {
+                let (room, profile) = (self.view.groups.room.id.clone(), self.view.profile.clone());
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                if room.is_empty() || changes.is_empty() {
+                    return;
+                }
+                let state = &mut Arc::make_mut(&mut self.view.groups).room;
+                (state.changing, state.failed) = (true, String::new());
+                self.spawn(async move {
+                    for (method, mut params) in changes {
+                        (params["room_id"], params["profile"]) = (json!(room), json!(profile));
+                        if let Err(error) = conn.rpc(method, params).await {
+                            return Input::GroupChanged(room, Err(error));
+                        }
+                    }
+                    Input::GroupChanged(room, Ok(()))
+                });
+            }
+            Command::SaveGroupFile { event, file, target } => {
+                let (room, profile) = (self.view.groups.room.id.clone(), self.view.profile.clone());
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                self.spawn(async move {
+                    let bytes = groups::download(&conn, &profile, &room, &event, &file).await;
+                    let saved = bytes.and_then(|b| std::fs::write(&target, b).map_err(|e| e.to_string()));
+                    Input::GroupFile(crate::media::saved_note(&target, saved))
                 });
             }
             Command::MakeGroup { name, members } => {
@@ -3234,10 +3290,25 @@ impl Client {
                 let room = &mut Arc::make_mut(&mut self.view.groups).room;
                 room.sending = false;
                 match sent {
-                    Ok(()) => self.load_room(false),
-                    Err(error) => room.error = error,
+                    Ok(()) => {
+                        room.sent += 1;
+                        self.load_room(false);
+                    }
+                    Err(error) => room.failed = error,
                 }
             }
+            Input::GroupChanged(id, done) => {
+                if self.view.groups.room.id != id {
+                    return;
+                }
+                let room = &mut Arc::make_mut(&mut self.view.groups).room;
+                room.changing = false;
+                room.failed = done.err().unwrap_or_default();
+                // Also after a refusal: what was decided may be gone. The name or members may be new.
+                self.load_room(false);
+                self.load_groups();
+            }
+            Input::GroupFile(note) => self.view.notice = note,
             Input::GroupMade(profile, made) => {
                 if !self.view.groups.open || profile != self.view.profile {
                     return;
@@ -3261,7 +3332,7 @@ impl Client {
                             groups.room = Room::default();
                         }
                     }
-                    Err(error) => groups.room.error = error,
+                    Err(error) => groups.room.failed = error,
                 }
             }
             Input::Usage(epoch, body, messages) => {

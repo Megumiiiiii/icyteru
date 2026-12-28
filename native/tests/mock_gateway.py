@@ -209,59 +209,142 @@ prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runt
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
 subagent.list image.attach_bytes file.attach session.context_breakdown
 groups.list groups.capabilities groups.state groups.log groups.create groups.send groups.stop groups.disband
+groups.rename groups.members.update groups.context groups.continue groups.approve groups.retry groups.discard groups.attachment.upload groups.attachment.download
 """.split())
 
 ROOMS = {}
+GROUP_FIELDS = {
+    "groups.capabilities": set(),
+    "groups.list": {"limit", "offset"},
+    "groups.state": {"room_id"},
+    "groups.log": {"room_id", "since_seq", "limit"},
+    "groups.create": {"room_id", "name", "members"},
+    "groups.rename": {"room_id", "event_id", "name"},
+    "groups.members.update": {"room_id", "event_id", "expected_revision", "members"},
+    "groups.context": {"room_id", "event_id", "purpose", "notes", "routing", "lead_member_id"},
+    "groups.disband": {"room_id", "cancel_id"},
+    "groups.send": {"room_id", "event_id", "payload"},
+    "groups.attachment.upload": {"room_id", "upload_id", "kind", "name", "mime", "data_base64"},
+    "groups.attachment.download": {"room_id", "event_id", "attachment_id"},
+    "groups.stop": {"room_id", "cancel_id"},
+    "groups.continue": {"room_id", "discussion_event_id"},
+    "groups.retry": {"room_id", "member_id", "task_id", "execution_generation"},
+    "groups.discard": {"room_id", "member_id", "task_id", "execution_generation"},
+    "groups.approve": {"room_id", "member_id", "task_id", "execution_generation", "request_id", "choice"},
+}
 
 
-def said(room, kind, actor, payload):
+def said(room, kind, actor, payload, event=None):
     log = ROOMS[room]["log"]
-    log.append({"event_id": f"{room}-{len(log) + 1}", "seq": len(log) + 1, "kind": kind, "actor": actor, "payload": payload, "created_at": time.time()})
+    log.append({"event_id": event or f"{room}-{len(log) + 1}", "seq": len(log) + 1, "kind": kind, "actor": actor, "payload": payload, "created_at": time.time()})
     ROOMS[room]["updated_at"] = time.time()
 
 
-async def discuss(room, text):
-    """Every member answers after the other, the way the real rooms do."""
-    ROOMS[room]["working"] = True
-    for member in list(ROOMS[room]["members"]):
+async def discuss(room, text, thread, talk):
+    """Every member answers after the other, the way the real rooms do.
+
+    "izin" asks for approval, "gagal" fails a turn and "batas" runs into the limit."""
+    here = ROOMS[room]
+    here["working"] = True
+    gateway = {"kind": "gateway", "id": "g"}
+    for member in list(here["members"]):
+        name = member["member_id"]
+        row = {"member_id": name, "status": "running", "round_index": 0, "thread_id": thread, "tool": "mcp__terminal"}
+        here["activity"] = [row]
         await asyncio.sleep(1.2)
-        if room not in ROOMS or not ROOMS[room]["working"]:
+        action = {"member_id": name, "task_id": f"task-{name}", "execution_generation": 1}
+        if "izin" in text and name != "default":
+            ask = {"request_id": "ask-1", "command": "rm -rf build", "description": "Deletes the build folder", "choices": ["once", "deny"]}
+            here["pending"] = [{**action, "kind": "approval", "request_id": "ask-1", "approval": ask}]
+            while room in ROOMS and here["pending"] and here["working"]:
+                await asyncio.sleep(0.1)
+        if room not in ROOMS or not here["working"]:
             return
-        actor = {"kind": "member", "id": member["member_id"]}
-        said(room, "message.member", actor, {"text": f"**{member['profile']}** di sini.\n\n- soal `{text}`\n- siap", "thread_id": "t"})
-    said(room, "room.activity", {"kind": "gateway", "id": "g"}, {"status": "settled"})
-    ROOMS[room]["working"] = False
+        if "gagal" in text and name != "default":
+            here["pending"] = [{**action, "kind": "retry"}]
+            said(room, "turn.failed", gateway, {"member_id": name, "reason_code": "rate_limited", "error": "x"})
+            continue
+        actor = {"kind": "member", "id": name}
+        said(room, "message.member", actor, {"text": f"**{member['profile']}** di sini.\n\n- soal `{text}`\n- siap", "thread_id": thread})
+    status = {"status": "bounded" if "batas" in text else "settled", "reason_code": "max_messages", "thread_id": thread, "discussion_event_id": talk}
+    said(room, "room.activity", gateway, status)
+    here["working"], here["activity"] = False, []
 
 
 def group_call(method, params):
-    assert set(params) <= {"profile", "limit", "offset", "room_id", "since_seq", "name", "members", "event_id", "payload", "cancel_id"}, params
+    assert set(params) - {"profile"} <= GROUP_FIELDS[method], (method, params)
     if method == "groups.capabilities":
         return {"driver": True, "seatable_profiles": ["default", "rin", "simpan"]}
     if method == "groups.list":
-        return {"rooms": [{"room_id": key, **{k: v for k, v in room.items() if k not in ("log", "working")}} for key, room in ROOMS.items()], "next_offset": None}
+        shown = ("name", "members", "updated_at", "disbanded_at", "revision")
+        return {"rooms": [{"room_id": key, **{k: room[k] for k in shown}} for key, room in ROOMS.items()], "next_offset": None}
     key = params["room_id"]
     if method == "groups.create":
         assert all(m["target"] == {"kind": "local", "profile": m["profile"]} for m in params["members"]) and len(params["members"]) >= 2
-        ROOMS[key] = {"name": params["name"], "members": params["members"], "updated_at": time.time(), "disbanded_at": None, "log": [], "working": False}
+        about = {"purpose": "", "notes": "", "routing": "everyone", "lead_member_id": ""}
+        ROOMS[key] = {"name": params["name"], "members": params["members"], "updated_at": time.time(), "disbanded_at": None, "revision": 1,
+                      "log": [], "working": False, "activity": [], "pending": [], "files": {}, "about": about}
         said(key, "room.created", {"kind": "gateway", "id": "g"}, {})
         return {"room": {"room_id": key}}
     room = ROOMS[key]
+    gateway = {"kind": "gateway", "id": "g"}
     if method == "groups.log":
         fresh = [e for e in room["log"] if e["seq"] > params["since_seq"]]
         # Short pages, so that reading on is tried as well.
         page = fresh[:3]
         return {"events": page, "cursor": page[-1]["seq"] if page else params["since_seq"], "has_more": len(fresh) > 3}
     if method == "groups.state":
-        return {"room": {"room_id": key, "name": room["name"], "members": room["members"]}, "driver_status": {"running": True, "working": room["working"], "last_error": None}}
+        driver = {"running": True, "working": room["working"], "last_error": None, "member_activity": room["activity"], "pending_actions": room["pending"],
+                  "max_rounds": 3, "max_continues": 5, "routing_modes": ["everyone", "lead", "auto"]}
+        return {"room": {"room_id": key, "name": room["name"], "members": room["members"], "revision": room["revision"]}, "context": room["about"], "driver_status": driver}
     if method == "groups.send":
-        assert params["payload"]["thread_id"] == params["event_id"]
-        said(key, "message.user", {"kind": "user", "id": "u"}, params["payload"])
-        asyncio.get_running_loop().create_task(discuss(key, params["payload"]["text"]))
+        payload = params["payload"]
+        assert set(payload) <= {"text", "thread_id", "attachments"} and (payload["text"] or payload.get("attachments")), payload
+        for file in payload.get("attachments", []):
+            assert set(file) == {"attachment_id", "kind", "name", "mime", "size"} and file["attachment_id"] in room["files"], file
+        said(key, "message.user", {"kind": "user", "id": "desktop"}, payload, params["event_id"])
+        asyncio.get_running_loop().create_task(discuss(key, payload["text"], payload["thread_id"], params["event_id"]))
         return {"accepted": True}
     if method == "groups.stop":
-        room["working"] = False
-        said(key, "room.stop_requested", {"kind": "gateway", "id": "g"}, {"cancel_id": params["cancel_id"]})
+        room["working"], room["activity"], room["pending"] = False, [], []
+        said(key, "room.stop_requested", gateway, {"cancel_id": params["cancel_id"]})
         return {"cancelled": 1}
+    if method in ("groups.approve", "groups.retry", "groups.discard"):
+        kind = {"groups.approve": "approval", "groups.retry": "retry", "groups.discard": "discard"}[method]
+        waiting = [a for a in room["pending"] if a["kind"] == kind and all(a[k] == params[k] for k in ("member_id", "task_id", "execution_generation"))]
+        assert waiting, params
+        if kind == "approval":
+            assert params["request_id"] == waiting[0]["request_id"] and params["choice"] in ("once", "deny")
+        room["pending"] = []
+        return {"ok": True}
+    if method == "groups.continue":
+        talk = params["discussion_event_id"]
+        assert any(e["event_id"] == talk and e["kind"] == "message.user" for e in room["log"]), talk
+        said(key, "room.continued", gateway, {"discussion_event_id": talk, "thread_id": talk, "grant": 1})
+        asyncio.get_running_loop().create_task(discuss(key, "lanjut", talk, talk))
+        return {"continued": True}
+    if method == "groups.members.update":
+        assert params["expected_revision"] == room["revision"] and 2 <= len(params["members"]) <= 6
+        room["members"] = params["members"]
+        room["revision"] += 1
+        said(key, "room.members_changed", gateway, {})
+        return {"ok": True}
+    if method == "groups.rename":
+        room["name"] = params["name"]
+        room["revision"] += 1
+        said(key, "room.renamed", gateway, {})
+        return {"room": {"room_id": key}}
+    if method == "groups.context":
+        assert params["routing"] != "lead" or any(m["member_id"] == params["lead_member_id"] for m in room["members"])
+        room["about"] = {k: params[k] for k in ("purpose", "notes", "routing", "lead_member_id")}
+        return {"ok": True}
+    if method == "groups.attachment.upload":
+        kept = {"attachment_id": f"f{len(room['files']) + 1}", "kind": params["kind"], "name": params["name"], "mime": params["mime"], "size": 1}
+        room["files"][kept["attachment_id"]] = params["data_base64"]
+        return {**kept, "room_id": key, "state": "staged"}
+    if method == "groups.attachment.download":
+        assert any(e["event_id"] == params["event_id"] for e in room["log"])
+        return {"name": "x", "mime": "text/plain", "data_base64": room["files"][params["attachment_id"]]}
     del ROOMS[key]
     return {"ok": True}
 

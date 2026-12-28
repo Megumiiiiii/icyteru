@@ -36,6 +36,7 @@ pub type Shared = Rc<RefCell<State>>;
 pub struct State {
     pub settings: Settings,
     pub composer: Composer,
+    pub group: groups::Writing,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -92,6 +93,7 @@ pub fn run() -> Result<(), String> {
     let state = Rc::new(RefCell::new(State {
         settings,
         composer: Composer::default(),
+        group: groups::Writing::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -637,7 +639,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         inbox::paint(window, &mut state);
     }
     wiki::update(window, &mut state, &previous.wiki);
-    groups::update(window, &state, &previous.groups);
+    groups::update(window, &mut state, &previous.groups);
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

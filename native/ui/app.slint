@@ -63,9 +63,12 @@ export struct WikiLine { entry: bool, chat: string, title: string, time: string,
 export struct GroupItem { id: string, name: string, detail: string }
 
 // A row of a group chat: who speaks, a notice, or a part of what was said.
-export struct GroupLine { name: string, initial: string, picture: image, has-picture: bool, time: string, notice: string, row: Row }
+export struct GroupLine { name: string, initial: string, picture: image, has-picture: bool, time: string, notice: string, row: Row, event: string, file: string, file-name: string, own: bool }
 
-export struct GroupMember { profile: string, label: string, initial: string, picture: image, has-picture: bool, chosen: bool }
+// A decision an agent of a group waits for.
+export struct GroupAction { kind: string, title: string, detail: string, can-allow: bool, can-deny: bool }
+
+export struct GroupMember { profile: string, label: string, initial: string, picture: image, has-picture: bool, chosen: bool, note: string }
 
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
 
@@ -336,6 +339,8 @@ global Sign {
     out property <string> open: "M6 9 L12 15 L18 9";
     out property <string> closed: "M9 6 L15 12 L9 18";
     out property <string> raise: "M6 15 L12 9 L18 15";
+    out property <string> down: "M12 4 V15.5 M6.5 10.5 L12 16 L17.5 10.5 M5 20 H19";
+    out property <string> cross: "M6 6 L18 18 M18 6 L6 18";
     out property <string> pin: "M15.4 2.5 L20.8 7.0 L19.5 8.5 L18.1 8.3 L15.2 11.8 L15.8 16.8 L14.7 18.2 L5.5 10.4 L6.6 9.1 L11.7 8.8 L14.6 5.3 L14.1 4.0 Z M10.1 14.3 L5.6 19.7";
 }
 
@@ -2252,9 +2257,57 @@ component SeatRow inherits Rectangle {
         spacing: 10px;
         VerticalLayout { alignment: center; Avatar { width: 26px; picture: root.seat.picture; has-picture: root.seat.has-picture; initial: root.seat.initial; } }
         Text { horizontal-stretch: 1; min-width: 0px; text: root.seat.label; color: Theme.ink; font-size: 13.5px; overflow: elide; vertical-alignment: center; }
-        if root.seat.chosen: VerticalLayout { alignment: center; Drawn { commands: Sign.check; stroke: Theme.accent; stroke-width: 1.8px; } }
+        if root.seat.note != "": Text { text: root.seat.note; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+        if root.seat.note == "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: 1.4px;
+                border-color: root.seat.chosen ? Theme.accent : Theme.muted.with-alpha(0.6);
+                background: root.seat.chosen ? Theme.accent : transparent;
+                if root.seat.chosen: Drawn { width: 11px; height: 11px; commands: Sign.check; stroke: Theme.accent-ink; stroke-width: 2px; }
+            }
+        }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A field for more than one line.
+component Area inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    height: 92px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    background: Theme.bg.with-alpha(0.35);
+    if root.text == "": Text { x: 11px; y: 8px; width: parent.width - 22px; text: root.placeholder; color: Theme.muted; font-size: 13.5px; wrap: word-wrap; }
+    view := Flickable {
+        x: 11px;
+        y: 8px;
+        width: parent.width - 22px;
+        height: parent.height - 16px;
+        content-width: self.width;
+        content-height: input.height;
+        input := TextInput {
+            width: view.width;
+            height: max(view.height, self.preferred-height);
+            text <=> root.text;
+            single-line: false;
+            wrap: word-wrap;
+            color: Theme.ink;
+            font-size: 13.5px;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.accent-ink;
+            accessible-label: root.placeholder;
+            cursor-position-changed(at) => {
+                if at.y + view.content-y < 0px { view.content-y = -at.y; }
+                else if at.y + 20px + view.content-y > view.height { view.content-y = view.height - at.y - 20px; }
+            }
+        }
+    }
 }
 
 component SignIn inherits Rectangle {
@@ -2428,8 +2481,41 @@ export component AppWindow inherits Window {
     callback send-group(string);
     callback stop-group;
     callback disband-group(string);
-    callback choose-seat(int);
-    callback make-group(string);
+    // The form changes the open group instead of making one.
+    in-out property <bool> group-manage;
+    in property <string> group-status;
+    in property <bool> group-paused;
+    in property <bool> group-changing;
+    in property <bool> group-can-edit;
+    in property <[GroupAction]> group-actions;
+    in property <[string]> group-files;
+    in-out property <string> group-reply;
+    in property <[GroupItem]> group-mentions;
+    in property <bool> group-search;
+    in property <[GroupItem]> group-leads;
+    in property <bool> group-has-about;
+    in property <bool> group-auto;
+    in-out property <string> group-purpose;
+    in-out property <string> group-notes;
+    // "everyone", "lead", "auto", or empty where Hermes has no choice.
+    in-out property <string> group-routing;
+    // The agent that leads.
+    in-out property <string> group-lead;
+    callback choose-seat(string);
+    callback search-seats(string);
+    callback group-form(bool);
+    callback make-group;
+    callback save-group;
+    callback act-group(int, string);
+    callback continue-group;
+    callback reply-group(string);
+    callback save-group-file(string, string, string);
+    callback remove-group-file(int);
+    callback group-typed(string);
+    callback pick-mention(string);
+    // Counts up to put the cursor at the end of the message.
+    in-out property <int> group-cursor;
+    public function group-type() { root.group-cursor += 1; }
     // Counts up when something was said, for the list to follow.
     in-out property <int> group-news;
     public function group-end() { root.group-news += 1; }
@@ -2896,7 +2982,7 @@ export component AppWindow inherits Window {
                         label: "Groups";
                         current: root.page == "groups";
                         commands: "M4.5 5 H14 A2 2 0 0 1 16 7 V11.5 A2 2 0 0 1 14 13.5 H9 L5.5 16.5 V13.5 H4.5 A2 2 0 0 1 2.5 11.5 V7 A2 2 0 0 1 4.5 5 Z M19 9.5 H19.5 A2 2 0 0 1 21.5 11.5 V15.5 A2 2 0 0 1 19.5 17.5 H18.7 V20.5 L15.2 17.5 H11.5 A2 2 0 0 1 9.6 16.2";
-                        clicked => { root.group-new = false; root.page = root.page == "groups" ? "" : "groups"; }
+                        clicked => { root.group-new = false; root.group-manage = false; root.page = root.page == "groups" ? "" : "groups"; }
                     }
                 }
                 HorizontalLayout {
@@ -4549,6 +4635,17 @@ export component AppWindow inherits Window {
 
     if root.groups-open: Rectangle {
         property <bool> confirm;
+        property <bool> form: root.group-new || root.group-manage;
+        function open-form(manage: bool) {
+            confirm = false;
+            seat-filter = "";
+            root.group-form(manage);
+            root.group-new = !manage;
+            root.group-manage = manage;
+        }
+        property <string> seat-filter;
+        property <length> list-width: clamp((root.width - root.sidebar-width) * 0.3, 170px, 250px);
+        property <length> room-width: root.width - root.sidebar-width - list-width - 1px;
         x: root.sidebar-width;
         width: root.width - root.sidebar-width;
         background: Theme.panel;
@@ -4556,10 +4653,12 @@ export component AppWindow inherits Window {
         FocusScope {
             init => { self.focus(); }
             key-pressed(event) => {
-                if event.text == Key.Escape { root.page = ""; return accept; }
+                if event.text == Key.Escape {
+                    if form { root.group-new = false; root.group-manage = false; } else { root.page = ""; }
+                    return accept;
+                }
                 return reject;
             }
-        }
         VerticalLayout {
             HorizontalLayout {
                 padding: 12px;
@@ -4567,26 +4666,18 @@ export component AppWindow inherits Window {
                 padding-right: 20px;
                 spacing: 12px;
                 Text { text: "Groups"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
-                Text { horizontal-stretch: 1; min-width: 0px; text: root.group-new ? "New group" : root.group-name; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                if root.group-id != "" && !root.group-new: Chip {
-                    text: confirm ? "Really disband?" : "Disband";
-                    quiet: !confirm;
-                    height: 28px;
-                    clicked => {
-                        if confirm { root.disband-group(root.group-id); }
-                        confirm = !confirm;
-                    }
-                }
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.group-new ? "New group" : root.group-manage ? "Group settings" : root.group-name; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                if root.group-id != "" && !form: Chip { text: "Group settings"; quiet: true; height: 28px; clicked => { open-form(true); } }
                 Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
             }
             Rectangle { height: 1px; background: Theme.line; }
             HorizontalLayout {
                 vertical-stretch: 1;
                 VerticalLayout {
-                    width: clamp((root.width - root.sidebar-width) * 0.3, 170px, 250px);
+                    width: list-width;
                     padding: 10px;
                     spacing: 8px;
-                    Chip { text: "New group"; clicked => { confirm = false; root.group-title = ""; root.group-new = true; } }
+                    Chip { text: "New group"; clicked => { open-form(false); } }
                     Rectangle {
                         vertical-stretch: 1;
                         ListView {
@@ -4595,7 +4686,7 @@ export component AppWindow inherits Window {
                             for item in root.groups: GroupRow {
                                 item: item;
                                 current: item.id == root.group-id && !root.group-new;
-                                clicked => { confirm = false; root.group-new = false; root.open-group(item.id); }
+                                clicked => { root.group-new = false; root.group-manage = false; root.open-group(item.id); }
                             }
                         }
                         if root.groups-note != "" && (root.groups.length == 0 || !root.group-new): Text {
@@ -4610,19 +4701,32 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { width: 1px; background: Theme.line; }
-                if root.group-new: VerticalLayout {
+                if form: Rectangle {
+                    property <length> column: min(420px, room-width - 36px);
                     horizontal-stretch: 1;
-                    alignment: center;
-                    HorizontalLayout {
-                        alignment: center;
-                        VerticalLayout {
-                            width: min(400px, root.width - root.sidebar-width - 290px);
+                    form-view := Flickable {
+                        width: 100%;
+                        height: parent.height - 56px;
+                        content-width: self.width;
+                        content-height: max(self.height, form-box.preferred-height);
+                        form-box := VerticalLayout {
+                            x: (form-view.width - self.width) / 2;
+                            y: 0px;
+                            width: column;
+                            height: self.preferred-height;
+                            padding-top: 20px;
+                            padding-bottom: 12px;
+                            alignment: start;
                             spacing: 10px;
-                            Text { text: "New group"; color: Theme.ink; font-size: 15px; font-weight: 600; }
-                            Text { text: "Pick 2 to 6 agents. They all answer in the same room."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                            Field { init => { self.focus(); } placeholder: "Group name"; text <=> root.group-title; escape-clears: false; accepted => { root.make-group(root.group-title); } }
+                            if root.group-new: Text { text: "Pick 2 to 6 agents. They all answer in the same room."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            Field { init => { self.focus(); } placeholder: "Group name (optional)"; text <=> root.group-title; escape-clears: false; accepted => { if root.group-new && root.group-chosen >= 2 { root.make-group(); } } }
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "Agents"; color: Theme.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                Text { text: root.group-chosen + " picked, up to 6"; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                            }
+                            if root.group-search: Field { placeholder: "Search agents"; text <=> seat-filter; edited => { root.search-seats(self.text); } }
                             Rectangle {
-                                height: min(280px, max(44px, root.group-seats.length * 46px));
+                                height: min(root.group-new ? 280px : 190px, max(44px, root.group-seats.length * 46px));
                                 Flickable {
                                     content-width: self.width;
                                     content-height: root.group-seats.length * 46px;
@@ -4630,23 +4734,77 @@ export component AppWindow inherits Window {
                                         y: index * 46px;
                                         width: parent.width;
                                         seat: seat;
-                                        enabled: root.group-chosen < 6;
-                                        clicked => { root.choose-seat(index); }
+                                        enabled: root.group-chosen < 6 && seat.note == "" && (root.group-new || root.group-can-edit);
+                                        clicked => { if seat.chosen || self.enabled { root.choose-seat(seat.profile); } }
                                     }
                                 }
+                                if root.group-seats.length == 0: Text { text: "No agent has that name"; color: Theme.muted; font-size: 13px; }
                             }
-                            if root.group-seats.length < 2: Text { text: "A group needs at least two agents on this Hermes."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                            if root.groups-note != "" && root.groups.length > 0: Text { text: root.groups-note; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
-                            HorizontalLayout {
+                            if root.group-manage && root.group-has-about && root.group-routing != "": VerticalLayout {
                                 spacing: 8px;
-                                Text { horizontal-stretch: 1; text: root.group-chosen + " of 6"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                                Chip { text: "Cancel"; quiet: true; clicked => { root.group-new = false; } }
-                                Chip { text: "Create"; primary: true; enabled: root.group-chosen >= 2 && root.group-title != ""; clicked => { root.make-group(root.group-title); } }
+                                Text { text: "Who answers"; color: Theme.ink; font-size: 13px; font-weight: 600; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 8px;
+                                    Chip { text: "Everyone"; primary: root.group-routing == "everyone"; clicked => { root.group-routing = "everyone"; } }
+                                    Chip { text: "Lead"; primary: root.group-routing == "lead"; clicked => { root.group-routing = "lead"; if root.group-lead == "" && root.group-leads.length > 0 { root.group-lead = root.group-leads[0].id; } } }
+                                    if root.group-auto: Chip { text: "Auto"; primary: root.group-routing == "auto"; clicked => { root.group-routing = "auto"; } }
+                                }
+                                Text {
+                                    text: root.group-routing == "lead" ? "One agent reads your message first and gives the work to others." : root.group-routing == "auto" ? "Hermes picks who your message is for. That takes one small extra call." : "Every agent answers every message. This costs the most.";
+                                    color: Theme.muted;
+                                    font-size: 12.5px;
+                                    wrap: word-wrap;
+                                }
+                                if root.group-routing == "lead": VerticalLayout {
+                                    for agent in root.group-leads: MenuRow { text: agent.name; current: agent.id == root.group-lead; clicked => { root.group-lead = agent.id; } }
+                                }
+                            }
+                            if root.group-manage && root.group-has-about: VerticalLayout {
+                                spacing: 8px;
+                                Text { text: "Purpose"; color: Theme.ink; font-size: 13px; font-weight: 600; }
+                                Field { placeholder: "What this group is for"; text <=> root.group-purpose; escape-clears: false; }
+                                Text { text: "Shared notes"; color: Theme.ink; font-size: 13px; font-weight: 600; }
+                                Area { placeholder: "Facts every agent here should know"; text <=> root.group-notes; }
+                            }
+                            if root.groups-note != "" && root.groups.length > 0: Text { text: root.groups-note; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 56px;
+                        height: 56px;
+                        background: Theme.panel;
+                        Rectangle { y: 0px; height: 1px; background: Theme.line; }
+                    }
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: parent.height - 43px;
+                        width: column;
+                        height: 30px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if root.group-manage: Chip {
+                                text: confirm ? "Really disband?" : "Disband";
+                                danger: true;
+                                quiet: !confirm;
+                                clicked => {
+                                    if confirm { root.disband-group(root.group-id); root.group-manage = false; }
+                                    confirm = !confirm;
+                                }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Chip { text: "Cancel"; quiet: true; clicked => { root.group-new = false; root.group-manage = false; } }
+                            if root.group-new: Chip { text: "Create"; primary: true; enabled: root.group-chosen >= 2; clicked => { root.make-group(); } }
+                            if root.group-manage: Chip {
+                                text: "Save";
+                                primary: true;
+                                enabled: root.group-chosen >= 2 && (root.group-routing != "lead" || root.group-lead != "");
+                                clicked => { root.save-group(); root.group-manage = false; }
                             }
                         }
                     }
                 }
-                if !root.group-new: VerticalLayout {
+                if !form: VerticalLayout {
                     horizontal-stretch: 1;
                     Rectangle {
                         vertical-stretch: 1;
@@ -4677,6 +4835,16 @@ export component AppWindow inherits Window {
                                         Avatar { width: 26px; picture: line.picture; has-picture: line.has-picture; initial: line.initial; }
                                         Text { text: line.name; color: Theme.ink; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
                                         Text { text: line.time; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                                        reply-text := Text {
+                                            text: "Reply";
+                                            color: reply-touch.has-hover ? Theme.accent : Theme.muted;
+                                            font-size: 11.5px;
+                                            vertical-alignment: center;
+                                            accessible-role: button;
+                                            accessible-label: "Reply to " + line.name;
+                                            accessible-action-default => { root.reply-group(line.event); }
+                                            reply-touch := TouchArea { mouse-cursor: pointer; clicked => { root.reply-group(line.event); } }
+                                        }
                                     }
                                     if line.notice != "": Text {
                                         height: 34px;
@@ -4687,7 +4855,15 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
-                                    if line.name == "" && line.notice == "": MessageRow {
+                                    if line.file != "": HorizontalLayout {
+                                        padding-left: (group-list.width - min(group-list.width - 40px, 820px)) / 2;
+                                        padding-right: self.padding-left;
+                                        padding-top: 4px;
+                                        padding-bottom: 4px;
+                                        alignment: line.own ? end : start;
+                                        Chip { text: line.file-name; sign: Sign.down; clicked => { root.save-group-file(line.event, line.file, line.file-name); } }
+                                    }
+                                    if line.name == "" && line.notice == "" && line.file == "": MessageRow {
                                         // No part of the chat's selection.
                                         index: -1;
                                         entry: line.row;
@@ -4700,17 +4876,88 @@ export component AppWindow inherits Window {
                         }
                         if root.group-lines.length == 0: Text {
                             text: root.group-id == "" ? (root.groups.length == 0 ? "Create a group to talk with several agents at once" : "Pick a group") : root.group-loading ? "Loading…" : "Say something to start the conversation";
+                            width: parent.width - 32px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
                             color: Theme.muted;
                             font-size: 14px;
                         }
                     }
-                    if root.group-id != "": VerticalLayout {
+                    if root.group-id != "": Rectangle {
+                        height: write-box.preferred-height;
+                        write-box := VerticalLayout {
                         padding: 12px;
                         padding-left: 20px;
                         padding-right: 20px;
                         spacing: 8px;
                         if root.group-error != "": Text { text: root.group-error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
-                        if root.group-working: Text { text: "The agents are answering…"; color: Theme.muted; font-size: 12.5px; }
+                        for action[index] in root.group-actions: Rectangle {
+                            height: action-box.preferred-height;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.accent.with-alpha(0.6);
+                            background: Theme.card;
+                            action-box := VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { min-width: 0px; text: action.title; color: Theme.ink; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                                if action.detail != "": detail-view := Flickable {
+                                    height: min(110px, detail-text.preferred-height);
+                                    content-width: self.width;
+                                    content-height: detail-text.preferred-height;
+                                    detail-text := TextInput {
+                                        width: detail-view.width;
+                                        height: self.preferred-height;
+                                        text: action.detail;
+                                        read-only: true;
+                                        single-line: false;
+                                        wrap: char-wrap;
+                                        color: Theme.ink;
+                                        font-family: Theme.mono;
+                                        font-size: 12.5px;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 8px;
+                                    if action.can-allow: Chip { text: "Allow once"; primary: true; enabled: !root.group-changing; clicked => { root.act-group(index, "once"); } }
+                                    if action.can-deny: Chip { text: "Deny"; danger: true; enabled: !root.group-changing; clicked => { root.act-group(index, "deny"); } }
+                                    if action.kind == "retry": Chip { text: "Retry"; primary: true; enabled: !root.group-changing; clicked => { root.act-group(index, ""); } }
+                                    if action.kind == "discard": Chip { text: "Discard"; danger: true; enabled: !root.group-changing; clicked => { root.act-group(index, ""); } }
+                                }
+                            }
+                        }
+                        if root.group-paused: HorizontalLayout {
+                            spacing: 10px;
+                            Text { horizontal-stretch: 1; min-width: 0px; text: "The agents reached their limit for one talk."; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                            Chip { text: "Continue"; primary: true; height: 28px; enabled: !root.group-changing; clicked => { root.continue-group(); } }
+                        }
+                        if root.group-status != "": Text { min-width: 0px; text: root.group-status; color: Theme.muted; font-size: 12.5px; overflow: elide; }
+                        if root.group-mentions.length > 0: Rectangle {
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            background: Theme.card;
+                            VerticalLayout {
+                                padding: 5px;
+                                for agent[index] in root.group-mentions: MenuRow { text: agent.name + "  " + agent.detail; highlighted: index == 0; clicked => { root.pick-mention(agent.id); } }
+                            }
+                        }
+                        if root.group-reply != "": HorizontalLayout {
+                            spacing: 8px;
+                            Text { horizontal-stretch: 1; min-width: 0px; text: root.group-reply; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                            RemoveButton { name: "reply"; clicked => { root.reply-group(""); } }
+                        }
+                        if root.group-files.length > 0: group-files-view := Flickable {
+                            height: 30px;
+                            content-width: max(self.width, group-files-row.preferred-width);
+                            content-height: self.height;
+                            group-files-row := HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                for name[index] in root.group-files: Chip { text: name; sign: Sign.cross; enabled: !root.group-sending; clicked => { root.remove-group-file(index); } }
+                            }
+                        }
                         Rectangle {
                             height: group-row.preferred-height;
                             border-radius: 20px;
@@ -4719,8 +4966,11 @@ export component AppWindow inherits Window {
                             background: Theme.card;
                             group-row := HorizontalLayout {
                                 padding: 8px;
-                                padding-left: 16px;
-                                spacing: 10px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: end;
+                                    HeadButton { label: "Attach files"; commands: "M12 5 V19 M5 12 H19"; clicked => { root.attach(); } }
+                                }
                                 group-field := Flickable {
                                     horizontal-stretch: 1;
                                     height: max(34px, min(group-input.preferred-height, 150px));
@@ -4739,12 +4989,20 @@ export component AppWindow inherits Window {
                                         selection-background-color: Theme.accent;
                                         selection-foreground-color: Theme.accent-ink;
                                         accessible-label: "Message to the group";
+                                        property <int> cursor-asked: root.group-cursor;
+                                        changed cursor-asked => { self.focus(); self.set-selection-offsets(1000000, 1000000); }
                                         init => { self.focus(); }
+                                        edited => { root.group-typed(self.text); }
                                         cursor-position-changed(at) => {
                                             if at.y + group-field.content-y < 0px { group-field.content-y = -at.y; }
                                             else if at.y + 22px + group-field.content-y > group-field.height { group-field.content-y = group-field.height - at.y - 22px; }
                                         }
                                         key-pressed(event) => {
+                                            if root.group-mentions.length > 0 && (event.text == Key.Tab || (event.text == Key.Return && !event.modifiers.shift)) {
+                                                root.pick-mention(root.group-mentions[0].id);
+                                                return accept;
+                                            }
+                                            if event.modifiers.control && event.text == "v" { return root.paste() ? accept : reject; }
                                             if event.text == Key.Return && !event.modifiers.shift {
                                                 group-list.follow = true;
                                                 root.send-group(self.text);
@@ -4758,7 +5016,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: end;
                                     SendButton {
-                                        stop: root.group-working && root.group-draft == "";
+                                        stop: root.group-working && root.group-draft == "" && root.group-files.length == 0;
                                         enabled: root.online && !root.group-sending;
                                         clicked => {
                                             if self.stop { root.stop-group(); } else { group-list.follow = true; root.send-group(root.group-draft); }
@@ -4767,9 +5025,11 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
+        }
         }
     }
 
