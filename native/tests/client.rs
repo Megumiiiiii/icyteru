@@ -896,7 +896,7 @@ async fn a_group_asks_goes_on_and_is_changed() {
 
     app.send(say("sampai batas"));
     let view = app.until("the limit", |v| v.groups.room.paused().is_some()).await;
-    let talk = view.groups.room.paused().unwrap().to_string();
+    let talk = view.groups.room.paused().unwrap().talk.to_string();
     app.send(Command::ChangeGroup(vec![("groups.continue", json!({ "discussion_event_id": talk }))]));
     app.until("it went on", |v| v.groups.room.working && v.groups.room.paused().is_none()).await;
     app.until("over again", |v| !v.groups.room.working).await;

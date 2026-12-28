@@ -373,7 +373,7 @@ impl Room {
     /// The talk that ran into its limit and may go on, by the rules Hermes
     /// itself applies to `groups.continue`. Any newer message hides it, also in
     /// another conversation: the user has moved on.
-    pub fn paused(&self) -> Option<&str> {
+    pub fn paused(&self) -> Option<Pause<'_>> {
         let last = self.marks.iter().rfind(|mark| mark.kind == "room.activity" && mark.bounded)?;
         let own = || self.marks.iter().filter(|mark| mark.talk == last.talk);
         let went_on = own().any(|mark| mark.seq > last.seq);
@@ -384,8 +384,31 @@ impl Room {
             mark.seq > start && matches!(mark.kind.as_str(), "room.stop_requested" | "room.members_changed")
         }) || self.events.iter().any(|event| event.seq > start && event.said == Said::Me);
         (!went_on && !fenced && !self.working && grants < self.max_continues && !last.talk.is_empty())
-            .then_some(last.talk.as_str())
+            .then_some(Pause { talk: &last.talk, seq: last.seq, grants })
     }
+
+    /// The pause to go on from without asking: it came up while the room was
+    /// watched, never an old one of a room that was just opened.
+    fn goes_on(&self, before: &Room, rounds: u64) -> Option<Pause<'_>> {
+        let watched =
+            before.id == self.id && !before.loading && before.max_continues > 0 && before.paused().is_none();
+        let pause = self.paused().filter(|_| watched)?;
+        // Every Continue is as many rounds again.
+        (self.max_rounds * (pause.grants + 1) < rounds).then_some(pause)
+    }
+}
+
+/// A talk that stopped at the limit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pause<'a> {
+    pub talk: &'a str,
+    seq: u64,
+    /// How often it went on already.
+    grants: u64,
+}
+
+fn go_on(pause: Pause) -> Command {
+    Command::ChangeGroup(vec![("groups.continue", json!({ "discussion_event_id": pause.talk }))])
 }
 
 /// Upload one file; what comes back names it in the message.
@@ -464,6 +487,8 @@ pub struct Writing {
     /// Who is ticked in the list of agents, and what it is searched for.
     chosen: Vec<String>,
     filter: String,
+    /// The pause that was gone on from without asking.
+    went_on: u64,
 }
 
 /// The unfinished @name at the end of a text.
@@ -493,14 +518,14 @@ fn clear(window: &AppWindow, writing: &mut Writing) {
 }
 
 /// The round, and what every agent does.
-fn status(room: &Room, label: impl Fn(&str) -> String) -> String {
+fn status(room: &Room, rounds: u64, label: impl Fn(&str) -> String) -> String {
     if !room.working && room.busy.is_empty() {
         return String::new();
     }
     let round = match (room.round, room.max_rounds) {
         (0, _) => String::new(),
         (round, 0) => format!("Round {round}"),
-        (round, most) => format!("Round {round} of {most}"),
+        (round, step) => format!("Round {round} of {}", rounds.max(round.div_ceil(step) * step)),
     };
     let agents = room.busy.iter().map(|busy| {
         let doing = match busy.tool.as_str() {
@@ -606,8 +631,11 @@ pub fn paint(window: &AppWindow, state: &State, previous: Option<&Groups>) {
         let member = group.and_then(|g| g.members.iter().find(|m| m.id == id));
         member.map_or(id.to_string(), |m| face(view, &m.profile, &m.label, 1).label)
     };
-    window.set_group_status(status(room, label).into());
-    window.set_group_paused(room.paused().is_some());
+    let rounds = state.settings.rounds.get(&room.id).copied().unwrap_or(0);
+    window.set_group_status(status(room, rounds, label).into());
+    // Not for the moment it takes to go on by itself.
+    let asks = |pause: Pause| pause.seq != state.group.went_on || !room.failed.is_empty();
+    window.set_group_paused(room.paused().is_some_and(asks));
     window.set_group_changing(room.changing);
     window.set_group_can_edit(room.revision.is_some());
     let actions = room.actions.iter().map(|action| GroupAction {
@@ -724,6 +752,11 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &Arc<Groups>) {
     if room.id != previous.room.id || room.sent != previous.room.sent {
         clear(window, &mut state.group);
     }
+    let rounds = state.settings.rounds.get(&room.id).copied().unwrap_or(0);
+    if let (Some(pause), Some(commands)) = (room.goes_on(&previous.room, rounds), &state.commands) {
+        state.group.went_on = pause.seq;
+        let _ = commands.send(go_on(pause));
+    }
     if window.get_page() == "groups" && !Arc::ptr_eq(&state.view.groups, previous) {
         paint(window, state, Some(previous));
     }
@@ -757,9 +790,8 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     });
     let (shared, tx) = (state.clone(), commands.clone());
     window.on_continue_group(move || {
-        if let Some(talk) = shared.borrow().view.groups.room.paused() {
-            let call = ("groups.continue", json!({ "discussion_event_id": talk }));
-            let _ = tx.send(Command::ChangeGroup(vec![call]));
+        if let Some(pause) = shared.borrow().view.groups.room.paused() {
+            let _ = tx.send(go_on(pause));
         }
     });
     let tx = commands.clone();
@@ -872,6 +904,12 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         window.set_group_routing(about.routing.into());
         window.set_group_lead(lead.map_or("", |m| m.profile.as_str()).into());
         window.set_group_has_about(manage && groups.room.about.is_some());
+        let room = &groups.room;
+        let choices = (1..=room.max_continues + 1).map(|times| (room.max_rounds * times) as i32);
+        let choices = choices.filter(|_| room.max_rounds > 0 && room.max_continues > 0);
+        window.set_group_round_choices(Rc::new(VecModel::from(choices.collect::<Vec<_>>())).into());
+        let rounds = state.settings.rounds.get(&room.id).copied().unwrap_or(0);
+        window.set_group_rounds(rounds.max(room.max_rounds) as i32);
         window.set_group_auto(groups.room.modes.iter().any(|mode| mode == "auto"));
         paint_seats(&window, state);
     });
@@ -886,7 +924,21 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     });
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_save_group(move || {
-        let (window, state) = (weak.unwrap(), shared.borrow());
+        let window = weak.unwrap();
+        {
+            let mut state = shared.borrow_mut();
+            let (id, step) = (state.view.groups.room.id.clone(), state.view.groups.room.max_rounds);
+            let rounds = window.get_group_rounds() as u64;
+            let old = if rounds > step {
+                state.settings.rounds.insert(id, rounds)
+            } else {
+                state.settings.rounds.remove(&id)
+            };
+            if old.unwrap_or(step) != rounds {
+                let _ = state.settings.save();
+            }
+        }
+        let state = shared.borrow();
         let groups = &state.view.groups;
         let chosen = &state.group.chosen;
         let Some(group) = groups.list.iter().find(|group| group.id == groups.room.id) else { return };
@@ -968,14 +1020,39 @@ mod tests {
             row(1, "u1", "message.user", json!({"text": "a", "thread_id": "t"})),
             row(2, "b1", "room.activity", talk("bounded")),
         ];
-        assert_eq!(room_after(&rows, driver()).paused(), Some("u1"));
+        assert_eq!(room_after(&rows, driver()).paused().map(|p| p.talk), Some("u1"));
         assert_eq!(room_after(&rows, json!({"working": false})).paused(), None);
         rows.push(row(3, "c1", "room.continued", talk("")));
         assert_eq!(room_after(&rows, driver()).paused(), None);
         rows.push(row(4, "b2", "room.activity", talk("bounded")));
-        assert_eq!(room_after(&rows, driver()).paused(), Some("u1"));
+        assert_eq!(room_after(&rows, driver()).paused().map(|p| p.talk), Some("u1"));
         rows.push(row(5, "u2", "message.user", json!({"text": "b", "thread_id": "other"})));
         assert_eq!(room_after(&rows, driver()).paused(), None);
+    }
+
+    #[test]
+    fn a_watched_talk_goes_on_up_to_the_chosen_rounds() {
+        let row = |seq: u64, kind: &str, status: &str| {
+            json!({"event_id": format!("e{seq}"), "seq": seq, "kind": kind,
+            "payload": {"status": status, "discussion_event_id": "e1", "thread_id": "t", "text": "a"}})
+        };
+        let driver = |working: bool| json!({"working": working, "max_continues": 5, "max_rounds": 3});
+        let mut rows = vec![row(1, "message.user", "")];
+        let before = room_after(&rows, driver(true));
+        rows.push(row(2, "room.activity", "bounded"));
+        let now = room_after(&rows, driver(false));
+        assert!(now.goes_on(&before, 0).is_none() && now.goes_on(&before, 3).is_none());
+        assert_eq!(now.goes_on(&before, 6).unwrap().talk, "e1");
+        // Seen already, or just opened: only the user goes on.
+        assert!(now.goes_on(&now, 6).is_none() && now.goes_on(&Room::default(), 6).is_none());
+        rows.push(row(3, "room.continued", ""));
+        let before = room_after(&rows, driver(true));
+        rows.push(row(4, "room.activity", "bounded"));
+        let now = room_after(&rows, driver(false));
+        assert!(now.goes_on(&before, 6).is_none() && now.goes_on(&before, 9).is_some());
+        let late = Room { working: true, round: 4, max_rounds: 3, ..Room::default() };
+        assert_eq!(status(&late, 0, str::to_string), "Round 4 of 6");
+        assert_eq!(status(&late, 9, str::to_string), "Round 4 of 9");
     }
 
     #[test]
@@ -1052,9 +1129,9 @@ mod tests {
         let mut room = Room { working: true, round: 1, max_rounds: 3, ..Room::default() };
         room.busy = vec![busy("rin", "mcp__terminal", false), busy("aino", "", true)];
         let label = |id: &str| id.to_uppercase();
-        assert_eq!(status(&room, label), "Round 1 of 3  ·  RIN is running terminal  ·  AINO is waiting");
+        assert_eq!(status(&room, 0, label), "Round 1 of 3  ·  RIN is running terminal  ·  AINO is waiting");
         room.actions = vec![Action { member: "rin".into(), ..Action::default() }];
-        assert!(status(&room, label).contains("RIN is waiting for you"));
-        assert_eq!(status(&Room::default(), label), "");
+        assert!(status(&room, 0, label).contains("RIN is waiting for you"));
+        assert_eq!(status(&Room::default(), 0, label), "");
     }
 }

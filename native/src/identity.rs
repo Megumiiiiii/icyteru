@@ -39,16 +39,36 @@ impl Frame {
         (self.picture.width().min(self.picture.height()) as f32 / self.zoom).max(1.0)
     }
 
-    /// The square never leaves the picture.
+    /// The square never leaves the picture, and a smaller picture never leaves the square.
     fn hold(&mut self) {
         let half = self.side() / 2.0;
-        let inside = |at: f32, length: u32| at.clamp(half, (length as f32 - half).max(half));
+        let inside = |at: f32, length: u32| {
+            let other = length as f32 - half;
+            at.clamp(half.min(other), half.max(other))
+        };
         self.middle =
             (inside(self.middle.0, self.picture.width()), inside(self.middle.1, self.picture.height()));
     }
 
+    /// Small enough to see all of the picture, and some room around a square one.
+    fn least(&self) -> f32 {
+        let (width, height) = (self.picture.width() as f32, self.picture.height() as f32);
+        (width.min(height) / width.max(height)).clamp(0.1, 0.6)
+    }
+
+    /// Where the slider stands, 0 to 1. In the middle the picture just fills the square.
+    pub fn slider(&self) -> f32 {
+        let end = if self.zoom < 1.0 { 1.0 / self.least() } else { MAX_ZOOM };
+        (self.zoom.ln() / end.ln() + 1.0) / 2.0
+    }
+
+    pub fn slide(&mut self, to: f32) {
+        let to = to.clamp(0.0, 1.0) * 2.0 - 1.0;
+        self.zoom(if to < 0.0 { self.least().powf(-to) } else { MAX_ZOOM.powf(to) });
+    }
+
     pub fn zoom(&mut self, zoom: f32) {
-        self.zoom = zoom.clamp(1.0, MAX_ZOOM);
+        self.zoom = zoom.clamp(self.least(), MAX_ZOOM);
         self.hold();
     }
 
@@ -59,14 +79,30 @@ impl Frame {
         self.hold();
     }
 
+    /// The square in this size; clear where the picture does not reach.
     pub fn cut(&self, size: u32) -> RgbaImage {
         let side = self.side();
-        let (left, top) = (self.middle.0 - side / 2.0, self.middle.1 - side / 2.0);
-        let side = (side.round() as u32).max(1);
-        let start = |at: f32, length: u32| (at.round().max(0.0) as u32).min(length.saturating_sub(side));
-        let (left, top) = (start(left, self.picture.width()), start(top, self.picture.height()));
-        let part = imageops::crop_imm(&self.picture, left, top, side, side);
-        imageops::resize(&*part, size, size, imageops::FilterType::Triangle)
+        let scale = size as f32 / side;
+        // Of one direction: the part of the picture that is seen, and where it goes.
+        let part = |middle: f32, length: u32| {
+            let start = middle - side / 2.0;
+            let from = (start.max(0.0).round() as u32).min(length - 1);
+            let to = ((start + side).round() as u32).clamp(from + 1, length);
+            let at = ((-start).max(0.0) * scale).round().min(size as f32 - 1.0) as u32;
+            let end = ((length as f32 - start).min(side) * scale).round() as u32;
+            let long = end.clamp(at + 1, size) - at;
+            (from, to - from, at, long)
+        };
+        let (left, wide, x, width) = part(self.middle.0, self.picture.width());
+        let (top, high, y, height) = part(self.middle.1, self.picture.height());
+        let seen = imageops::crop_imm(&self.picture, left, top, wide, high);
+        let seen = imageops::resize(&*seen, width, height, imageops::FilterType::Triangle);
+        if (width, height) == (size, size) {
+            return seen;
+        }
+        let mut whole = RgbaImage::new(size, size);
+        imageops::replace(&mut whole, &seen, x.into(), y.into());
+        whole
     }
 }
 
@@ -108,7 +144,7 @@ fn paint(window: &AppWindow, state: &State) {
         None => kept.map(|picture| sessions::round(picture, pixels)),
     };
     window.set_identity_framing(editor.frame.is_some());
-    window.set_identity_zoom(editor.frame.as_ref().map_or(1.0, |frame| frame.zoom));
+    window.set_identity_zoom(editor.frame.as_ref().map_or(0.5, Frame::slider));
     window.set_identity_has_picture(picture.is_some());
     window.set_identity_picture(picture.unwrap_or_default());
 }
@@ -165,7 +201,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     window.on_identity_set_zoom(move |zoom| {
         let mut state = shared.borrow_mut();
         if let Some(frame) = &mut state.identity.frame {
-            frame.zoom(zoom);
+            frame.slide(zoom);
             paint(&weak.unwrap(), &state);
         }
     });
@@ -215,6 +251,24 @@ mod tests {
         assert_eq!(frame.zoom, MAX_ZOOM);
         frame.zoom(1.0);
         assert_eq!(frame.middle, (50.0, 50.0));
+    }
+
+    #[test]
+    fn a_picture_can_be_made_smaller_than_the_square() {
+        let mut frame = Frame::new(halves(400, 100));
+        assert_eq!(frame.slider(), 0.5);
+        frame.slide(0.0);
+        let clear = |cut: &RgbaImage, x, y| cut[(x, y)].0[3] == 0;
+        // All of the width is seen, a quarter of the height is filled.
+        let cut = frame.cut(60);
+        assert!(frame.slider().abs() < 0.001);
+        assert!(clear(&cut, 30, 5) && clear(&cut, 30, 55) && !clear(&cut, 1, 30) && !clear(&cut, 58, 30));
+        frame.drag(0.0, 9.0);
+        let cut = frame.cut(60);
+        assert!(clear(&cut, 30, 30) && !clear(&cut, 30, 58));
+        frame.slide(1.0);
+        assert!((frame.zoom - MAX_ZOOM).abs() < 0.001 && (frame.slider() - 1.0).abs() < 0.001);
+        assert!(frame.cut(60).pixels().all(|p| p.0[3] == 255));
     }
 
     #[test]

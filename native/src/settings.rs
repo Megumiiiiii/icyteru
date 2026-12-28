@@ -75,6 +75,8 @@ pub struct Settings {
     pub pins: Vec<String>,
     /// The chat each thread belongs to.
     pub threads: HashMap<String, String>,
+    /// Rounds a talk may take, for groups that go on past the limit of Hermes.
+    pub rounds: HashMap<String, u64>,
     /// Width of the chat list.
     pub sidebar: f32,
     /// Up to when a Telegram or Discord chat was read, by profile and chat.
@@ -113,6 +115,7 @@ impl Default for Settings {
             folded: vec![],
             pins: vec![],
             threads: HashMap::new(),
+            rounds: HashMap::new(),
             sidebar: 270.0,
             seen: HashMap::new(),
             notices: vec![],
