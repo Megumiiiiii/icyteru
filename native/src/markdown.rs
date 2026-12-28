@@ -36,7 +36,9 @@ pub enum Block {
 }
 
 const CHARTS: [&str; 5] = ["hermes-ui", "hermes_ui", "hermesui", "haui", "vivid"];
-const ARTIFACTS: [&str; 4] = ["html-preview", "widget", "html", "svg"];
+const ARTIFACTS: [&str; 5] = ["html-preview", "widget", "html", "svg", "mermaid"];
+/// A shorter one is an example, not a document.
+const DOCUMENT: usize = 12;
 
 fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
@@ -224,7 +226,9 @@ pub fn parse(source: &str) -> Vec<Block> {
                             w.blocks.extend(charts.into_iter().map(|chart| Block::Chart(chart, false)));
                             continue;
                         }
-                        w.blocks.push(if ARTIFACTS.contains(&lang.as_str()) {
+                        let document =
+                            matches!(lang.as_str(), "markdown" | "md") && text.lines().count() >= DOCUMENT;
+                        w.blocks.push(if document || ARTIFACTS.contains(&lang.as_str()) {
                             Block::Artifact { lang, text }
                         } else {
                             Block::Code { lang, text }

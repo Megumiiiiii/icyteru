@@ -11,6 +11,7 @@ use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
 use crate::{
     agents::{self, Agent, Child, LiveAgent},
+    artifact::{self, Kind},
     client::Session,
     code,
     markdown::{self, Block},
@@ -147,18 +148,21 @@ fn block_row(block: Block) -> Row {
             ..row(RowKind::Code)
         },
         Block::Artifact { lang, text } => {
-            let title = text
-                .split_once("<title>")
-                .and_then(|(_, rest)| rest.split_once("</title>"))
-                .map(|(title, _)| title.trim())
-                .filter(|title| !title.is_empty())
-                .unwrap_or(if lang == "svg" { "SVG image" } else { "HTML preview" });
+            let kind = Kind::of(&lang);
+            let title = artifact::title(kind, &text).unwrap_or_else(|| kind.name().into());
             // A drawing needs no browser.
             let picture = (lang == "svg" && text.len() < 200_000)
                 .then(|| slint::Image::load_from_svg_data(text.as_bytes()).ok())
                 .flatten()
                 .unwrap_or_default();
-            Row { label: title.into(), text: text.into(), picture, ..row(RowKind::Artifact) }
+            Row {
+                label: title.into(),
+                note: kind.name().into(),
+                badge: lang.into(),
+                text: text.into(),
+                picture,
+                ..row(RowKind::Artifact)
+            }
         }
         Block::TableRow { header, cells } => {
             let text = cells.iter().map(|(text, _)| markdown::plain(text)).collect::<Vec<_>>().join("\t");
@@ -186,6 +190,11 @@ fn block_row(block: Block) -> Row {
 pub fn own(text: &str, time: SharedString) -> impl Iterator<Item = Row> {
     let words = Row { styled: bubble(text, &[]), text: text.into(), ..row(RowKind::User) };
     [words, Row { label: time, ..row(RowKind::Time) }].into_iter()
+}
+
+/// A source on its own, coloured.
+pub fn code(source: &str, lang: &str) -> Vec<Row> {
+    vec![block_row(Block::Code { lang: lang.into(), text: source.into() })]
 }
 
 /// A text on its own, outside of the chat.

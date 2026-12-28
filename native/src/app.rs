@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
-    agents, alerts,
+    agents, alerts, artifact,
     client::{self, Command, Phase, Prompt, PromptKind, View},
     composer::{self, Composer},
     connection, context,
@@ -39,6 +39,7 @@ pub struct State {
     pub group: groups::Writing,
     pub identity: identity::Editor,
     pub pet: pet::Keeper,
+    pub side: artifact::Side,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -98,6 +99,7 @@ pub fn run() -> Result<(), String> {
         group: groups::Writing::default(),
         identity: identity::Editor::default(),
         pet: pet::Keeper::default(),
+        side: artifact::Side::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -259,7 +261,11 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                     // Pages have texts of their own, over the chat.
-                    ElementState::Pressed if window.get_page().is_empty() && !window.get_pet_hovered() => {
+                    ElementState::Pressed
+                        if window.get_page().is_empty()
+                            && !window.get_pet_hovered()
+                            && pointer.x < window.get_chat_end() =>
+                    {
                         selection.press(pointer);
                     }
                     ElementState::Pressed => {}
@@ -424,6 +430,7 @@ fn wire(
     groups::wire(window, state, commands);
     identity::wire(window, state, commands);
     pet::wire(window, state, commands);
+    artifact::wire(window, state);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -449,13 +456,6 @@ fn wire(
         // Replies are untrusted: a link may open a page, never a program.
         if ["https://", "http://", "mailto:"].iter().any(|s| link.starts_with(s)) {
             let _ = open::that_detached(link.as_str());
-        }
-    });
-
-    let weak = window.as_weak();
-    window.on_open_artifact(move |_, source| {
-        if let Err(error) = open_artifact(&source) {
-            weak.unwrap().set_notice(format!("Could not open the artifact: {error}").into());
         }
     });
 
@@ -555,7 +555,8 @@ fn answer(window: &AppWindow, state: &mut State, tx: &mpsc::UnboundedSender<Comm
 }
 
 /// Artifacts run in the default browser, outside this process.
-fn open_artifact(source: &str) -> Result<(), String> {
+/// Show a page in the browser.
+pub fn open_artifact(source: &str) -> Result<(), String> {
     let folder = std::env::temp_dir().join("icyteru-native");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let svg = source.trim_start().starts_with("<svg") || source.trim_start().starts_with("<?xml");
@@ -651,6 +652,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     wiki::update(window, &mut state, &previous.wiki);
     groups::update(window, &mut state, &previous.groups);
     pet::update(window, &mut state, &previous);
+    artifact::update(window, &mut state, &previous);
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

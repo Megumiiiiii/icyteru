@@ -75,6 +75,16 @@ $running = @(Get-Process icyteru-native -ErrorAction SilentlyContinue)
 if ($running.Count -ne 1) { throw "After the update $($running.Count) instances run." }
 Stop-Process $running
 if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw 'An update counted as a crash.' }
+# A diagram is drawn by a second process of the app, over its pipes.
+$start = [Diagnostics.ProcessStartInfo]::new($exe, '--draw-diagram')
+$start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+$start.UseShellExecute = $false
+$drawing = [Diagnostics.Process]::Start($start)
+$drawing.StandardInput.Write('{"source":"flowchart TD\nA[Satu] --> B[Dua]","ink":"#ffffff","muted":"#999999","line":"#999999","accent":"#c79bff","card":"#1f1830"}')
+$drawing.StandardInput.Close()
+$svg = $drawing.StandardOutput.ReadToEnd()
+if (-not $drawing.WaitForExit(15000) -or $svg -notmatch 'Satu' -or $svg -notmatch '"Ok"') { throw "The diagram was not drawn: $svg" }
+"diagram: $($svg.Length) characters" | Tee-Object -Append dist/memory.txt
 # Hermes hands: the node connects, hides its token, and never outlives the app.
 python -m pip install --quiet websockets Pillow uiautomation
 [IO.File]::WriteAllText("$PWD\dist-relay.py", @'

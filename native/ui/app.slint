@@ -1451,10 +1451,10 @@ component MessageRow inherits TouchArea {
                     spacing: 2px;
                     alignment: center;
                     Text { text: root.entry.label; color: Theme.ink; font-size: 14px; font-weight: 600; overflow: elide; }
-                    Text { text: "Artifact, opens in your browser"; color: Theme.muted; font-size: 12px; }
+                    Text { text: root.entry.note; color: Theme.muted; font-size: 12px; }
                 }
                 Chip { text: "Copy source"; clicked => { root.copy(root.entry.text); } }
-                Chip { text: "Open"; primary: true; clicked => { root.open-artifact(root.entry.label, root.entry.text); } }
+                Chip { text: "Open"; primary: true; clicked => { root.open-artifact(root.entry.badge, root.entry.text); } }
             }
             }
         }
@@ -2523,6 +2523,37 @@ export component AppWindow inherits Window {
     in property <string> wiki-made;
     in property <[WikiTopic]> wiki-topics;
     in property <[WikiLine]> wiki-lines;
+    // The panel beside the chat. In a narrow window it lies over all of it.
+    in-out property <bool> side-open;
+    in-out property <length> side-width: 460px;
+    in property <int> side-count;
+    in property <[string]> side-titles;
+    in property <string> side-title;
+    in property <string> side-kind;
+    in property <int> side-index;
+    in property <int> side-version;
+    in property <int> side-versions;
+    // Only a browser can run it.
+    in property <bool> side-page;
+    in-out property <bool> side-code;
+    in-out property <int> side-key;
+    in property <image> side-picture;
+    in property <string> side-note;
+    in property <[Row]> side-rows;
+    callback side-toggle;
+    callback side-pick(int, int);
+    callback side-tab(bool);
+    callback side-copy;
+    callback side-save;
+    callback side-browse;
+    callback side-resized;
+    private property <length> side-free: root.width - root.sidebar-width;
+    private property <bool> side-over: root.side-free < 720px;
+    private property <bool> side-shown: root.side-open && root.signed-in;
+    private property <length> side-taken: root.side-over ? root.side-free : clamp(root.side-width, 320px, root.side-free - 380px);
+    // Where the chat ends and the panel, or its edge, begins.
+    out property <length> chat-end: root.side-shown ? root.width - root.side-taken - 5px : root.width;
+    private property <length> side-space: root.side-shown && !root.side-over ? root.side-taken : 0px;
     // The pet over the chat. Its place is a part of the free room, so it stays in
     // sight in a window of any size.
     in property <bool> pet-on;
@@ -2536,7 +2567,7 @@ export component AppWindow inherits Window {
     in-out property <bool> pet-hovered;
     in-out property <bool> pet-roams;
     // How far it can go from side to side.
-    out property <length> pet-room: max(1px, root.width - root.sidebar-width - 192px * root.pet-scale);
+    out property <length> pet-room: max(1px, root.width - root.sidebar-width - root.side-space - 192px * root.pet-scale);
     callback pet-roam(bool);
     out property <bool> pet-seen: root.pet-on && root.signed-in && root.page == "" && !root.agents-open && !root.preview-visible;
     in property <[PetPair]> pets;
@@ -2744,7 +2775,7 @@ export component AppWindow inherits Window {
     in property <length> context-y;
     in-out property <[MenuItem]> context-items;
     out property <bool> over-composer: root.signed-in && !root.settings-open && !root.report-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
-        && root.context-y > composer-area.absolute-position.y && root.context-x > root.sidebar-width;
+        && root.context-y > composer-area.absolute-position.y && root.context-x > root.sidebar-width && root.context-x < root.width - root.side-space;
 
     out property <length> chat-top: transcript.absolute-position.y;
     out property <length> chat-bottom: transcript.absolute-position.y + transcript.height;
@@ -2807,7 +2838,7 @@ export component AppWindow inherits Window {
     // A streaming reply outgrows the scroll towards it, so getting close counts.
     private property <bool> arriving: root.wheel-down && root.below < (root.streaming ? 160px : 2px);
     // Beside the composer and the cards above it, which are no wider than is good to read.
-    private property <length> gutter: max(16px, (root.width - root.sidebar-width - 760px) / 2);
+    private property <length> gutter: max(16px, (root.width - root.sidebar-width - root.side-space - 760px) / 2);
     private property <length> below: transcript.content-y + transcript.content-height - transcript.visible-height;
 
     callback connect;
@@ -3061,6 +3092,10 @@ export component AppWindow inherits Window {
 
     HorizontalLayout {
         visible: root.signed-in;
+        // The rest is for the panel. Not a place in this layout: the window would
+        // take its size from it, which it has its own size from.
+        x: 0px;
+        width: root.width - root.side-space;
 
         Rectangle {
             width: root.sidebar-width;
@@ -3186,6 +3221,13 @@ export component AppWindow inherits Window {
                         count: root.agents-working > 0 ? root.agents-working : root.agent-count;
                         working: root.agents-working > 0;
                         clicked => { root.inspect(""); }
+                    }
+                    if root.side-count > 0: HeadButton {
+                        height: 28px;
+                        label: "Artifacts of this chat";
+                        current: root.side-open;
+                        commands: "M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M14 4 V20";
+                        clicked => { root.side-toggle(); }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
@@ -3777,7 +3819,7 @@ export component AppWindow inherits Window {
                                     commands: "M3 7 V17.5 A1.5 1.5 0 0 0 4.5 19 H19.5 A1.5 1.5 0 0 0 21 17.5 V9 A1.5 1.5 0 0 0 19.5 7.5 H11.5 L9.3 5.2 H4.5 A1.5 1.5 0 0 0 3 6.7 Z";
                                     text: root.place != "" ? root.place : "No project";
                                     faint: root.place == "";
-                                    detail: root.width - root.sidebar-width > 620px ? root.branch : "";
+                                    detail: root.width - root.sidebar-width - root.side-space > 620px ? root.branch : "";
                                     open: root.menu == "project";
                                     clicked => { root.menu = "project"; root.open-projects(); }
                                 }
@@ -4618,6 +4660,129 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    if root.side-shown: side := Rectangle {
+        property <bool> listing;
+        property <float> zoom: 1;
+        property <int> key: root.side-key;
+        changed key => { self.zoom = 1; self.listing = false; side-list.content-y = 0px; }
+        x: root.width - self.width;
+        width: root.side-taken;
+        background: Theme.panel;
+        TouchArea { }
+        Rectangle { x: 0px; width: 1px; background: Theme.line; }
+        VerticalLayout {
+            padding-left: 1px;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: title-touch.has-hover && root.side-titles.length > 1 ? Theme.line : transparent;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        spacing: 6px;
+                        Text { min-width: 0px; text: root.side-title; color: Theme.ink; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                        if root.side-titles.length > 1: VerticalLayout { alignment: center; Caret { open: side.listing; ink: Theme.muted; } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    title-touch := TouchArea {
+                        enabled: root.side-titles.length > 1;
+                        mouse-cursor: pointer;
+                        clicked => { side.listing = !side.listing; }
+                    }
+                }
+                Chip { text: "Preview"; height: 28px; quiet: true; primary: !root.side-code; clicked => { root.side-tab(false); } }
+                Chip { text: "Code"; height: 28px; quiet: true; primary: root.side-code; clicked => { root.side-tab(true); } }
+                HeadButton { height: 28px; label: "Close the panel"; commands: Sign.cross; clicked => { root.side-toggle(); } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                side-list := ListView {
+                    width: 100%;
+                    height: 100%;
+                    for row in root.side-rows: MessageRow {
+                        entry: row;
+                        // No part of the chat's selection.
+                        index: -1;
+                        copy(text) => { root.copy(text); }
+                        open-link(link) => { root.open-link(link); }
+                        open-artifact(lang, text) => { root.open-artifact(lang, text); }
+                    }
+                }
+                if root.side-picture.width > 0: picture-view := Flickable {
+                    property <length> fit: min(self.width - 32px, root.side-picture.width * 1.6px) * side.zoom;
+                    content-width: max(self.width, self.fit + 32px);
+                    content-height: max(self.height, self.fit * root.side-picture.height / root.side-picture.width + 32px);
+                    Image {
+                        width: picture-view.fit;
+                        height: self.width * root.side-picture.height / root.side-picture.width;
+                        source: root.side-picture;
+                        image-fit: fill;
+                    }
+                }
+                if root.side-page && !root.side-code: VerticalLayout {
+                    alignment: center;
+                    padding: 28px;
+                    spacing: 12px;
+                    Text { text: "This page needs a browser to run"; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+                    Text { text: "Icyteru has none built in, which keeps it small. Its source is under Code."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                    HorizontalLayout { alignment: center; Chip { text: "Open in browser"; primary: true; clicked => { root.side-browse(); } } }
+                }
+                if root.side-note != "": Text { width: parent.width - 40px; text: root.side-note; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 16px;
+                spacing: 8px;
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.side-kind; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                if root.side-picture.width > 0: Chip { text: "−"; height: 28px; quiet: true; clicked => { side.zoom = max(0.4, side.zoom / 1.25); } }
+                if root.side-picture.width > 0: Chip { text: "+"; height: 28px; quiet: true; clicked => { side.zoom = min(6, side.zoom * 1.25); } }
+                if root.side-versions > 1: GlyphButton { height: 28px; label: "Older version"; opacity: root.side-version > 1 ? 1 : 0.35; commands: "M15 6 L9 12 L15 18"; clicked => { if root.side-version > 1 { root.side-pick(root.side-index, root.side-version - 1); } } }
+                if root.side-versions > 1: Text { text: "Version " + root.side-version + " of " + root.side-versions; color: Theme.ink; font-size: 12.5px; vertical-alignment: center; }
+                if root.side-versions > 1: GlyphButton { height: 28px; label: "Newer version"; opacity: root.side-version < root.side-versions ? 1 : 0.35; commands: Sign.closed; clicked => { if root.side-version < root.side-versions { root.side-pick(root.side-index, root.side-version + 1); } } }
+                Chip { text: "Copy"; height: 28px; clicked => { root.side-copy(); } }
+                Chip { text: "Save"; height: 28px; clicked => { root.side-save(); } }
+            }
+        }
+        if side.listing: TouchArea { clicked => { side.listing = false; } }
+        if side.listing: Rectangle {
+            x: 12px;
+            y: 46px;
+            width: min(320px, parent.width - 24px);
+            height: min(side-names.preferred-height, 300px);
+            background: Theme.solid;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.line;
+            clip: true;
+            Flickable {
+                content-width: self.width;
+                content-height: side-names.preferred-height;
+                side-names := VerticalLayout {
+                    padding: 6px;
+                    for title[index] in root.side-titles: MenuRow { text: title; current: index == root.side-index; clicked => { side.listing = false; root.side-pick(index, 0); } }
+                }
+            }
+        }
+        if !root.side-over: TouchArea {
+            x: -4px;
+            width: 8px;
+            mouse-cursor: ew-resize;
+            moved => {
+                if self.pressed { root.side-width = clamp(root.width - (self.absolute-position.x + self.mouse-x), 320px, root.side-free - 380px); }
+            }
+            pointer-event(event) => { if event.kind == PointerEventKind.up { root.side-resized(); } }
+            Rectangle { x: 3px; width: 2px; background: parent.has-hover || parent.pressed ? Theme.accent.with-alpha(0.6) : transparent; }
         }
     }
 

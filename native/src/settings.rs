@@ -81,6 +81,8 @@ pub struct Settings {
     pub pet_roams: bool,
     /// Rounds a talk may take, for groups that go on past the limit of Hermes.
     pub rounds: HashMap<String, u64>,
+    /// Width of the panel beside the chat.
+    pub side: f32,
     /// Width of the chat list.
     pub sidebar: f32,
     /// Up to when a Telegram or Discord chat was read, by profile and chat.
@@ -122,6 +124,7 @@ impl Default for Settings {
             pet_at: (0.97, 0.76),
             pet_roams: true,
             rounds: HashMap::new(),
+            side: 460.0,
             sidebar: 270.0,
             seen: HashMap::new(),
             notices: vec![],

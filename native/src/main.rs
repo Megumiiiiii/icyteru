@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
+    if icyteru_native::artifact::helped() {
+        return;
+    }
     if let Err(error) = icyteru_native::app::run() {
         // There is no console on Windows, so a startup failure needs a window.
         eprintln!("{error}");

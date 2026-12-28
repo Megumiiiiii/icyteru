@@ -408,6 +408,63 @@ def pet_call(method, params):
     return meta
 
 
+ARTIFACTS = """Ini alurnya:
+
+```mermaid
+---
+title: Alur pesan
+---
+flowchart TD
+  A[Pesan masuk] --> B{Ada HTML?}
+  B -- ya --> C[Buka di browser]
+  B -- tidak --> D[Gambar di panel]
+  C --> E((Selesai))
+  D --> E
+```
+
+```mermaid
+ini bukan diagram
+```
+
+Gambarnya, dua kali:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><title>Matahari</title><rect width="200" height="120" fill="#203050"/><circle cx="100" cy="60" r="30" fill="#ffcc55"/></svg>
+```
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><title>Matahari</title><rect width="200" height="120" fill="#502030"/><circle cx="100" cy="60" r="45" fill="#ffcc55"/></svg>
+```
+
+Halamannya:
+
+```html
+<title>Tea Timer</title>
+<button onclick="alert(1)">Mulai</button>
+<script>
+const menit = 3;
+</script>
+```
+
+Dan rencananya:
+
+````markdown
+# Rencana
+
+Panel samping dibuat **bertahap**.
+
+- satu
+- dua
+
+## Tabel
+
+| Tab | Isi |
+|---|---|
+| Files | folder |
+| Changes | diff |
+````
+"""
+
 MADE, FOLDERS, PINNED = [], set(), {}
 
 
@@ -669,7 +726,7 @@ async def socket(request):
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
             await asyncio.sleep(0.4)
             await event("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "ok"}, session)
-            answer = REPLY
+            answer = ARTIFACTS if text == "artefak" else REPLY
         offset = 0
         for start in range(0, len(answer), 12):
             chunk = answer[start:start + 12]
