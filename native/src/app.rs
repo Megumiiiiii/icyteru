@@ -17,7 +17,7 @@ use crate::{
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    inbox, inspector,
+    hands, inbox, inspector,
     instance::{self, Request},
     media, platform, registry, report,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
@@ -200,6 +200,7 @@ pub fn run() -> Result<(), String> {
     }
     let result = slint::run_event_loop_until_quit().map_err(|e| e.to_string());
     let _ = window.hide();
+    hands::stop();
     drop(tray);
     state.borrow_mut().player = None;
     state.borrow_mut().commands = None;
@@ -410,6 +411,7 @@ fn wire(
     inbox::wire(window, state, commands);
     wiki::wire(window, state, commands);
     usage::wire(window, state, commands);
+    hands::wire(window, state);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 

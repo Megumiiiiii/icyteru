@@ -10,6 +10,7 @@ pub mod context;
 pub mod decode;
 pub mod fonts;
 pub mod gateway;
+pub mod hands;
 pub mod inbox;
 pub mod inspector;
 pub mod instance;

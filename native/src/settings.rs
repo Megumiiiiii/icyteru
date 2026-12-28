@@ -12,10 +12,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::gateway::Credentials;
+use crate::{gateway::Credentials, hands::Relay};
 
 const SERVICE: &str = "dev.megumii.icyteru.native";
 const ACCOUNT: &str = "connection";
+const RELAY: &str = "hands";
 /// Isolated home for automated runs; also keeps them away from the OS vault.
 const HOME: &str = "ICYTERU_NATIVE_HOME";
 
@@ -46,6 +47,9 @@ pub struct Settings {
     pub blur: f32,
     pub font: String,
     pub zoom: f32,
+    /// Hermes hands may only look, and starts with the app.
+    pub hands_read_only: bool,
+    pub hands_auto: bool,
     pub background: String,
     pub glass: f32,
     /// Sent prompts, newest first.
@@ -93,6 +97,8 @@ impl Default for Settings {
             blur: 0.0,
             font: String::new(),
             zoom: 1.0,
+            hands_read_only: false,
+            hands_auto: false,
             background: String::new(),
             glass: 0.3,
             history: vec![],
@@ -200,11 +206,31 @@ impl Settings {
     }
 }
 
-fn entry() -> Option<keyring::Entry> {
+fn vault(account: &str) -> Option<keyring::Entry> {
     if std::env::var_os(HOME).is_some() {
         return None;
     }
-    keyring::Entry::new(SERVICE, ACCOUNT).ok()
+    keyring::Entry::new(SERVICE, account).ok()
+}
+
+fn entry() -> Option<keyring::Entry> {
+    vault(ACCOUNT)
+}
+
+/// The relay of Hermes hands, whose token is a secret too.
+pub fn load_relay() -> Relay {
+    if let Some(home) = std::env::var_os(HOME) {
+        let raw = fs::read(PathBuf::from(home).join("relay.json")).unwrap_or_default();
+        return serde_json::from_slice(&raw).unwrap_or_default();
+    }
+    let raw = vault(RELAY).and_then(|entry| entry.get_password().ok());
+    raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+}
+
+pub fn save_relay(relay: &Relay) -> Result<(), String> {
+    let Some(entry) = vault(RELAY) else { return Ok(()) };
+    let raw = serde_json::to_string(relay).map_err(|e| e.to_string())?;
+    entry.set_password(&raw).map_err(|e| format!("Windows could not save the relay token: {e}"))
 }
 
 pub fn load_credentials() -> Option<Credentials> {

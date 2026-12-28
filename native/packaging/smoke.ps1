@@ -75,6 +75,38 @@ $running = @(Get-Process icyteru-native -ErrorAction SilentlyContinue)
 if ($running.Count -ne 1) { throw "After the update $($running.Count) instances run." }
 Stop-Process $running
 if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw 'An update counted as a crash.' }
+# Hermes hands: the node connects, hides its token, and never outlives the app.
+python -m pip install --quiet websockets Pillow uiautomation
+[IO.File]::WriteAllText("$PWD\dist-relay.py", @'
+import asyncio, json, websockets
+async def serve(ws):
+    hello = json.loads(await ws.recv())
+    open("dist/hands.txt", "w").write(f"{hello['device']} {hello['token'] == 'smoke-token'}")
+    await ws.send(json.dumps({"type": "welcome"}))
+    async for _ in ws: pass
+async def main():
+    async with websockets.serve(serve, "127.0.0.1", 9377): await asyncio.sleep(120)
+asyncio.run(main())
+'@)
+$relay = Start-Process python -ArgumentList 'dist-relay.py' -PassThru
+[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\relay.json", '{"url":"ws://127.0.0.1:9377","token":"smoke-token"}')
+$kept = if (Test-Path "$env:ICYTERU_NATIVE_HOME\settings.json") { Get-Content -Raw "$env:ICYTERU_NATIVE_HOME\settings.json" | ConvertFrom-Json } else { [pscustomobject]@{} }
+$kept | Add-Member -Force hands_auto $true
+[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
+function Nodes { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hands_node.py*' }) }
+$app = Start-Process $exe -PassThru
+for ($i = 0; $i -lt 30 -and -not (Test-Path dist/hands.txt); $i++) { Start-Sleep 1 }
+if (-not (Test-Path dist/hands.txt)) { throw 'Hermes hands never connected.' }
+"hands: $(Get-Content dist/hands.txt)" | Tee-Object -Append dist/memory.txt
+if ((Get-Content dist/hands.txt) -ne 'icyteru-native True') { throw 'Hermes hands said the wrong things.' }
+if ((Nodes).Count -eq 0) { throw 'The node is not to be seen.' }
+if ((Nodes).CommandLine -match 'smoke-token') { throw 'The token is in the process list.' }
+Stop-Process $app -Force
+Start-Sleep 3
+if ((Nodes).Count -ne 0) { throw 'The node outlived the app.' }
+Stop-Process $relay
+$kept.hands_auto = $false
+[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
 foreach ($how in 'panic', 'thread', 'fault') {
   Remove-Item "$logs\*crash.txt" -ErrorAction SilentlyContinue
   $app = Start-Process $exe -ArgumentList "--break=$how" -PassThru
