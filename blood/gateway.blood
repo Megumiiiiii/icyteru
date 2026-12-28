@@ -127,18 +127,25 @@ pub fn ws_url(base: str, query: str) -> str {
 }
 
 fn cookie_from_response(resp: http.ClientResponse) -> str {
-    match resp.header("set-cookie") {
-        .Some(raw) => {
-            let val = raw.trim()
-            try {
-                let idx = val.find(";")?
-                val[0..idx].trim().clone()
-            } catch {
-                _ => val.clone()
+    let all = resp.headers.get_all("set-cookie")
+    let out = ""
+    for raw in all {
+        let val = raw.trim()
+        let pair = try {
+            let idx = val.find(";")?
+            val[0..idx].trim().clone()
+        } catch {
+            _ => val.clone()
+        }
+        if pair.len() > 0 {
+            if out.len() > 0 {
+                out = "${out}; ${pair}"
+            } else {
+                out = pair.clone()
             }
         }
-        .None => ""
     }
+    out
 }
 
 fn with_auth_headers(req: http.ClientRequest, cookie: str, token: str) -> http.ClientRequest {
@@ -395,6 +402,14 @@ test "normalize_base trims slash and whitespace" {
 test "ws_url maps http and https schemes" {
     assert ws_url("http://127.0.0.1:9119/", "") == "ws://127.0.0.1:9119/api/ws"
     assert ws_url("https://hermes.example", "native_dial=browser") == "wss://hermes.example/api/ws?native_dial=browser"
+}
+
+test "cookie_from_response joins multiple set-cookie headers" {
+    let resp = http.ClientResponse { status: 200u16 }
+    let mut_resp = resp
+    mut_resp.headers.append("Set-Cookie", "a=1; Path=/; HttpOnly")?
+    mut_resp.headers.append("Set-Cookie", "b=2; Secure")?
+    assert cookie_from_response(mut_resp) == "a=1; b=2"
 }
 
 test "list_sessions_http decodes nullable fields from stub" {
