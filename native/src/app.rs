@@ -347,6 +347,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     window.set_software_renderer(state.settings.software_renderer);
     window.set_show_thoughts(state.settings.thoughts);
     window.set_show_links(state.settings.links);
+    window.set_side_auto(state.settings.side_auto);
     window.set_version(update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")).into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
@@ -530,6 +531,7 @@ fn wire(
             let _ = tx.send(Command::ShowThoughts(state.settings.thoughts));
         }
         state.settings.links = window.get_show_links();
+        state.settings.side_auto = window.get_side_auto();
         if state.settings.grouped != window.get_group_chats() {
             state.settings.grouped = window.get_group_chats();
             sessions::paint(&window, &state);

@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
-    if icyteru_native::artifact::helped() {
+    if icyteru_native::artifact::helped() || icyteru_native::live::hosted() {
         return;
     }
     if let Err(error) = icyteru_native::app::run() {

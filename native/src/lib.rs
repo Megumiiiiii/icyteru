@@ -18,6 +18,7 @@ pub mod inbox;
 pub mod inspector;
 pub mod instance;
 pub mod listing;
+pub mod live;
 pub mod markdown;
 pub mod media;
 pub mod notice;

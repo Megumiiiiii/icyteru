@@ -23,6 +23,8 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 # Both come with slint itself; named here to wrap its backend (src/platform.rs).
 i-slint-backend-winit = "=1.19.1"
 i-slint-core = "=1.19.1"
+# Runs what a reply wrote in Slint, in a process of its own (src/live.rs).
+slint-interpreter = { version = "=1.19.1", default-features = false, features = ["compat-1-18"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "charset", "http2", "system-proxy"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "url"] }

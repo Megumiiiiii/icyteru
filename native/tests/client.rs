@@ -517,10 +517,18 @@ async fn a_steer_waits_until_it_is_read() {
     app.until("waiting again", |v| v.steers == ["telat"]).await;
     let view = app.until("next message", |v| v.steers.is_empty()).await;
     assert_eq!(last(&view), "telat");
+    // Else the next one waits in line, and the steer goes to a turn that is over.
+    app.until("at rest", |v| !v.streaming).await;
 
     // Stopping drops it at the gateway, so the words come back.
     app.send(Command::Send("team".into()));
-    app.until("busy again", |v| v.streaming && last(v) != "team").await;
+    let twice = |v: &View| v.messages.iter().filter(|m| m.text == "team").count() == 2;
+    // While a call runs a steer is read at its end, and there is nothing to return.
+    let called = |v: &View| {
+        let tools = v.messages.last().map(|m| m.tools.iter().map(|t| t.running).collect::<Vec<_>>());
+        tools == Some(vec![false, false])
+    };
+    app.until("busy again", |v| v.streaming && twice(v) && called(v)).await;
     app.send(Command::Steer("batal".into()));
     app.until("waiting to be stopped", |v| v.steers == ["batal"]).await;
     app.send(Command::Stop);

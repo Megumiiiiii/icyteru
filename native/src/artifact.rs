@@ -18,6 +18,7 @@ use slint::{ComponentHandle, VecModel};
 use crate::{
     app::{Shared, State},
     client::View,
+    live::{Act, Look, News, Program, Size},
     markdown::{self, Block},
     media, rows,
     transcript::{Message, Role},
@@ -34,6 +35,8 @@ pub enum Kind {
     Drawing,
     Diagram,
     Document,
+    /// A small program in Slint, which runs right in the panel.
+    App,
 }
 
 impl Kind {
@@ -42,6 +45,7 @@ impl Kind {
             "svg" => Self::Drawing,
             "mermaid" => Self::Diagram,
             "markdown" | "md" => Self::Document,
+            "slint" => Self::App,
             _ => Self::Page,
         }
     }
@@ -52,6 +56,7 @@ impl Kind {
             Self::Drawing => "Drawing",
             Self::Diagram => "Diagram",
             Self::Document => "Document",
+            Self::App => "App",
         }
     }
 
@@ -61,6 +66,7 @@ impl Kind {
             Self::Drawing => "svg",
             Self::Diagram => "mermaid",
             Self::Document => "markdown",
+            Self::App => "slint",
         }
     }
 
@@ -86,6 +92,10 @@ pub fn title(kind: Kind, source: &str) -> Option<String> {
             rest.or_else(|| line.strip_prefix("pie title "))
         }),
         Kind::Document => source.lines().find_map(|line| line.strip_prefix("# ")),
+        Kind::App => source
+            .lines()
+            .take(5)
+            .find_map(|line| line.trim().strip_prefix("//")?.trim().strip_prefix("title:")),
     };
     let title = title?.trim().trim_matches('"').trim();
     (!title.is_empty()).then(|| title.chars().take(80).collect())
@@ -147,6 +157,7 @@ pub struct Side {
     items: Vec<Item>,
     shown: (usize, usize),
     rows: Rc<VecModel<Row>>,
+    program: Option<Program>,
     /// Numbers what is drawn, so a late drawing of something else is dropped.
     drawn: i32,
 }
@@ -251,26 +262,73 @@ fn draw(order: &Order) -> Result<String, String> {
     answer.unwrap_or_else(|| Err("It could not be drawn.".into()))
 }
 
-fn show(window: &AppWindow, state: &mut State) {
-    state.side.drawn += 1;
-    let side = &state.side;
+/// Its names and numbers, without touching what is on show.
+fn label(window: &AppWindow, side: &Side) {
     let titles = side.items.iter().map(|item| item.title.as_str().into());
     window.set_side_titles(Rc::new(VecModel::from(titles.collect::<Vec<slint::SharedString>>())).into());
-    let Some((item, source)) = side.current() else {
-        side.rows.set_vec(vec![]);
-        window.set_side_open(false);
-        return;
-    };
-    let code = window.get_side_code();
+    let Some((item, _)) = side.current() else { return };
     window.set_side_title(item.title.as_str().into());
     window.set_side_kind(item.kind.name().into());
     window.set_side_index(side.shown.0 as i32);
     window.set_side_version(side.shown.1 as i32 + 1);
     window.set_side_versions(item.versions.len() as i32);
-    window.set_side_page(item.kind == Kind::Page);
+}
+
+/// Let go of everything that is on show.
+fn clear(window: &AppWindow, side: &mut Side) {
+    side.drawn += 1;
+    side.program = None;
+    side.rows.set_vec(vec![]);
     window.set_side_key(side.drawn);
+    window.set_side_live(false);
+    window.set_side_trouble(false);
     window.set_side_note("".into());
     window.set_side_picture(Default::default());
+    window.set_side_frame(Default::default());
+}
+
+fn hex(colour: slint::Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", colour.red(), colour.green(), colour.blue())
+}
+
+/// How large a program can be: all of the panel between its two bars.
+fn room(window: &AppWindow) -> Size {
+    let scale = window.window().scale_factor();
+    let pixels = |length: f32| (length * scale).round().clamp(1.0, 8000.0) as u32;
+    Size { width: pixels(window.get_side_body_width()), height: pixels(window.get_side_body_height()), scale }
+}
+
+fn run(window: &AppWindow, source: &str) -> Result<Program, String> {
+    let theme = window.global::<Theme>();
+    let line = theme.get_line();
+    let look = Look {
+        background: hex(theme.get_bg()),
+        ink: hex(theme.get_ink()),
+        muted: hex(theme.get_muted()),
+        line: format!("{}{:02x}", hex(line), line.alpha()),
+        card: hex(theme.get_solid()),
+        accent: hex(theme.get_accent()),
+        accent_ink: hex(theme.get_accent_ink()),
+        dark: theme.get_dark(),
+    };
+    let weak = window.as_weak();
+    Program::start(source, look, room(window), move || {
+        let _ = weak.upgrade_in_event_loop(|window| window.invoke_side_fresh());
+    })
+}
+
+fn show(window: &AppWindow, state: &mut State) {
+    clear(window, &mut state.side);
+    label(window, &state.side);
+    let Some((item, source)) = state.side.current().map(|(item, source)| (item.clone(), source.clone()))
+    else {
+        window.set_side_open(false);
+        return;
+    };
+    let source = &source;
+    let side = &mut state.side;
+    let code = window.get_side_code();
+    window.set_side_page(item.kind == Kind::Page);
     side.rows.set_vec(match item.kind {
         _ if code => rows::code(source, item.kind.lang()),
         Kind::Document => rows::document(source),
@@ -285,9 +343,6 @@ fn show(window: &AppWindow, state: &mut State) {
         Kind::Diagram => {
             window.set_side_note("Drawing…".into());
             let theme = window.global::<Theme>();
-            let hex = |colour: slint::Color| {
-                format!("#{:02x}{:02x}{:02x}", colour.red(), colour.green(), colour.blue())
-            };
             let order = Order {
                 source: source.to_string(),
                 ink: hex(theme.get_ink()),
@@ -317,6 +372,13 @@ fn show(window: &AppWindow, state: &mut State) {
                 });
             });
         }
+        Kind::App => match run(window, source) {
+            Ok(program) => {
+                side.program = Some(program);
+                window.set_side_live(true);
+            }
+            Err(error) => window.set_side_note(format!("It could not be started: {error}").into()),
+        },
         _ => {}
     }
 }
@@ -339,6 +401,7 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
     if items == state.side.items && !other {
         return;
     }
+    let was = state.side.current().map(|(_, source)| source.clone());
     let old = std::mem::replace(&mut state.side.items, items);
     let side = &state.side;
     window.set_side_count(side.items.len() as i32);
@@ -351,7 +414,12 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
     // Older messages that were loaded are no news.
     let grown = previous.streaming && !other;
     let shown = match (newest, kept) {
-        (Some(newest), _) if grown => newest,
+        // A program at work only makes room for its own next version.
+        (Some(newest), kept)
+            if grown && (side.program.is_none() || kept.is_none_or(|kept| kept.0 == newest.0)) =>
+        {
+            newest
+        }
         (_, Some(kept)) => kept,
         _ => {
             (side.items.len().saturating_sub(1), side.items.last().map_or(0, |item| item.versions.len() - 1))
@@ -359,8 +427,23 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
     };
     state.side.shown = shown;
     if other {
-        window.set_side_open(false);
-    } else if window.get_side_open() {
+        if window.get_side_open() {
+            clear(window, &mut state.side);
+            window.set_side_open(false);
+        }
+        return;
+    }
+    let source = |side: &Side| side.current().map(|(_, source)| source.clone());
+    if window.get_side_open() {
+        if source(&state.side) == was {
+            // A program that runs goes on running.
+            label(window, &state.side);
+        } else {
+            show(window, state);
+        }
+    } else if newest.is_some() && grown && state.settings.side_auto && !window.get_side_over() {
+        window.set_side_code(false);
+        window.set_side_open(true);
         show(window, state);
     }
 }
@@ -393,10 +476,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         if open {
             show(&window, &mut state);
         } else {
-            state.side.drawn += 1;
-            state.side.rows.set_vec(vec![]);
-            window.set_side_key(state.side.drawn);
-            window.set_side_picture(Default::default());
+            clear(&window, &mut state.side);
         }
     });
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -442,6 +522,53 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         }
     });
     let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_side_fresh(move || {
+        let (window, mut state) = (weak.unwrap(), shared.borrow_mut());
+        match state.side.program.as_ref().and_then(Program::take) {
+            Some(News::Picture(picture)) => window.set_side_frame(slint::Image::from_rgb8(picture)),
+            Some(News::Trouble(error)) => {
+                state.side.program = None;
+                window.set_side_live(false);
+                window.set_side_trouble(true);
+                window.set_side_note(error.into());
+            }
+            None => {}
+        }
+    });
+    let shared = state.clone();
+    let act = move |act: Act| {
+        if let Some(program) = &mut shared.borrow_mut().side.program {
+            program.act(&act);
+        }
+    };
+    let (weak, tell) = (window.as_weak(), act.clone());
+    window.on_side_fit(move || tell(Act::Resize(room(&weak.unwrap()))));
+    let tell = act.clone();
+    window.on_side_pointer(move |kind, x, y| {
+        tell(match kind {
+            0 => Act::Move(x, y),
+            1 => Act::Press(x, y),
+            2 => Act::Release(x, y),
+            _ => Act::Leave,
+        })
+    });
+    let tell = act.clone();
+    window.on_side_wheel(move |x, y, by| tell(Act::Wheel(x, y, by)));
+    window.on_side_typed(move |text, down| {
+        act(if down { Act::KeyDown(text.into()) } else { Act::KeyUp(text.into()) })
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_side_again(move || show(&weak.unwrap(), &mut shared.borrow_mut()));
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_side_ask(move || {
+        let (window, state) = (weak.unwrap(), shared.borrow());
+        let Some((item, _)) = state.side.current() else { return };
+        let ask = format!("\"{}\" does not run:\n{}\n\nPlease fix it.", item.title, window.get_side_note());
+        let draft = window.get_draft();
+        window.set_draft(if draft.is_empty() { ask.into() } else { format!("{draft}\n\n{ask}").into() });
+        window.invoke_focus_composer();
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
     window.on_side_resized(move || {
         let mut state = shared.borrow_mut();
         state.settings.side = weak.unwrap().get_side_width();
@@ -482,6 +609,10 @@ mod tests {
         assert_eq!(name("mermaid", "---\ntitle: Alur\n---\nflowchart TD").as_deref(), Some("Alur"));
         assert_eq!(name("mermaid", "pie title RAM\n\"a\": 1").as_deref(), Some("RAM"));
         assert_eq!(name("md", "x\n# Rencana\n").as_deref(), Some("Rencana"));
+        assert_eq!(
+            name("slint", "// title: Tea Timer\nexport component A { }").as_deref(),
+            Some("Tea Timer")
+        );
         assert_eq!(name("svg", "<svg><title> </title></svg>"), None);
         let odd = Item { kind: Kind::Diagram, title: "a/b: \"c\"?".into(), named: true, versions: vec![] };
         assert_eq!(file_name(&odd), "a b c.mmd");

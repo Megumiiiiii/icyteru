@@ -2539,6 +2539,25 @@ export component AppWindow inherits Window {
     in-out property <int> side-key;
     in property <image> side-picture;
     in property <string> side-note;
+    // The note is a mistake that can be told to the agent.
+    in property <bool> side-trouble;
+    in-out property <bool> side-auto;
+    // A program runs and is seen through its newest picture.
+    in property <bool> side-live;
+    in property <image> side-frame;
+    out property <length> side-body-width: max(1px, root.side-taken - 1px);
+    // Without the two bars of the panel.
+    out property <length> side-body-height: max(1px, root.height - 102px);
+    changed side-body-width => { if root.side-live { root.side-fit(); } }
+    changed side-body-height => { if root.side-live { root.side-fit(); } }
+    callback side-fit;
+    callback side-fresh;
+    callback side-again;
+    callback side-ask;
+    // 0 moved, 1 pressed, 2 released, 3 left.
+    callback side-pointer(int, float, float);
+    callback side-wheel(float, float, float);
+    callback side-typed(string, bool);
     in property <[Row]> side-rows;
     callback side-toggle;
     callback side-pick(int, int);
@@ -2548,7 +2567,7 @@ export component AppWindow inherits Window {
     callback side-browse;
     callback side-resized;
     private property <length> side-free: root.width - root.sidebar-width;
-    private property <bool> side-over: root.side-free < 720px;
+    out property <bool> side-over: root.side-free < 720px;
     private property <bool> side-shown: root.side-open && root.signed-in;
     private property <length> side-taken: root.side-over ? root.side-free : clamp(root.side-width, 320px, root.side-free - 380px);
     // Where the chat ends and the panel, or its edge, begins.
@@ -4501,6 +4520,7 @@ export component AppWindow inherits Window {
                             Heading { text: "Chat"; }
                             Toggle { text: "Show what the model thinks"; checked <=> root.show-thoughts; toggled => { root.settings-changed(); } }
                             Toggle { text: "Show cards for links in replies"; checked <=> root.show-links; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Open what a reply made beside the chat"; checked <=> root.side-auto; toggled => { root.settings-changed(); } }
                             Toggle { text: "Group the chat list by source"; checked <=> root.group-chats; toggled => { root.settings-changed(); } }
                             Toggle { text: "Low memory: draw without the GPU (after restart)"; checked <=> root.software-renderer; toggled => { root.settings-changed(); } }
                             HorizontalLayout {
@@ -4737,7 +4757,43 @@ export component AppWindow inherits Window {
                     Text { text: "Icyteru has none built in, which keeps it small. Its source is under Code."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
                     HorizontalLayout { alignment: center; Chip { text: "Open in browser"; primary: true; clicked => { root.side-browse(); } } }
                 }
-                if root.side-note != "": Text { width: parent.width - 40px; text: root.side-note; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                if root.side-live: keys := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if event.text == Key.Escape { root.focus-composer(); return accept; }
+                        root.side-typed(event.text, true);
+                        return accept;
+                    }
+                    key-released(event) => { root.side-typed(event.text, false); return accept; }
+                    Image { width: 100%; height: 100%; source: root.side-frame; image-fit: fill; }
+                    TouchArea {
+                        changed has-hover => { if !self.has-hover { root.side-pointer(3, 0, 0); } }
+                        moved => { root.side-pointer(0, self.mouse-x / 1px, self.mouse-y / 1px); }
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.move { root.side-pointer(0, self.mouse-x / 1px, self.mouse-y / 1px); }
+                            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                                keys.focus();
+                                root.side-pointer(1, self.mouse-x / 1px, self.mouse-y / 1px);
+                            }
+                            if event.button == PointerEventButton.left && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { root.side-pointer(2, self.mouse-x / 1px, self.mouse-y / 1px); }
+                        }
+                        scroll-event(event) => { root.side-wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px); return accept; }
+                    }
+                }
+                if root.side-note != "": VerticalLayout {
+                    alignment: center;
+                    padding: 20px;
+                    spacing: 12px;
+                    if root.side-trouble: Text { text: "This app does not run"; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: root.side-note; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                    if root.side-trouble: HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Chip { text: "Ask " + root.assistant + " to fix it"; primary: true; clicked => { root.side-ask(); } }
+                        Chip { text: "Try again"; clicked => { root.side-again(); } }
+                    }
+                }
             }
             Rectangle { height: 1px; background: Theme.line; }
             HorizontalLayout {
@@ -4745,6 +4801,7 @@ export component AppWindow inherits Window {
                 padding-left: 16px;
                 spacing: 8px;
                 Text { horizontal-stretch: 1; min-width: 0px; text: root.side-kind; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                if root.side-live: Chip { text: "Restart"; height: 28px; quiet: true; clicked => { root.side-again(); } }
                 if root.side-picture.width > 0: Chip { text: "−"; height: 28px; quiet: true; clicked => { side.zoom = max(0.4, side.zoom / 1.25); } }
                 if root.side-picture.width > 0: Chip { text: "+"; height: 28px; quiet: true; clicked => { side.zoom = min(6, side.zoom * 1.25); } }
                 if root.side-versions > 1: GlyphButton { height: 28px; label: "Older version"; opacity: root.side-version > 1 ? 1 : 0.35; commands: "M15 6 L9 12 L15 18"; clicked => { if root.side-version > 1 { root.side-pick(root.side-index, root.side-version - 1); } } }

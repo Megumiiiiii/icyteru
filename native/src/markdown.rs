@@ -36,7 +36,7 @@ pub enum Block {
 }
 
 const CHARTS: [&str; 5] = ["hermes-ui", "hermes_ui", "hermesui", "haui", "vivid"];
-const ARTIFACTS: [&str; 5] = ["html-preview", "widget", "html", "svg", "mermaid"];
+const ARTIFACTS: [&str; 6] = ["html-preview", "widget", "html", "svg", "mermaid", "slint"];
 /// A shorter one is an example, not a document.
 const DOCUMENT: usize = 12;
 

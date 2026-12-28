@@ -408,6 +408,71 @@ def pet_call(method, params):
     return meta
 
 
+TEA = """Ini timernya:
+
+```slint
+// title: Tea Timer
+import { Button, Slider } from "std-widgets.slint";
+
+export component TeaTimer inherits Window {
+    background: Look.background;
+    property <int> total: 180;
+    property <int> left: total;
+    property <bool> running;
+
+    function two(n: int) -> string { return n < 10 ? "0" + n : n; }
+
+    Timer {
+        interval: 1s;
+        running: root.running;
+        triggered => {
+            root.left -= 1;
+            if root.left <= 0 { root.running = false; }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 18px;
+        padding: 24px;
+        Text { text: "Tea Timer"; color: Look.muted; font-size: 15px; horizontal-alignment: center; }
+        Text {
+            text: root.left <= 0 ? "Siap diminum" : two(floor(root.left / 60)) + ":" + two(mod(root.left, 60));
+            color: root.left <= 0 ? Look.accent : Look.ink;
+            font-size: 52px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Look.line;
+            Rectangle {
+                x: 0px;
+                width: parent.width * (1 - root.left / root.total);
+                border-radius: 4px;
+                background: Look.accent;
+                animate width { duration: 300ms; }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            for menit in [1, 3, 5]: Button { text: menit + " menit"; clicked => { root.running = false; root.total = menit * 60; root.left = menit * 60; } }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            Button { text: root.running ? "Jeda" : "Mulai"; primary: true; clicked => { root.running = !root.running; } }
+            Button { text: "Ulang"; clicked => { root.running = false; root.left = root.total; } }
+        }
+    }
+}
+```
+
+Klik **Mulai** ya.
+"""
+
 ARTIFACTS = """Ini alurnya:
 
 ```mermaid
@@ -726,7 +791,7 @@ async def socket(request):
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
             await asyncio.sleep(0.4)
             await event("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "ok"}, session)
-            answer = ARTIFACTS if text == "artefak" else REPLY
+            answer = {"artefak": ARTIFACTS, "teh": TEA, "rusak": TEA.replace("font-weight", "font-berat")}.get(text, REPLY)
         offset = 0
         for start in range(0, len(answer), 12):
             chunk = answer[start:start + 12]

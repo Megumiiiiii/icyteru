@@ -85,6 +85,21 @@ $drawing.StandardInput.Close()
 $svg = $drawing.StandardOutput.ReadToEnd()
 if (-not $drawing.WaitForExit(15000) -or $svg -notmatch 'Satu' -or $svg -notmatch '"Ok"') { throw "The diagram was not drawn: $svg" }
 "diagram: $($svg.Length) characters" | Tee-Object -Append dist/memory.txt
+# A program of a reply runs in a second process too, and sends its first picture.
+$start = [Diagnostics.ProcessStartInfo]::new($exe, '--run-artifact')
+$start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+$start.UseShellExecute = $false
+$program = [Diagnostics.Process]::Start($start)
+$program.StandardInput.WriteLine('{"source":"export component A inherits Window { background: Look.accent; Text { text: \"Satu\"; color: Look.ink; } }","look":{"background":"#14101f","ink":"#ffffff","muted":"#999999","line":"#999999","card":"#1f1830","accent":"#c79bff","accent_ink":"#000000","dark":true},"size":{"width":200,"height":100,"scale":1.0}}')
+$program.StandardInput.Flush()
+$bytes = [byte[]]::new(9 + 200 * 100 * 3)
+$got = 0
+while ($got -lt $bytes.Length -and ($more = $program.StandardOutput.BaseStream.Read($bytes, $got, $bytes.Length - $got)) -gt 0) { $got += $more }
+$last = $bytes[($bytes.Length - 3)..($bytes.Length - 1)] -join ','
+if ($got -ne $bytes.Length -or $bytes[0] -ne 80 -or $last -ne '199,155,255') { throw "The program did not run: $got bytes, $last" }
+"program: $got bytes, $([Math]::Round($program.PrivateMemorySize64 / 1MB, 1)) MB" | Tee-Object -Append dist/memory.txt
+$program.StandardInput.Close()
+if (-not $program.WaitForExit(5000)) { throw 'The program outlived its panel.' }
 # Hermes hands: the node connects, hides its token, and never outlives the app.
 python -m pip install --quiet websockets Pillow uiautomation
 [IO.File]::WriteAllText("$PWD\dist-relay.py", @'
