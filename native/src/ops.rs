@@ -349,6 +349,20 @@ impl Chat {
         Ok(self.resume().await?["info"].take())
     }
 
+    /// Copy the chat into a new one; returns its id.
+    pub async fn branch(&self) -> Result<String, String> {
+        let (revision, generation) = self.fences().await?;
+        let params = json!({
+            "session_id": self.live, "request_id": format!("branch:{}", id()), "operation": "branch",
+            "payload": {}, "expected_revision": revision, "expected_generation": generation
+        });
+        let result = self.rpc("session.mutate", params).await?;
+        let made = [&result, &result["result"]].into_iter().map(|r| text(r, "branched_session_id"));
+        made.into_iter()
+            .find(|made| !made.is_empty())
+            .ok_or_else(|| "Hermes did not return the new chat.".into())
+    }
+
     pub async fn set_reasoning(&self, level: &str) -> Result<String, String> {
         let params = json!({
             "session_id": self.live, "key": "reasoning", "value": level, "scope": "session"

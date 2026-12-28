@@ -28,6 +28,7 @@ pub mod select;
 pub mod sessions;
 pub mod settings;
 pub mod theme;
+pub mod threads;
 pub mod toast;
 pub mod transcript;
 pub mod tray;

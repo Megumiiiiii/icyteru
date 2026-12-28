@@ -10,12 +10,14 @@ use crate::{
     client::{self, Command, QueueState, View},
     listing, media,
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
-    rows,
+    rows, sessions,
     transcript::Role,
     ui::{AppWindow, FileChip, ModelRow, ProjectItem, QueueItem, SlashItem},
 };
 
-const COMMANDS: [(&str, &str); 6] = [
+const COMMANDS: [(&str, &str); 8] = [
+    ("/thread", "Give a task its own chat, which reports back here"),
+    ("/branch", "Go on in a copy of this chat"),
     ("/compress", "Summarize older turns to free context window"),
     ("/status", "Show gateway and session status"),
     ("/model", "Inspect or switch the active model"),
@@ -84,6 +86,32 @@ pub fn mention(window: &AppWindow, state: &Shared, id: &str) {
     }
     paint_refs(window, &state.composer.refs);
     window.invoke_focus_composer();
+}
+
+/// Commands the app carries out itself. False when it is not one of them.
+fn own_command(
+    window: &AppWindow,
+    state: &Shared,
+    commands: &mpsc::UnboundedSender<Command>,
+    text: &str,
+) -> bool {
+    let text = text.trim();
+    let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    if !matches!(name, "/thread" | "/branch") {
+        return false;
+    }
+    let chat = state.borrow().view.active.clone();
+    if chat.is_empty() {
+        window.set_notice("Send a first message here before splitting the chat.".into());
+        return true;
+    }
+    window.set_draft("".into());
+    if name == "/thread" {
+        sessions::ask_thread(window, &chat, rest.trim());
+    } else {
+        let _ = commands.send(Command::Branch(chat));
+    }
+    true
 }
 
 /// Files read on another thread come back through a hook, because the state
@@ -411,6 +439,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_send(move |text| {
         let window = weak.unwrap();
+        if own_command(&window, &shared, &tx, &text) {
+            return;
+        }
         let draft = take(&window, &shared, &text);
         if !draft.is_empty() {
             let _ = tx.send(Command::Send(draft));
@@ -421,6 +452,9 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_send_as(move |how| {
         let window = weak.unwrap();
+        if own_command(&window, &shared, &tx, &window.get_draft()) {
+            return;
+        }
         let draft = take(&window, &shared, &window.get_draft());
         if draft.is_empty() {
             return;
@@ -535,6 +569,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     });
     let weak = window.as_weak();
     let tx = commands.clone();
+    let picking = state.clone();
     window.on_slash_pick(move |index| {
         let window = weak.unwrap();
         let picked = window.get_slash().row_data(index.max(0) as usize).filter(|_| index >= 0);
@@ -544,6 +579,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
                 window.set_draft("".into());
                 let _ = tx.send(Command::Compress);
             }
+            Some(command) if own_command(&window, &picking, &tx, &command) => {}
             Some(command) => {
                 window.set_draft(format!("{command} ").into());
                 window.invoke_focus_composer();

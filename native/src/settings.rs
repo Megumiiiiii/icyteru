@@ -63,6 +63,8 @@ pub struct Settings {
     pub folded: Vec<String>,
     /// Pinned chats in the order they were dragged to.
     pub pins: Vec<String>,
+    /// The chat each thread belongs to.
+    pub threads: HashMap<String, String>,
     /// Width of the chat list.
     pub sidebar: f32,
     /// Up to when a Telegram or Discord chat was read, by profile and chat.
@@ -98,6 +100,7 @@ impl Default for Settings {
             grouped: false,
             folded: vec![],
             pins: vec![],
+            threads: HashMap::new(),
             sidebar: 270.0,
             seen: HashMap::new(),
             notices: vec![],

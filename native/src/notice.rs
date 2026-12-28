@@ -8,6 +8,7 @@ pub enum Kind {
     Task,
     Team,
     Job,
+    Thread,
     #[default]
     Note,
 }

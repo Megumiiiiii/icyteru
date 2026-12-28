@@ -133,6 +133,7 @@ pub fn run() -> Result<(), String> {
         });
     }));
 
+    let _ = commands.send(Command::KnowThreads(state.borrow().settings.threads.clone()));
     registry::introduce();
     report::wire(&window, &state, crashed);
     report::break_on_request();
@@ -605,6 +606,15 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     {
         sessions::paint_profiles(window, &state);
     }
+    if !Arc::ptr_eq(&view.threads, &previous.threads)
+        && view.threads.iter().any(|(id, parent)| state.settings.threads.get(id) != Some(parent))
+    {
+        let known = view.threads.clone();
+        state.settings.threads.extend(known.iter().map(|(id, parent)| (id.clone(), parent.clone())));
+        let _ = state.settings.save();
+        sessions::paint(window, &state);
+    }
+    let view = &state.view;
     if !Arc::ptr_eq(&view.sessions, &previous.sessions) || view.active != previous.active {
         sessions::paint(window, &state);
     }

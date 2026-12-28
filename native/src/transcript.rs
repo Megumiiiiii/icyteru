@@ -103,6 +103,10 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn notice(id: String, timestamp: f64, notice: Notice) -> Self {
+        Self { timestamp, notice: Some(notice), ..Self::new(id, Role::Notice, String::new()) }
+    }
+
     /// The newest thought that calls followed without a word in between.
     fn hidden_preamble(&self) -> Option<usize> {
         let which = self.thoughts.iter().rposition(|t| t.after < self.tools.len())?;

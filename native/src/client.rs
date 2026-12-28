@@ -17,6 +17,7 @@ use crate::{
     gateway::{self, Conn, Credentials, LOST, SocketEvent},
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
+    threads::{self, Report, Threads},
     transcript::{Media, Message, Role, STEER, Transcript, is_delegate, is_read_steer, now},
     wiki::{self, Wiki},
 };
@@ -376,6 +377,7 @@ pub struct View {
     pub inbox: Arc<Vec<Delivery>>,
     pub jobs: Arc<Vec<Job>>,
     pub wiki: Arc<Wiki>,
+    pub threads: Arc<Threads>,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     /// The latest few, newest last.
@@ -475,6 +477,16 @@ pub enum Command {
     /// Mark a delivery read or unread.
     ReadInbox(String, bool),
     Rename(String, String),
+    /// The threads known from before.
+    KnowThreads(Threads),
+    /// Give a task its own chat, which reports to this one.
+    NewThread {
+        parent: String,
+        title: String,
+        task: String,
+    },
+    /// Go on in a copy of this chat.
+    Branch(String),
     /// Every stored row of a chat, for a file.
     ReadWhole(String, Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>),
     Open(String),
@@ -555,6 +567,10 @@ enum Input {
     Avatar(String, image::RgbaImage),
     Jobs(String, Result<Vec<Job>, String>),
     Wiki(String, wiki::Part),
+    /// The chat it belongs to, the task to give back if it failed, and the new
+    /// chat with a note.
+    ThreadMade(String, String, Option<String>, Result<(String, String), String>),
+    Report(String, String, Report),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
     News(u64, Option<(f64, Vec<News>)>),
@@ -703,6 +719,10 @@ struct Client {
     /// Prompts waiting in other chats, and those answered since the last poll.
     remote: Vec<Arc<Prompt>>,
     answered: Vec<String>,
+    /// What the threads of the open chat said, and those being read.
+    reports: HashMap<String, Report>,
+    reading: Vec<String>,
+    cards: Vec<Arc<Message>>,
     /// The list of the subagents' stored chats has to be read again.
     children_stale: bool,
     view: View,
@@ -746,6 +766,9 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         model_pick: None,
         remote: vec![],
         answered: vec![],
+        reports: HashMap::new(),
+        reading: vec![],
+        cards: vec![],
         children_stale: true,
         view: View::default(),
         dirty: false,
@@ -1025,7 +1048,7 @@ async fn stored_chats(conn: &Conn, profile: &str) -> (Vec<Vec<Session>>, bool) {
     (pages, true)
 }
 
-async fn rename_session(conn: &Conn, id: &str, profile: &str, title: &str) -> Result<(), String> {
+pub async fn rename_session(conn: &Conn, id: &str, profile: &str, title: &str) -> Result<(), String> {
     let path = format!("/api/sessions/{}", encode(id));
     let state = conn.get_json(&format!("{path}/mutation-snapshot?profile={}", encode(profile))).await?;
     if state["exists"] == false {
@@ -1324,6 +1347,10 @@ impl Client {
     fn snapshot(&self) -> View {
         let stored = self.live.as_ref().map(|l| l.stored.clone()).unwrap_or_default();
         let row = self.view.sessions.iter().find(|s| !stored.is_empty() && s.id == stored);
+        let mut messages = self.transcript.messages.clone();
+        if !messages.is_empty() {
+            threads::place(&mut messages, &self.cards, self.view.has_more);
+        }
         View {
             title: match (row, stored.is_empty()) {
                 (Some(row), _) => row.title.clone(),
@@ -1335,7 +1362,7 @@ impl Client {
             steers: self.steers.iter().filter(|s| s.chat == self.key()).map(|s| s.draft.body()).collect(),
             reviews: self.reviews.get(&self.key()).cloned().unwrap_or_default(),
             active: stored,
-            messages: self.transcript.messages.clone(),
+            messages,
             streaming: self.transcript.streaming,
             status: self.transcript.status.clone(),
             epoch: self.chat_epoch,
@@ -1364,6 +1391,7 @@ impl Client {
                     profile,
                     saved,
                     alerts: std::mem::take(&mut self.view.alerts),
+                    threads: self.view.threads.clone(),
                     ..View::default()
                 };
                 self.creds = Some(creds);
@@ -1395,7 +1423,8 @@ impl Client {
                 self.boot.clear();
                 self.news_since = None;
                 self.next_place = Place::default();
-                self.view = View { alerts: std::mem::take(&mut self.view.alerts), ..View::default() };
+                let (alerts, threads) = (std::mem::take(&mut self.view.alerts), self.view.threads.clone());
+                self.view = View { alerts, threads, ..View::default() };
             }
             Command::SelectProfile(name) => {
                 if name != self.view.profile && self.view.profiles.iter().any(|p| p.name == name) {
@@ -1452,6 +1481,21 @@ impl Client {
                     encode(&self.view.profile)
                 );
                 self.read_wiki(path, |answer| wiki::Part::Skill(name, answer));
+            }
+            Command::KnowThreads(known) => {
+                Arc::make_mut(&mut self.view.threads).extend(known);
+                self.look_at_threads();
+            }
+            Command::NewThread { parent, title, task } => self.new_thread(parent, title, task),
+            Command::Branch(id) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let profile = self.view.profile.clone();
+                self.view.notice = "Copying the chat…".into();
+                self.spawn(async move {
+                    let chat = Chat { conn, live: id.clone(), stored: id.clone(), profile: profile.clone() };
+                    let made = chat.branch().await.map(|made| (made, String::new()));
+                    Input::ThreadMade(profile, id, None, made)
+                });
             }
             Command::RunJob(id) => {
                 let Some(conn) = self.conn.clone() else { return };
@@ -1662,6 +1706,64 @@ impl Client {
         });
     }
 
+    fn offline(&mut self) {
+        self.view.notice = OFFLINE.into();
+        self.touch();
+    }
+
+    fn new_thread(&mut self, parent: String, title: String, task: String) {
+        let Some(conn) = self.conn.clone() else {
+            let chat = chat_key(&self.view.profile, &parent);
+            self.give_back_to(chat, Draft::from(task.as_str()), OFFLINE);
+            return self.touch();
+        };
+        let profile = self.view.profile.clone();
+        let mut create = self.create_params();
+        // The project of the next new chat has no say here.
+        let fields = create.as_object_mut().unwrap();
+        fields.remove("cwd");
+        fields.remove("cwd_explicit");
+        let model_too = self
+            .create_keys
+            .as_ref()
+            .is_some_and(|(_, keys)| ["model", "provider"].iter().all(|key| keys.iter().any(|k| k == key)));
+        let origin = ops::SessionRef { id: parent.clone(), title: String::new(), profile: profile.clone() };
+        self.spawn(async move {
+            let made = threads::start(conn, create, model_too, origin, &title, &task).await;
+            Input::ThreadMade(profile, parent, Some(task), made)
+        });
+    }
+
+    /// Bring the cards of the open chat up to date, and read new reports.
+    fn look_at_threads(&mut self) {
+        let chat = self.live.as_ref().map(|live| live.stored.clone()).unwrap_or_default();
+        let (profile, all) = (self.view.profile.clone(), self.view.threads.clone());
+        self.cards = threads::cards(&chat, &profile, &all, &self.view.sessions, &self.reports);
+        let Some(conn) = self.conn.clone() else { return };
+        let sessions = self.view.sessions.clone();
+        for thread in sessions.iter().filter(|s| !s.running && all.get(&s.id) == Some(&chat)) {
+            let known = self.reports.get(&thread.id).is_some_and(|r| r.updated == thread.updated);
+            if known || self.reading.contains(&thread.id) {
+                continue;
+            }
+            self.reading.push(thread.id.clone());
+            let (conn, profile, id, updated) =
+                (conn.clone(), profile.clone(), thread.id.clone(), thread.updated);
+            self.spawn(async move {
+                let path = format!(
+                    "/api/sessions/{}/messages?limit=30&offset=0&order=latest&tool_preview_chars=64&profile={}",
+                    encode(&id),
+                    encode(&profile)
+                );
+                let body = conn.get_json(&path).await;
+                // After a failure the next change of the list tries again.
+                let updated = if body.is_ok() { updated } else { -1.0 };
+                let text = threads::last_words(rows_of(&body.unwrap_or_default(), &["messages"]));
+                Input::Report(profile, id, Report { updated, text })
+            });
+        }
+    }
+
     fn read_wiki(
         &self,
         path: String,
@@ -1737,6 +1839,7 @@ impl Client {
         self.generation = 0;
         self.admission.clear();
         self.transcript = Transcript::default();
+        self.cards.clear();
         if let (Some(live), Some(conn)) = (self.live.take(), self.conn.clone())
             && !live.subscription.is_empty()
         {
@@ -1788,6 +1891,7 @@ impl Client {
             subscription: String::new(),
             profile: profile.clone(),
         });
+        self.look_at_threads();
         self.view.loading = self.transcript.messages.is_empty();
         let epoch = self.chat_epoch;
         let (rest, rest_id, rest_profile) = (conn.clone(), id.clone(), profile.clone());
@@ -2584,6 +2688,7 @@ impl Client {
                         rows = merge_sessions(vec![rows]);
                     }
                     self.view.sessions = Arc::new(rows);
+                    self.look_at_threads();
                 }
                 Err(error) => self.view.notice = format!("Could not load the chat list: {error}"),
             },
@@ -2816,6 +2921,45 @@ impl Client {
                 Err(error) => self.view.notice = format!("Could not load the schedules: {error}"),
                 _ => {}
             },
+            Input::ThreadMade(profile, parent, task, made) => {
+                self.view.notice.clear();
+                match made {
+                    Ok((id, note)) => {
+                        let threads = Arc::make_mut(&mut self.view.threads);
+                        threads.insert(id.clone(), parent);
+                        self.view.notice = note;
+                        if profile == self.view.profile {
+                            self.refresh_sessions();
+                            // A thread goes on by itself; a branch is made to be written in.
+                            if task.is_none() {
+                                self.open(id, false);
+                            }
+                        }
+                    }
+                    Err(error) => match task {
+                        Some(task) => {
+                            let reason = format!("Could not start the thread: {error}");
+                            self.give_back_to(
+                                chat_key(&profile, &parent),
+                                Draft::from(task.as_str()),
+                                &reason,
+                            );
+                        }
+                        None => self.view.notice = format!("Could not branch this chat: {error}"),
+                    },
+                }
+            }
+            Input::Report(profile, id, report) => {
+                self.reading.retain(|reading| *reading != id);
+                let old = self.reports.get(&id).filter(|_| report.updated < 0.0);
+                let text = old.map_or(report.text, |old| old.text.clone());
+                self.reports.insert(id, Report { text, ..report });
+                if profile == self.view.profile {
+                    let chat = self.live.as_ref().map(|live| live.stored.as_str()).unwrap_or("");
+                    let (all, sessions) = (&self.view.threads, &self.view.sessions);
+                    self.cards = threads::cards(chat, &profile, all, sessions, &self.reports);
+                }
+            }
             Input::Wiki(profile, part) => {
                 if !self.view.wiki.open || profile != self.view.profile {
                     return;
@@ -3076,6 +3220,8 @@ impl Client {
                 }
                 let extra = all.len().saturating_sub(10);
                 all.drain(..extra);
+                // Threads work in chats that are not open.
+                self.refresh_sessions();
             }
             Input::PollNews(epoch) => {
                 if epoch == self.conn_epoch {

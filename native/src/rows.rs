@@ -251,6 +251,7 @@ fn pieces(message: &Message, sessions: &[Session]) -> Vec<Piece> {
             notice::Kind::Task => "task",
             notice::Kind::Team => "team",
             notice::Kind::Job => "job",
+            notice::Kind::Thread => "thread",
             notice::Kind::Note => "note",
         };
         let card = Row {

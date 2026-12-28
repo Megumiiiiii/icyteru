@@ -45,7 +45,7 @@ export struct Row {
     inside: bool,
 }
 
-export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool }
+export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool, below: bool, threads: int }
 
 export struct ProfileItem { name: string, label: string, detail: string, initial: string, picture: image, has-picture: bool, current: bool, pinned: bool, hidden: bool }
 
@@ -1135,6 +1135,7 @@ component MessageRow inherits TouchArea {
                             stroke: root.entry.flag ? Theme.danger : Theme.accent;
                             commands: root.entry.badge == "task" ? "M5 7 L10 12 L5 17 M12.5 18 H19.5"
                                 : root.entry.badge == "team" ? "M9 4.5 A3.5 3.5 0 0 1 9 11.5 A3.5 3.5 0 0 1 9 4.5 Z M2.5 19.5 C2.5 12.5 15.5 12.5 15.5 19.5 M16 5 A3.4 3.4 0 0 1 16 11.4 M18 14.2 C20.5 15 21.5 17 21.5 19.5"
+                                : root.entry.badge == "thread" ? "M7 4 V13 A3 3 0 0 0 10 16 H18 M14.5 12.5 L18 16 L14.5 19.5"
                                 : root.entry.badge == "job" ? "M12 3.5 A8.5 8.5 0 1 1 11.99 3.5 Z M12 7.5 V12 L15.5 14"
                                 : "M6 3.5 H15 L19 7.5 V20.5 H6 Z M9 11 H16 M9 15 H16";
                         }
@@ -1671,10 +1672,11 @@ component SessionRow inherits Rectangle {
     callback clicked;
     callback menu;
     callback renamed(string);
+    callback fold;
     private property <int> asks: Pointer.asks;
     private property <bool> hovered: touch.has-hover || more.has-hover;
     changed asks => { if hovered && !root.item.header { Pointer.target("session", root.item.id); } }
-    height: root.item.header ? 32px : root.editing || root.item.detail != "" || root.item.pinned || root.item.running ? 50px : 38px;
+    height: root.item.header ? 32px : root.editing || root.item.detail != "" || root.item.pinned || root.item.running || root.item.threads > 0 ? 50px : 38px;
     accessible-role: button;
     accessible-label: root.item.header ? item.title + ", " + item.detail + " chats" : item.title;
     accessible-expandable: root.item.header;
@@ -1725,10 +1727,11 @@ component SessionRow inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         Caret { open: root.item.open; ink: root.hovered ? Theme.ink : Theme.muted; }
     }
+    if root.item.below: Rectangle { x: 20px; width: 1.5px; height: 100%; background: Theme.line; }
     if !root.item.header: Rectangle {
-        x: 8px;
+        x: root.item.below ? 27px : 8px;
         y: 2px;
-        width: parent.width - 16px;
+        width: parent.width - self.x - 8px;
         height: parent.height - 4px;
         border-radius: 10px;
         background: root.item.active ? Theme.accent.with-alpha(0.22) : root.hovered ? Theme.line : transparent;
@@ -1767,6 +1770,19 @@ component SessionRow inherits Rectangle {
                 spacing: 6px;
                 if root.item.running: Text { text: "Working"; color: Theme.accent; font-size: 11.5px; }
                 if root.item.pinned: Text { text: "Pinned"; color: Theme.accent; font-size: 11.5px; }
+                if root.item.threads > 0 && !root.editing: Rectangle {
+                    accessible-role: button;
+                    accessible-label: root.item.threads + (root.item.threads == 1 ? " thread" : " threads");
+                    accessible-expandable: true;
+                    accessible-expanded: root.item.open;
+                    accessible-action-default => { root.fold(); }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        Text { text: root.item.threads + (root.item.threads == 1 ? " thread" : " threads"); color: fold-touch.has-hover ? Theme.ink : Theme.accent; font-size: 11.5px; }
+                        VerticalLayout { alignment: center; Drawn { width: 10px; height: 10px; commands: root.item.open ? Sign.open : Sign.closed; stroke: fold-touch.has-hover ? Theme.ink : Theme.accent; } }
+                    }
+                    fold-touch := TouchArea { mouse-cursor: pointer; clicked => { root.fold(); } }
+                }
                 if root.editing || root.item.detail != "": Text { horizontal-stretch: 1; text: root.editing ? "Enter saves, Esc cancels" : root.item.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; }
             }
         }
@@ -2385,6 +2401,10 @@ export component AppWindow inherits Window {
     in property <bool> projects-loaded;
     callback open-projects;
     callback pick-project(string);
+    in property <string> thread-parent;
+    in-out property <string> thread-title;
+    // Of the chat, what it is called, and what it should do.
+    callback start-thread(string, string, string);
     in property <bool> project-busy;
     in property <string> project-error;
     callback suggest-folder(string) -> string;
@@ -2704,6 +2724,7 @@ export component AppWindow inherits Window {
                         dropped => { root.session-dropped(Drag.x > root.sidebar-width && Drag.y >= composer-area.absolute-position.y); }
                         menu => { root.ask(false); Pointer.target("session", item.id); }
                         renamed(title) => { root.renamed(item.id, title); }
+                        fold => { root.toggle-group("thread:" + item.id); }
                     }
                 }
                 HorizontalLayout {
@@ -3468,6 +3489,81 @@ export component AppWindow inherits Window {
                 Chip { text: "Back"; quiet: true; clicked => { root.menu = "project"; root.open-projects(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Chip { text: root.project-busy ? "Creating…" : "Create"; primary: true; enabled: ready; clicked => { create(); } }
+            }
+        }
+    }
+
+    if root.menu == "thread": Rectangle {
+        property <bool> ready: root.thread-title != "" && task.text != "";
+        function start() {
+            if self.ready {
+                root.menu = "";
+                root.start-thread(root.thread-parent, root.thread-title, task.text);
+            }
+        }
+        x: root.sidebar-width + (root.width - root.sidebar-width - self.width) / 2;
+        y: max(20px, (root.height - self.height) / 2);
+        width: min(460px, root.width - root.sidebar-width - 40px);
+        height: thread-form.preferred-height;
+        background: Theme.solid;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        TouchArea { }
+        init => { if root.thread-title == "" { thread-name.focus(); } else { task.focus(); } }
+        thread-form := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text { text: "New thread"; color: Theme.ink; font-size: 14.5px; font-weight: 600; }
+            thread-name := Field { placeholder: "Title"; text <=> root.thread-title; accepted => { task.focus(); } }
+            Rectangle {
+                height: 120px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: task.has-focus ? Theme.accent : Theme.line;
+                background: Theme.bg.with-alpha(0.35);
+                clip: true;
+                if task.text == "": Text { x: 11px; y: 9px; width: parent.width - 22px; text: "What should be done there?"; color: Theme.muted; font-size: 13.5px; }
+                task-area := Flickable {
+                    x: 11px;
+                    y: 9px;
+                    width: parent.width - 22px;
+                    height: parent.height - 18px;
+                    content-width: self.width;
+                    content-height: max(self.height, task.preferred-height);
+                    task := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        single-line: false;
+                        wrap: word-wrap;
+                        color: Theme.ink;
+                        font-size: 13.5px;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.accent-ink;
+                        accessible-label: "Task";
+                        cursor-position-changed(at) => {
+                            if at.y + task-area.content-y < 0px { task-area.content-y = -at.y; }
+                            else if at.y + 20px + task-area.content-y > task-area.height { task-area.content-y = task-area.height - at.y - 20px; }
+                        }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape { root.menu = ""; return accept; }
+                            if event.text == Key.Return && !event.modifiers.shift { start(); return accept; }
+                            return reject;
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "It works on its own, in the same project and with the same model. Its report shows up as a card in this chat.";
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: "Cancel"; quiet: true; clicked => { root.menu = ""; } }
+                Chip { text: "Start"; primary: true; enabled: ready; clicked => { start(); } }
             }
         }
     }

@@ -11,6 +11,7 @@ use crate::{
     client::{Command, Session},
     composer, media,
     settings::Settings,
+    threads,
     transcript::{Message, Role, Transcript},
     ui::{AppWindow, Drag, ProfileItem, SessionItem},
 };
@@ -52,6 +53,36 @@ fn item(session: &Session, active: &str) -> SessionItem {
     }
 }
 
+/// Names a chat with threads among the folded groups.
+fn fold_key(id: &str) -> String {
+    format!("thread:{id}")
+}
+
+/// Threads stand under the chat they came from. A search and a pin take them out.
+fn nest(found: &[&Session], active: &str, needle: &str, settings: &Settings) -> Vec<SessionItem> {
+    let above = |s: &Session| {
+        let root = threads::root(&settings.threads, &s.id);
+        let below =
+            needle.is_empty() && !s.pinned && root != s.id && found.iter().any(|other| other.id == root);
+        below.then(|| root.to_string())
+    };
+    let parents: Vec<Option<String>> = found.iter().map(|s| above(s)).collect();
+    let mut out = Vec::new();
+    for (session, _) in found.iter().zip(&parents).filter(|(_, parent)| parent.is_none()) {
+        let own = || found.iter().zip(&parents).filter(|(_, parent)| parent.as_deref() == Some(&session.id));
+        let count = own().count() as i32;
+        let open = !settings.folded.contains(&fold_key(&session.id));
+        // Folded away, their work still shows.
+        let busy = !open && own().any(|(thread, _)| thread.running);
+        let shown = item(session, active);
+        out.push(SessionItem { threads: count, open, running: shown.running || busy, ..shown });
+        if open {
+            out.extend(own().map(|(thread, _)| SessionItem { below: true, ..item(thread, active) }));
+        }
+    }
+    out
+}
+
 fn arrange(sessions: &[Session], needle: &str, active: &str, settings: &Settings) -> Vec<SessionItem> {
     let needle = needle.trim().to_lowercase();
     let mut found: Vec<&Session> = sessions
@@ -65,7 +96,7 @@ fn arrange(sessions: &[Session], needle: &str, active: &str, settings: &Settings
     let place = |s: &Session| settings.pins.iter().position(|id| *id == s.id).unwrap_or(usize::MAX);
     found.sort_by_key(|s| if s.pinned { (0, place(s)) } else { (1, 0) });
     if !settings.grouped {
-        return found.into_iter().map(|s| item(s, active)).collect();
+        return nest(&found, active, &needle, settings);
     }
     let mut labels: Vec<String> = Vec::new();
     for session in &found {
@@ -91,11 +122,9 @@ fn arrange(sessions: &[Session], needle: &str, active: &str, settings: &Settings
         });
         if open {
             // The heading already names the source.
-            out.extend(
-                members
-                    .into_iter()
-                    .map(|s| item(&Session { source: String::new(), ..(**s).clone() }, active)),
-            );
+            let bare: Vec<Session> =
+                members.into_iter().map(|s| Session { source: String::new(), ..(**s).clone() }).collect();
+            out.extend(nest(&bare.iter().collect::<Vec<_>>(), active, &needle, settings));
         }
     }
     out
@@ -195,8 +224,17 @@ pub fn menu(state: &State, id: &str) -> Vec<(&'static str, &'static str)> {
         ("mention", "Mention in this chat"),
         if pinned { ("unpin", "Unpin") } else { ("pin", "Pin to the top") },
         ("rename", "Rename"),
+        ("thread", "New thread…"),
+        ("branch", "Branch this chat"),
         ("export", "Export as Markdown…"),
     ]
+}
+
+/// Ask what a new thread of this chat should do.
+pub fn ask_thread(window: &AppWindow, parent: &str, title: &str) {
+    window.set_thread_parent(parent.into());
+    window.set_thread_title(title.into());
+    window.set_menu("thread".into());
 }
 
 pub fn pick(
@@ -211,6 +249,8 @@ pub fn pick(
         "mention" => composer::mention(window, state, &id),
         "pin" | "unpin" => drop(commands.send(Command::Pin(id, action == "pin"))),
         "rename" => window.set_renaming(id.into()),
+        "thread" => ask_thread(window, &id, ""),
+        "branch" => drop(commands.send(Command::Branch(id))),
         _ => export(window, state, commands, id),
     }
 }
@@ -382,6 +422,12 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         paint(&weak.unwrap(), &state);
     });
 
+    let tx = commands.clone();
+    window.on_start_thread(move |parent, title, task| {
+        let title: String = title.trim().chars().take(100).collect();
+        drop(tx.send(Command::NewThread { parent: parent.into(), title, task: task.trim().into() }));
+    });
+
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_renamed(move |id, title| {
         let window = weak.unwrap();
@@ -428,6 +474,30 @@ mod tests {
         let settings = Settings { grouped: true, folded: vec!["Telegram".into()], ..Settings::default() };
         assert_eq!(titles("", &settings), ["Telegram", "Local", "Satu"]);
         assert_eq!(titles("dua", &settings), ["Telegram", "Dua"]);
+    }
+
+    #[test]
+    fn threads_stand_under_their_chat() {
+        let chats = sessions_from(&json!([
+            {"id": "t2", "title": "T2", "running": true}, {"id": "x", "title": "X"}, {"id": "t1", "title": "T1"},
+            {"id": "a", "title": "A"}, {"id": "lost", "title": "L"},
+        ]));
+        let threads = [("t1", "a"), ("t2", "t1"), ("lost", "gone")].map(|(x, y)| (x.into(), y.into()));
+        let mut settings = Settings { threads: threads.into(), ..Settings::default() };
+        let shown = |needle: &str, settings: &Settings| -> Vec<(String, bool, bool)> {
+            let items = arrange(&chats, needle, "", settings);
+            items.iter().map(|i| (i.id.to_string(), i.below, i.running)).collect()
+        };
+        let row = |id: &str, below, running| (id.to_string(), below, running);
+        let open =
+            [row("x", false, false), row("a", false, false), row("t2", true, true), row("t1", true, false)];
+        assert_eq!(shown("", &settings), [&open[..], &[row("lost", false, false)]].concat());
+        assert_eq!(shown("t1", &settings), [row("t1", false, false)]);
+        settings.folded.push(fold_key("a"));
+        assert_eq!(
+            shown("", &settings),
+            [row("x", false, false), row("a", false, true), row("lost", false, false)]
+        );
     }
 
     #[test]

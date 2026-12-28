@@ -344,6 +344,9 @@ async def socket(request):
                              "tool_calls": [{"id": f"h{step}", "function": {"name": name, "arguments": json.dumps(args)}}]})
                 rows.append({"role": "tool", "tool_call_id": f"h{step}", "content": json.dumps(result), "timestamp": time.time()})
             answer = "Sudah selesai, semuanya aman."
+        elif text.startswith("@session:default/") and "utas" in text:
+            await asyncio.sleep(3)
+            answer = "**Laporan:** utasnya beres.\n\n1. Satu\n2. Dua"
         elif text == "tugas":
             rows.append({"role": "user", "display_kind": "steer", "timestamp": time.time(), "content":
                          "[OUT-OF-BAND USER MESSAGE x]\n[IMPORTANT: Background process proc_1 completed normally (exit code 0).\n"
@@ -496,16 +499,18 @@ async def socket(request):
         elif method == "inbox.read":
             (READ.add if params["read"] else READ.discard)(params["session_id"])
         elif method == "runtime.describe":
-            result = {"session_create": {"sources": ["gui", "tui"], "parameters": ["source", "request_id", "client"]}}
+            result = {"session_create": {"sources": ["gui", "tui"], "parameters": ["source", "request_id", "client", "cwd", "cwd_explicit", "model", "provider", "title"]}}
         elif method == "session.list":
             rows = [{"id": key, "title": f"Obrolan {key}", "source": "gui", "model": "opencode/deepseek-v4.1-flash",
-                     "last_active": 100, "message_count": len(value)} for key, value in STORE.items() if key != "jadwal"]
+                     "last_active": value[-1]["timestamp"] if value and key.startswith("new") else 100, "running": key in RUNNING, "message_count": len(value)} for key, value in STORE.items() if key != "jadwal"]
             rows += [{"id": f"x{n}", "title": f"Sesi lama {n}", "source": "telegram", "last_active": 90 - n, "message_count": 2} for n in range(80)]
             rows.append({"id": "jadwal", "title": "Laporan pagi", "source": "cron", "last_active": 200, "message_count": 5})
             for row in rows:
                 row.update(title=TITLES.get(row["id"], row["title"]), pinned=row["id"] in PINS)
             result = {"sessions": rows if params.get("profile") == "default" else []}
         elif method == "session.create":
+            # A title would open the chat that has it, and a parent is refused.
+            assert set(params) <= {"source", "request_id", "client", "cwd", "cwd_explicit", "model", "provider", "profile"}, params
             key = f"new{len(STORE)}"
             STORE[key] = []
             assert bool(params.get("cwd")) == bool(params.get("cwd_explicit"))
@@ -513,7 +518,7 @@ async def socket(request):
             result = {"session_id": key, "stored_session_id": key}
         elif method == "session.resume":
             result = {"session_id": params["session_id"], "subscription_id": "s", "running": params["session_id"] in RUNNING, "messages_omitted": True,
-                      "execution_generation": 3, "revision": 1, "info": place(params["session_id"])}
+                      "execution_generation": 3, "revision": 1, "info": {**place(params["session_id"]), "model": "deepseek-v4.1-flash", "provider": "opencode"}}
         elif method == "projects.list":
             result = {"active_id": None, "projects": [
                 {"id": f"p{n}", "name": name, "primary_path": f"/home/u/{name}", "archived": name == "lama", "agents": agents}
@@ -526,6 +531,12 @@ async def socket(request):
                 continue
             MADE.append({"id": "baru", "name": params["name"], "primary_path": path, "agents": [params["profile"]]})
             result = {"project": MADE[-1]}
+        elif method == "session.mutate" and params["operation"] == "branch":
+            assert params["expected_revision"] == 1 and params["expected_generation"] == 3 and params["payload"] == {}
+            key = f"new{len(STORE)}"
+            STORE[key] = list(STORE[params["session_id"]])
+            TITLES[key] = "Cabang"
+            result = {"branched_session_id": key, "copied_messages": len(STORE[key])}
         elif method == "session.mutate" and params["operation"] == "workspace":
             assert params["expected_revision"] == 1 and params["expected_generation"] == 3 and params["request_id"]
             PLACES[params["session_id"]] = params["payload"]["cwd"]

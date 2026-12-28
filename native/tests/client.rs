@@ -709,3 +709,54 @@ async fn a_notice_is_not_a_message_of_the_user() {
     assert_eq!((notice.title.as_str(), notice.about.as_str()), ("Background task finished", "npm test"));
     assert_eq!(view.messages[2].text, "udah kah?");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_works_aside_and_reports_back() {
+    use icyteru_native::{notice::Kind, transcript::Role};
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::KnowThreads([("lama".to_string(), "short".to_string())].into()));
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Open("short".into()));
+    app.until("the chat", |v| v.active == "short" && !v.messages.is_empty()).await;
+    app.send(Command::NewThread {
+        parent: "short".into(),
+        title: "Urusan".into(),
+        task: "kerjain utas".into(),
+    });
+    let card = |v: &View| v.messages.last().and_then(|m| m.notice.clone()).filter(|n| n.kind == Kind::Thread);
+    let view = app.until("it works", |v| card(v).is_some_and(|n| n.title == "Thread working: Urusan")).await;
+    // The chat itself stays open and free.
+    assert_eq!((view.active.as_str(), view.streaming, view.threads.len()), ("short", false, 2));
+    app.send(Command::Send("halo".into()));
+    app.until("an answer meanwhile", |v| {
+        !v.streaming
+            && v.messages.last().is_some_and(|m| m.role == Role::Assistant || m.notice.is_some())
+            && v.messages.iter().any(|m| m.text == "halo")
+    })
+    .await;
+    let done = |v: &View| {
+        v.messages.iter().filter_map(|m| m.notice.clone()).find(|n| n.title == "Thread report: Urusan")
+    };
+    // Any event of another chat makes it look.
+    app.send(Command::Open("long".into()));
+    app.until("another chat", |v| v.active == "long").await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    app.send(Command::Send("halo".into()));
+    app.until("sent there", |v| !v.streaming && v.messages.iter().any(|m| m.text == "halo")).await;
+    app.send(Command::Open("short".into()));
+    let view = app.until("the report", |v| v.active == "short" && done(v).is_some()).await;
+    let report = done(&view).unwrap();
+    assert!(report.body.starts_with("**Laporan:** utasnya beres."), "{}", report.body);
+    assert!(report.about.starts_with("Laporan: utasnya") && report.body.contains("Open this thread"));
+
+    // A branch takes everything along and is opened.
+    app.send(Command::Branch("short".into()));
+    let view = app.until("the branch", |v| v.active.starts_with("new") && !v.messages.is_empty()).await;
+    assert_eq!(view.threads.get(&view.active).map(String::as_str), Some("short"));
+    // What fails gives the task back.
+    app.send(Command::Disconnect);
+    app.send(Command::NewThread { parent: "short".into(), title: "x".into(), task: "jangan hilang".into() });
+    let view = app.until("given back", |v| !v.restore.is_empty()).await;
+    assert_eq!(view.restore[0].2.text, "jangan hilang");
+}
