@@ -60,6 +60,13 @@ export struct WikiTopic { name: string, note: string }
 // A place in a chat, or a row of text.
 export struct WikiLine { entry: bool, chat: string, title: string, time: string, text: string, row: Row }
 
+export struct GroupItem { id: string, name: string, detail: string }
+
+// A row of a group chat: who speaks, a notice, or a part of what was said.
+export struct GroupLine { name: string, initial: string, picture: image, has-picture: bool, time: string, notice: string, row: Row }
+
+export struct GroupMember { profile: string, label: string, initial: string, picture: image, has-picture: bool, chosen: bool }
+
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
 
 export struct Toast { id: string, text: string, detail: string, level: int, open: bool }
@@ -2201,6 +2208,55 @@ component WikiEntry inherits Rectangle {
     }
 }
 
+component GroupRow inherits Rectangle {
+    in property <GroupItem> item;
+    in property <bool> current;
+    callback clicked;
+    height: 50px;
+    accessible-role: button;
+    accessible-label: item.name + ", " + item.detail;
+    accessible-action-default => { touch.clicked(); }
+    Rectangle {
+        y: 1px;
+        height: parent.height - 2px;
+        border-radius: 10px;
+        background: root.current ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.line : transparent;
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: center;
+            spacing: 2px;
+            Text { min-width: 0px; text: root.item.name; color: Theme.ink; font-size: 13.5px; font-weight: root.current ? 600 : 400; overflow: elide; }
+            Text { min-width: 0px; text: root.item.detail; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+component SeatRow inherits Rectangle {
+    in property <GroupMember> seat;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    border-radius: 10px;
+    background: seat.chosen ? Theme.accent.with-alpha(0.16) : touch.has-hover && enabled ? Theme.line : transparent;
+    opacity: enabled || seat.chosen ? 1 : 0.45;
+    accessible-role: checkbox;
+    accessible-label: seat.label;
+    accessible-checkable: true;
+    accessible-checked: seat.chosen;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Avatar { width: 26px; picture: root.seat.picture; has-picture: root.seat.has-picture; initial: root.seat.initial; } }
+        Text { horizontal-stretch: 1; min-width: 0px; text: root.seat.label; color: Theme.ink; font-size: 13.5px; overflow: elide; vertical-alignment: center; }
+        if root.seat.chosen: VerticalLayout { alignment: center; Drawn { commands: Sign.check; stroke: Theme.accent; stroke-width: 1.8px; } }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component SignIn inherits Rectangle {
     in-out property <string> url;
     in-out property <string> username;
@@ -2353,6 +2409,33 @@ export component AppWindow inherits Window {
     in property <string> wiki-made;
     in property <[WikiTopic]> wiki-topics;
     in property <[WikiLine]> wiki-lines;
+    in property <[GroupItem]> groups;
+    in property <string> groups-note;
+    in property <string> group-id;
+    in property <string> group-name;
+    in property <string> group-error;
+    in property <bool> group-loading;
+    in property <bool> group-sending;
+    in property <bool> group-working;
+    in property <[GroupLine]> group-lines;
+    in-out property <string> group-draft;
+    in property <[GroupMember]> group-seats;
+    in-out property <int> group-chosen;
+    in-out property <bool> group-new;
+    in-out property <string> group-title;
+    callback groups-visible(bool);
+    callback open-group(string);
+    callback send-group(string);
+    callback stop-group;
+    callback disband-group(string);
+    callback choose-seat(int);
+    callback make-group(string);
+    // Counts up when something was said, for the list to follow.
+    in-out property <int> group-news;
+    public function group-end() { root.group-news += 1; }
+    private property <bool> groups-open: root.page == "groups" && root.signed-in;
+    changed groups-open => { root.groups-visible(self.groups-open); }
+    changed group-id => { if root.group-id != "" { root.group-new = false; } root.group-draft = ""; }
     // "off", "starting", "connected" or "lost".
     in property <string> hands-state: "off";
     in property <string> hands-note;
@@ -2808,6 +2891,12 @@ export component AppWindow inherits Window {
                         current: root.page == "bots";
                         commands: "M7 8 H17 A2.5 2.5 0 0 1 19.5 10.5 V16.5 A2.5 2.5 0 0 1 17 19 H7 A2.5 2.5 0 0 1 4.5 16.5 V10.5 A2.5 2.5 0 0 1 7 8 Z M12 8 V4.5 M10.8 4 H13.2 M9 12.2 V14.2 M15 12.2 V14.2 M2.5 12 V15 M21.5 12 V15";
                         clicked => { root.page = root.page == "bots" ? "" : "bots"; }
+                    }
+                    HeadButton {
+                        label: "Groups";
+                        current: root.page == "groups";
+                        commands: "M4.5 5 H14 A2 2 0 0 1 16 7 V11.5 A2 2 0 0 1 14 13.5 H9 L5.5 16.5 V13.5 H4.5 A2 2 0 0 1 2.5 11.5 V7 A2 2 0 0 1 4.5 5 Z M19 9.5 H19.5 A2 2 0 0 1 21.5 11.5 V15.5 A2 2 0 0 1 19.5 17.5 H18.7 V20.5 L15.2 17.5 H11.5 A2 2 0 0 1 9.6 16.2";
+                        clicked => { root.group-new = false; root.page = root.page == "groups" ? "" : "groups"; }
                     }
                 }
                 HorizontalLayout {
@@ -4452,6 +4541,232 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.wiki-shown == "" && root.wiki-topics.length > 0: Text { text: "Pick one from the list"; color: Theme.muted; font-size: 14px; }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.groups-open: Rectangle {
+        property <bool> confirm;
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
+        background: Theme.panel;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.page = ""; return accept; }
+                return reject;
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 24px;
+                padding-right: 20px;
+                spacing: 12px;
+                Text { text: "Groups"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.group-new ? "New group" : root.group-name; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                if root.group-id != "" && !root.group-new: Chip {
+                    text: confirm ? "Really disband?" : "Disband";
+                    quiet: !confirm;
+                    height: 28px;
+                    clicked => {
+                        if confirm { root.disband-group(root.group-id); }
+                        confirm = !confirm;
+                    }
+                }
+                Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: clamp((root.width - root.sidebar-width) * 0.3, 170px, 250px);
+                    padding: 10px;
+                    spacing: 8px;
+                    Chip { text: "New group"; clicked => { confirm = false; root.group-title = ""; root.group-new = true; } }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        ListView {
+                            width: 100%;
+                            height: 100%;
+                            for item in root.groups: GroupRow {
+                                item: item;
+                                current: item.id == root.group-id && !root.group-new;
+                                clicked => { confirm = false; root.group-new = false; root.open-group(item.id); }
+                            }
+                        }
+                        if root.groups-note != "" && (root.groups.length == 0 || !root.group-new): Text {
+                            x: 10px;
+                            y: root.groups.length == 0 ? 8px : parent.height - self.height - 8px;
+                            width: parent.width - 20px;
+                            text: root.groups-note;
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.line; }
+                if root.group-new: VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: min(400px, root.width - root.sidebar-width - 290px);
+                            spacing: 10px;
+                            Text { text: "New group"; color: Theme.ink; font-size: 15px; font-weight: 600; }
+                            Text { text: "Pick 2 to 6 agents. They all answer in the same room."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            Field { init => { self.focus(); } placeholder: "Group name"; text <=> root.group-title; escape-clears: false; accepted => { root.make-group(root.group-title); } }
+                            Rectangle {
+                                height: min(280px, max(44px, root.group-seats.length * 46px));
+                                Flickable {
+                                    content-width: self.width;
+                                    content-height: root.group-seats.length * 46px;
+                                    for seat[index] in root.group-seats: SeatRow {
+                                        y: index * 46px;
+                                        width: parent.width;
+                                        seat: seat;
+                                        enabled: root.group-chosen < 6;
+                                        clicked => { root.choose-seat(index); }
+                                    }
+                                }
+                            }
+                            if root.group-seats.length < 2: Text { text: "A group needs at least two agents on this Hermes."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            if root.groups-note != "" && root.groups.length > 0: Text { text: root.groups-note; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { horizontal-stretch: 1; text: root.group-chosen + " of 6"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                Chip { text: "Cancel"; quiet: true; clicked => { root.group-new = false; } }
+                                Chip { text: "Create"; primary: true; enabled: root.group-chosen >= 2 && root.group-title != ""; clicked => { root.make-group(root.group-title); } }
+                            }
+                        }
+                    }
+                }
+                if !root.group-new: VerticalLayout {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        group-list := ListView {
+                            property <bool> follow: true;
+                            property <int> news: root.group-news;
+                            width: 100%;
+                            height: 100%;
+                            function down() {
+                                if root.group-lines.length > 0 {
+                                    self.ensure-row-visible(root.group-lines.length - 1, ScrollBehavior.instant);
+                                    self.content-y = min(0px, self.visible-height - self.content-height);
+                                }
+                            }
+                            init => { self.down(); }
+                            changed news => { if self.follow { self.down(); } }
+                            changed content-height => { if self.follow { self.down(); } }
+                            scrolled => { self.follow = self.content-y - 40px <= self.visible-height - self.content-height; }
+                            for line in root.group-lines: Rectangle {
+                                VerticalLayout {
+                                    if line.name != "": HorizontalLayout {
+                                        padding-left: (group-list.width - min(group-list.width - 40px, 820px)) / 2;
+                                        padding-right: self.padding-left;
+                                        padding-top: 16px;
+                                        padding-bottom: 2px;
+                                        spacing: 9px;
+                                        alignment: start;
+                                        Avatar { width: 26px; picture: line.picture; has-picture: line.has-picture; initial: line.initial; }
+                                        Text { text: line.name; color: Theme.ink; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                                        Text { text: line.time; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                                    }
+                                    if line.notice != "": Text {
+                                        height: 34px;
+                                        text: line.notice;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if line.name == "" && line.notice == "": MessageRow {
+                                        // No part of the chat's selection.
+                                        index: -1;
+                                        entry: line.row;
+                                        copy(text) => { root.copy(text); }
+                                        open-link(link) => { root.open-link(link); }
+                                        open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.group-lines.length == 0: Text {
+                            text: root.group-id == "" ? (root.groups.length == 0 ? "Create a group to talk with several agents at once" : "Pick a group") : root.group-loading ? "Loading…" : "Say something to start the conversation";
+                            color: Theme.muted;
+                            font-size: 14px;
+                        }
+                    }
+                    if root.group-id != "": VerticalLayout {
+                        padding: 12px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        spacing: 8px;
+                        if root.group-error != "": Text { text: root.group-error; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
+                        if root.group-working: Text { text: "The agents are answering…"; color: Theme.muted; font-size: 12.5px; }
+                        Rectangle {
+                            height: group-row.preferred-height;
+                            border-radius: 20px;
+                            border-width: 1px;
+                            border-color: group-input.has-focus ? Theme.accent : Theme.line;
+                            background: Theme.card;
+                            group-row := HorizontalLayout {
+                                padding: 8px;
+                                padding-left: 16px;
+                                spacing: 10px;
+                                group-field := Flickable {
+                                    horizontal-stretch: 1;
+                                    height: max(34px, min(group-input.preferred-height, 150px));
+                                    content-width: self.width;
+                                    content-height: group-input.height;
+                                    group-input := TextInput {
+                                        width: group-field.width;
+                                        height: max(group-field.height, self.preferred-height);
+                                        text <=> root.group-draft;
+                                        read-only: root.group-sending;
+                                        single-line: false;
+                                        wrap: word-wrap;
+                                        color: Theme.ink;
+                                        font-size: 14.5px;
+                                        vertical-alignment: center;
+                                        selection-background-color: Theme.accent;
+                                        selection-foreground-color: Theme.accent-ink;
+                                        accessible-label: "Message to the group";
+                                        init => { self.focus(); }
+                                        cursor-position-changed(at) => {
+                                            if at.y + group-field.content-y < 0px { group-field.content-y = -at.y; }
+                                            else if at.y + 22px + group-field.content-y > group-field.height { group-field.content-y = group-field.height - at.y - 22px; }
+                                        }
+                                        key-pressed(event) => {
+                                            if event.text == Key.Return && !event.modifiers.shift {
+                                                group-list.follow = true;
+                                                root.send-group(self.text);
+                                                return accept;
+                                            }
+                                            return reject;
+                                        }
+                                        if self.text == "" && self.preedit-text == "": Text { x: 0; height: 100%; text: "Message " + root.group-name; color: Theme.muted; font-size: 14.5px; vertical-alignment: center; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: end;
+                                    SendButton {
+                                        stop: root.group-working && root.group-draft == "";
+                                        enabled: root.online && !root.group-sending;
+                                        clicked => {
+                                            if self.stop { root.stop-group(); } else { group-list.follow = true; root.send-group(root.group-draft); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

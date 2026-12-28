@@ -817,3 +817,46 @@ async fn a_chat_tells_how_full_it_is() {
     app.send(Command::NewChat);
     app.until("empty again", |v| v.active.is_empty() && v.usage.percent.is_none()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_is_made_talked_to_and_disbanded() {
+    use icyteru_native::groups::Said;
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::ShowGroups(true));
+    app.until("nothing yet", |v| !v.groups.loading && v.groups.seats.len() == 3).await;
+    let members = vec!["default".to_string(), "rin".to_string()];
+    app.send(Command::MakeGroup { name: "Rapat".into(), members });
+    let view = app.until("the new room", |v| v.groups.list.len() == 1 && !v.groups.room.loading).await;
+    assert_eq!(view.groups.room.id, view.groups.list[0].id);
+    assert_eq!(view.groups.list[0].members[1].profile, "rin");
+
+    app.send(Command::SendGroup("halo".into()));
+    app.until("they work", |v| v.groups.room.working && !v.groups.room.sending).await;
+    let view =
+        app.until("both answered", |v| !v.groups.room.working && v.groups.room.events.len() == 3).await;
+    let said: Vec<_> = view.groups.room.events.iter().map(|e| e.said.clone()).collect();
+    assert_eq!(said, [Said::Me, Said::Agent("default".into()), Said::Agent("rin".into())]);
+
+    app.send(Command::SendGroup("lagi".into()));
+    app.until("they work again", |v| v.groups.room.working).await;
+    app.send(Command::StopGroup);
+    app.until("stopped", |v| {
+        !v.groups.room.working && v.groups.room.events.iter().any(|e| e.said == Said::Notice)
+    })
+    .await;
+
+    // Reopened, the whole log is read again.
+    let (id, count) = {
+        let view = app.views.borrow();
+        (view.groups.room.id.clone(), view.groups.room.events.len())
+    };
+    app.send(Command::ShowGroups(false));
+    app.until("closed", |v| v.groups.list.is_empty() && v.groups.room.id.is_empty()).await;
+    app.send(Command::ShowGroups(true));
+    app.send(Command::OpenGroup(id.clone()));
+    app.until("read again", |v| v.groups.room.events.len() == count).await;
+    app.send(Command::DisbandGroup(id));
+    app.until("gone", |v| v.groups.list.is_empty() && v.groups.room.id.is_empty() && !v.groups.loading).await;
+}

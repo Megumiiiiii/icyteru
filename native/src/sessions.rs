@@ -165,7 +165,7 @@ fn move_pin(settings: &mut Settings, sessions: &[Session], id: &str, over: &str,
 
 /// A round picture in the exact size it is drawn in; clipping and scaling are
 /// both coarse without a GPU.
-fn round(picture: &image::RgbaImage, size: u32) -> slint::Image {
+pub fn round(picture: &image::RgbaImage, size: u32) -> slint::Image {
     let mut small = image::imageops::resize(picture, size, size, image::imageops::FilterType::Triangle);
     let radius = size as f32 / 2.0;
     for (x, y, pixel) in small.enumerate_pixels_mut() {

@@ -17,7 +17,7 @@ use crate::{
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
-    hands, inbox, inspector,
+    groups, hands, inbox, inspector,
     instance::{self, Request},
     media, platform, registry, report,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
@@ -412,6 +412,7 @@ fn wire(
     wiki::wire(window, state, commands);
     usage::wire(window, state, commands);
     hands::wire(window, state);
+    groups::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -636,6 +637,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         inbox::paint(window, &mut state);
     }
     wiki::update(window, &mut state, &previous.wiki);
+    groups::update(window, &state, &previous.groups);
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

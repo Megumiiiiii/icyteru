@@ -15,6 +15,7 @@ use crate::{
     agents::{self, Child, LiveAgent, Task},
     connection::Card,
     gateway::{self, Conn, Credentials, LOST, SocketEvent},
+    groups::{self, Group, Groups, Room},
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
     threads::{self, Report, Threads},
@@ -387,6 +388,7 @@ pub struct View {
     pub wiki: Arc<Wiki>,
     pub threads: Arc<Threads>,
     pub usage: Usage,
+    pub groups: Arc<Groups>,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     /// The latest few, newest last.
@@ -470,6 +472,16 @@ pub enum Command {
     ReadSkill(String),
     /// How full the open chat is.
     LoadUsage,
+    /// Load the group chats, or drop them.
+    ShowGroups(bool),
+    OpenGroup(String),
+    SendGroup(String),
+    StopGroup,
+    MakeGroup {
+        name: String,
+        members: Vec<String>,
+    },
+    DisbandGroup(String),
     /// Open a chat of any agent, as soon as there is a connection.
     Visit {
         session: String,
@@ -579,6 +591,13 @@ enum Input {
     Jobs(String, Result<Vec<Job>, String>),
     Wiki(String, wiki::Part),
     Usage(u64, Value, Option<u64>),
+    /// The groups, and who may sit in one.
+    Groups(String, Result<Vec<Group>, String>, Vec<String>),
+    Room(String, Result<groups::News, String>, bool),
+    PollRoom(String),
+    GroupSent(String, Result<(), String>),
+    GroupMade(String, Result<String, String>),
+    GroupGone(String, Result<(), String>),
     /// The chat it belongs to, the task to give back if it failed, and the new
     /// chat with a note.
     ThreadMade(String, String, Option<String>, Result<(String, String), String>),
@@ -1500,6 +1519,65 @@ impl Client {
                 }
             }
             Command::LoadUsage => return self.load_usage(),
+            Command::ShowGroups(open) => {
+                self.view.groups = Arc::new(Groups { open, loading: open, ..Groups::default() });
+                if open {
+                    self.load_groups();
+                }
+            }
+            Command::OpenGroup(id) => {
+                let groups = Arc::make_mut(&mut self.view.groups);
+                if groups.room.id != id {
+                    groups.room = Room { id: id.clone(), loading: !id.is_empty(), ..Room::default() };
+                    self.load_room(true);
+                }
+            }
+            Command::SendGroup(text) => {
+                let room = self.view.groups.room.id.clone();
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                if room.is_empty() || self.view.groups.room.sending {
+                    return;
+                }
+                let state = &mut Arc::make_mut(&mut self.view.groups).room;
+                (state.sending, state.error) = (true, String::new());
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let event = uuid::Uuid::new_v4().to_string();
+                    let payload = json!({ "text": text, "thread_id": event });
+                    let params =
+                        json!({ "room_id": room, "event_id": event, "payload": payload, "profile": profile });
+                    Input::GroupSent(room, conn.rpc("groups.send", params).await.map(drop))
+                });
+            }
+            Command::StopGroup => {
+                let (room, profile) = (self.view.groups.room.id.clone(), self.view.profile.clone());
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                self.spawn(async move {
+                    let cancel = uuid::Uuid::new_v4().to_string();
+                    let params = json!({ "room_id": room, "cancel_id": cancel, "profile": profile });
+                    Input::GroupSent(room, conn.rpc("groups.stop", params).await.map(drop))
+                });
+            }
+            Command::MakeGroup { name, members } => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let profile = self.view.profile.clone();
+                Arc::make_mut(&mut self.view.groups).error.clear();
+                self.spawn(async move {
+                    let room = uuid::Uuid::new_v4().to_string();
+                    let params = json!({
+                        "room_id": room, "name": name, "members": groups::roster(&members), "profile": profile
+                    });
+                    Input::GroupMade(profile, conn.rpc("groups.create", params).await.map(|_| room))
+                });
+            }
+            Command::DisbandGroup(room) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let params = json!({ "room_id": room, "profile": profile });
+                    Input::GroupGone(room, conn.rpc("groups.disband", params).await.map(drop))
+                });
+            }
             Command::ReadSkill(name) => {
                 let path = format!(
                     "/api/skills/content?name={}&profile={}",
@@ -2372,6 +2450,38 @@ impl Client {
         );
     }
 
+    fn load_groups(&self) {
+        let profile = self.view.profile.clone();
+        let conn = self.conn.clone();
+        self.spawn(async move {
+            let Some(conn) = conn else { return Input::Groups(profile, Err(OFFLINE.into()), vec![]) };
+            let (list, able) = tokio::join!(
+                conn.rpc("groups.list", json!({ "limit": 100, "offset": 0, "profile": profile })),
+                conn.rpc("groups.capabilities", json!({ "profile": profile }))
+            );
+            let seats = able.unwrap_or_default()["seatable_profiles"].as_array().cloned().unwrap_or_default();
+            let seats = seats.iter().filter_map(Value::as_str).map(String::from).collect();
+            Input::Groups(profile, list.map(|body| groups::list_from(&body)), seats)
+        });
+    }
+
+    /// Read what is new in the open room, and with `again` keep doing so.
+    fn load_room(&self, again: bool) {
+        let room = &self.view.groups.room;
+        if room.id.is_empty() {
+            return;
+        }
+        let (id, cursor, profile, conn) =
+            (room.id.clone(), room.cursor, self.view.profile.clone(), self.conn.clone());
+        self.spawn(async move {
+            let news = match conn {
+                Some(conn) => groups::news(&conn, &profile, &id, cursor).await,
+                None => Err(OFFLINE.into()),
+            };
+            Input::Room(id, news, again)
+        });
+    }
+
     fn load_usage(&self) {
         let Some(chat) = self.chat() else { return };
         let epoch = self.chat_epoch;
@@ -3078,6 +3188,80 @@ impl Client {
                     let chat = self.live.as_ref().map(|live| live.stored.as_str()).unwrap_or("");
                     let (all, sessions) = (&self.view.threads, &self.view.sessions);
                     self.cards = threads::cards(chat, &profile, all, sessions, &self.reports);
+                }
+            }
+            Input::Groups(profile, list, seats) => {
+                if !self.view.groups.open || profile != self.view.profile {
+                    return;
+                }
+                let groups = Arc::make_mut(&mut self.view.groups);
+                groups.loading = false;
+                match list {
+                    Ok(list) => (groups.list, groups.error) = (list, String::new()),
+                    Err(error) => groups.error = error,
+                }
+                if !seats.is_empty() {
+                    groups.seats = seats;
+                }
+            }
+            Input::Room(id, news, again) => {
+                if self.view.groups.room.id != id {
+                    return;
+                }
+                let before = self.view.groups.clone();
+                Arc::make_mut(&mut self.view.groups).room.take(news);
+                if again {
+                    self.spawn(async move {
+                        sleep(Duration::from_secs(2)).await;
+                        Input::PollRoom(id)
+                    });
+                }
+                if before.room == self.view.groups.room {
+                    self.view.groups = before;
+                    return;
+                }
+            }
+            Input::PollRoom(id) => {
+                if self.view.groups.room.id == id {
+                    self.load_room(true);
+                }
+                return;
+            }
+            Input::GroupSent(id, sent) => {
+                if self.view.groups.room.id != id {
+                    return;
+                }
+                let room = &mut Arc::make_mut(&mut self.view.groups).room;
+                room.sending = false;
+                match sent {
+                    Ok(()) => self.load_room(false),
+                    Err(error) => room.error = error,
+                }
+            }
+            Input::GroupMade(profile, made) => {
+                if !self.view.groups.open || profile != self.view.profile {
+                    return;
+                }
+                match made {
+                    Ok(id) => {
+                        let room = Room { id, loading: true, ..Room::default() };
+                        Arc::make_mut(&mut self.view.groups).room = room;
+                        self.load_groups();
+                        self.load_room(true);
+                    }
+                    Err(error) => Arc::make_mut(&mut self.view.groups).error = error,
+                }
+            }
+            Input::GroupGone(id, gone) => {
+                let groups = Arc::make_mut(&mut self.view.groups);
+                match gone {
+                    Ok(()) => {
+                        groups.list.retain(|group| group.id != id);
+                        if groups.room.id == id {
+                            groups.room = Room::default();
+                        }
+                    }
+                    Err(error) => groups.room.error = error,
                 }
             }
             Input::Usage(epoch, body, messages) => {

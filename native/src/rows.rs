@@ -182,6 +182,12 @@ fn block_row(block: Block) -> Row {
     }
 }
 
+/// A message of the user outside of the chat, and its time.
+pub fn own(text: &str, time: SharedString) -> impl Iterator<Item = Row> {
+    let words = Row { styled: bubble(text, &[]), text: text.into(), ..row(RowKind::User) };
+    [words, Row { label: time, ..row(RowKind::Time) }].into_iter()
+}
+
 /// A text on its own, outside of the chat.
 pub fn document(source: &str) -> Vec<Row> {
     markdown::parse(source).into_iter().map(block_row).collect()

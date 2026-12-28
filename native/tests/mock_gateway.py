@@ -208,7 +208,63 @@ profiles.configure profiles.get_asset profiles.list projects.create projects.lis
 prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
 subagent.list image.attach_bytes file.attach session.context_breakdown
+groups.list groups.capabilities groups.state groups.log groups.create groups.send groups.stop groups.disband
 """.split())
+
+ROOMS = {}
+
+
+def said(room, kind, actor, payload):
+    log = ROOMS[room]["log"]
+    log.append({"event_id": f"{room}-{len(log) + 1}", "seq": len(log) + 1, "kind": kind, "actor": actor, "payload": payload, "created_at": time.time()})
+    ROOMS[room]["updated_at"] = time.time()
+
+
+async def discuss(room, text):
+    """Every member answers after the other, the way the real rooms do."""
+    ROOMS[room]["working"] = True
+    for member in list(ROOMS[room]["members"]):
+        await asyncio.sleep(1.2)
+        if room not in ROOMS or not ROOMS[room]["working"]:
+            return
+        actor = {"kind": "member", "id": member["member_id"]}
+        said(room, "message.member", actor, {"text": f"**{member['profile']}** di sini.\n\n- soal `{text}`\n- siap", "thread_id": "t"})
+    said(room, "room.activity", {"kind": "gateway", "id": "g"}, {"status": "settled"})
+    ROOMS[room]["working"] = False
+
+
+def group_call(method, params):
+    assert set(params) <= {"profile", "limit", "offset", "room_id", "since_seq", "name", "members", "event_id", "payload", "cancel_id"}, params
+    if method == "groups.capabilities":
+        return {"driver": True, "seatable_profiles": ["default", "rin", "simpan"]}
+    if method == "groups.list":
+        return {"rooms": [{"room_id": key, **{k: v for k, v in room.items() if k not in ("log", "working")}} for key, room in ROOMS.items()], "next_offset": None}
+    key = params["room_id"]
+    if method == "groups.create":
+        assert all(m["target"] == {"kind": "local", "profile": m["profile"]} for m in params["members"]) and len(params["members"]) >= 2
+        ROOMS[key] = {"name": params["name"], "members": params["members"], "updated_at": time.time(), "disbanded_at": None, "log": [], "working": False}
+        said(key, "room.created", {"kind": "gateway", "id": "g"}, {})
+        return {"room": {"room_id": key}}
+    room = ROOMS[key]
+    if method == "groups.log":
+        fresh = [e for e in room["log"] if e["seq"] > params["since_seq"]]
+        # Short pages, so that reading on is tried as well.
+        page = fresh[:3]
+        return {"events": page, "cursor": page[-1]["seq"] if page else params["since_seq"], "has_more": len(fresh) > 3}
+    if method == "groups.state":
+        return {"room": {"room_id": key, "name": room["name"], "members": room["members"]}, "driver_status": {"running": True, "working": room["working"], "last_error": None}}
+    if method == "groups.send":
+        assert params["payload"]["thread_id"] == params["event_id"]
+        said(key, "message.user", {"kind": "user", "id": "u"}, params["payload"])
+        asyncio.get_running_loop().create_task(discuss(key, params["payload"]["text"]))
+        return {"accepted": True}
+    if method == "groups.stop":
+        room["working"] = False
+        said(key, "room.stop_requested", {"kind": "gateway", "id": "g"}, {"cancel_id": params["cancel_id"]})
+        return {"cancelled": 1}
+    del ROOMS[key]
+    return {"ok": True}
+
 
 MADE, FOLDERS = [], set()
 
@@ -532,6 +588,8 @@ async def socket(request):
             for row in rows:
                 row.update(title=TITLES.get(row["id"], row["title"]), pinned=row["id"] in PINS)
             result = {"sessions": rows if params.get("profile") == "default" else []}
+        elif method.startswith("groups."):
+            result = group_call(method, params)
         elif method == "session.context_breakdown":
             assert set(params) <= {"session_id", "profile"}
             result = {"context_used": 86000 + len(STORE.get(params["session_id"], [])), "context_max": 200000, "context_percent": 43,
