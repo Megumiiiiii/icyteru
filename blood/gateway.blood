@@ -22,9 +22,28 @@ pub struct TicketResp {
 @derive(std.Json)
 pub struct SessionInfo {
     pub id: str = ""
-    pub title: str = ""
-    pub source: str = ""
-    pub model: str = ""
+    pub session_id: Option<str> = .None
+    pub title: Option<str> = .None
+    pub source: Option<str> = .None
+    pub model: Option<str> = .None
+}
+
+pub fn SessionInfo.effective_id(s: SessionInfo) -> str {
+    if s.id.len() > 0 {
+        s.id.clone()
+    } else {
+        match s.session_id {
+            .Some(sid) => sid.clone()
+            .None => ""
+        }
+    }
+}
+
+pub fn SessionInfo.display_title(s: SessionInfo) -> str {
+    match s.title {
+        .Some(t) => if t.trim().len() > 0 { t.clone() } else { s.effective_id() }
+        .None => s.effective_id()
+    }
 }
 
 @derive(std.Json)
@@ -34,8 +53,8 @@ pub struct SessionListResult {
 
 @derive(std.Json)
 pub struct ChatMessage {
-    pub role: str = ""
-    pub content: str = ""
+    pub role: Option<str> = .None
+    pub content: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -239,13 +258,23 @@ fn open_ws(auth: AuthSession) -> http.WsConn
     }
 }
 
+pub fn list_sessions_http(auth: AuthSession) -> Vec<SessionInfo>
+    needs { http.Client }
+    fails { http.ClientError } {
+    let url = "${auth.base}/api/sessions?limit=100&offset=0&order=recent&exclude_sources=cron,subagent&profile=default"
+    let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let body = resp.json<SessionListResult>()?
+    body.sessions
+}
+
 pub fn list_sessions_ws(auth: AuthSession) -> Vec<SessionInfo>
     needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()
     let dl = http.read_deadline(std.sys.Clock.now(), 12_000u64)
-    let frame = r#"{"jsonrpc":"2.0","id":"s1","method":"session.list","params":{"profile":"default"}}"#
+    let frame = r#"{"jsonrpc":"2.0","id":"s1","method":"session.list","params":{"scope":"stored","limit":200,"picker":true,"profile":"default"}}"#
     ws.send_text(frame, dl)?
 
     let out: Vec<SessionInfo> = []
@@ -271,6 +300,41 @@ pub fn list_sessions_ws(auth: AuthSession) -> Vec<SessionInfo>
         }
     }
     out
+}
+
+pub fn load_sessions(auth: AuthSession) -> (Vec<SessionInfo>, str)
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let http_err = ""
+    let http_list: Vec<SessionInfo> = try {
+        list_sessions_http(auth.clone())?
+    } catch {
+        e => {
+            http_err = "${e}"
+            []
+        }
+    }
+    if http_list.len() > 0 {
+        return (http_list, "")
+    }
+
+    let ws_err = ""
+    let ws_list: Vec<SessionInfo> = try {
+        list_sessions_ws(auth)?
+    } catch {
+        e => {
+            ws_err = "${e}"
+            []
+        }
+    }
+    if ws_list.len() > 0 {
+        return (ws_list, "")
+    }
+
+    if http_err.len() > 0 || ws_err.len() > 0 {
+        ([], "HTTP: ${http_err} | WS: ${ws_err}")
+    } else {
+        ([], "")
+    }
 }
 
 pub fn submit_and_stream_ws(auth: AuthSession, session_id: str, text: str) -> str
@@ -331,6 +395,17 @@ test "normalize_base trims slash and whitespace" {
 test "ws_url maps http and https schemes" {
     assert ws_url("http://127.0.0.1:9119/", "") == "ws://127.0.0.1:9119/api/ws"
     assert ws_url("https://hermes.example", "native_dial=browser") == "wss://hermes.example/api/ws?native_dial=browser"
+}
+
+test "list_sessions_http decodes nullable fields from stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/sessions", 200, r#"{"sessions":[{"id":"abc","title":null,"source":"gui","model":null}]}"#)
+        let auth = AuthSession { base: "http://127.0.0.1:9119", version: "1.1.0", cookie: "", token: "" }
+        let list = list_sessions_http(auth)?
+        assert list.len() == 1
+        assert list[0].effective_id() == "abc"
+        assert list[0].display_title() == "abc"
+    }
 }
 
 test "check_gateway parses status version from stub" {

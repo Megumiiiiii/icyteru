@@ -107,8 +107,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.scroll("sessions_scroll", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
                 for i in 0..s.sessions.len() {
                     let sess = s.sessions[i]
-                    let label = if sess.title.len() > 0 { sess.title } else { sess.id }
-                    let prefix = if sess.id == s.active_session_id { "> " } else { "" }
+                    let sid = sess.effective_id()
+                    let label = sess.display_title()
+                    let prefix = if sid == s.active_session_id { "> " } else { "" }
                     v.button("s_${i}", "${prefix}${label}", .SelectSession { index: i })
                 }
             }
@@ -146,12 +147,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     } else {
                         for i in 0..s.messages.len() {
                             let m = s.messages[i]
-                            let is_user = m.role == "user"
+                            let role = match m.role { .Some(r) => r.clone(), .None => "" }
+                            let content = match m.content { .Some(c) => c.clone(), .None => "" }
+                            let is_user = role == "user"
                             let role_label = if is_user { "You" } else { "Hermes" }
                             let st = if is_user { user_bubble } else { bot_bubble }
                             v.col("msg_${i}", ui.Box { gap: 4.0, style: st }) { mut v =>
                                 v.text("r_${i}", role_label, heading)
-                                v.text("t_${i}", m.content, ui.StyleId.none())
+                                v.text("t_${i}", content, ui.StyleId.none())
                             }
                         }
                     }
@@ -204,24 +207,22 @@ pub fn main() -> u8 {
                         .Some(a) => {
                             let ver = a.version.clone()
                             s.auth = .Some(a.clone())
-                            let list = try {
-                                list_sessions_ws(a.clone())?
-                            } catch {
-                                e => {
-                                    s.status = "HTTP OK (${ver}), WS failed: ${e}"
-                                    s.status_ok = false
-                                    []
-                                }
-                            }
+                            let (list, note) = load_sessions(a.clone())
                             s.sessions = list
-                            s.status = "Connected (Hermes ${ver}) — ${s.sessions.len()} sessions"
-                            s.status_ok = true
-                            s.show_login = false
+                            if note.len() > 0 {
+                                s.status = "Connected (Hermes ${ver}), sessions: ${note}"
+                                s.status_ok = false
+                            } else {
+                                s.status = "Connected (Hermes ${ver}) — ${s.sessions.len()} sessions"
+                                s.status_ok = true
+                            }
                             if s.sessions.len() > 0 {
+                                s.show_login = false
                                 let first = s.sessions[0]
-                                s.active_session_id = first.id.clone()
-                                s.active_session_title = if first.title.len() > 0 { first.title.clone() } else { first.id.clone() }
-                                s.messages = try { fetch_messages(a, first.id)? } catch { _ => [] }
+                                let fid = first.effective_id()
+                                s.active_session_id = fid.clone()
+                                s.active_session_title = first.display_title()
+                                s.messages = try { fetch_messages(a, fid)? } catch { _ => [] }
                             }
                         }
                         .None => {}
@@ -230,17 +231,15 @@ pub fn main() -> u8 {
                 .RefreshSessions => {
                     match s.auth {
                         .Some(a) => {
-                            s.sessions = try {
-                                list_sessions_ws(a.clone())?
-                            } catch {
-                                e => {
-                                    s.status = "Refresh failed: ${e}"
-                                    s.status_ok = false
-                                    s.sessions
-                                }
+                            let (list, note) = load_sessions(a.clone())
+                            if note.len() > 0 {
+                                s.status = "Refresh failed: ${note}"
+                                s.status_ok = false
+                            } else {
+                                s.sessions = list
+                                s.status = "${s.sessions.len()} sessions"
+                                s.status_ok = true
                             }
-                            s.status = "${s.sessions.len()} sessions"
-                            s.status_ok = true
                         }
                         .None => {}
                     }
@@ -248,12 +247,13 @@ pub fn main() -> u8 {
                 .SelectSession { index } => {
                     if index < s.sessions.len() {
                         let chosen = s.sessions[index]
-                        s.active_session_id = chosen.id.clone()
-                        s.active_session_title = if chosen.title.len() > 0 { chosen.title.clone() } else { chosen.id.clone() }
+                        let cid = chosen.effective_id()
+                        s.active_session_id = cid.clone()
+                        s.active_session_title = chosen.display_title()
                         s.show_login = false
                         match s.auth {
                             .Some(a) => {
-                                s.messages = try { fetch_messages(a, chosen.id)? } catch { _ => [] }
+                                s.messages = try { fetch_messages(a, cid)? } catch { _ => [] }
                             }
                             .None => {}
                         }
@@ -264,7 +264,7 @@ pub fn main() -> u8 {
                     if body.len() > 0 && s.active_session_id.len() > 0 {
                         match s.auth {
                             .Some(a) => {
-                                s.messages.push(ChatMessage { role: "user", content: body.clone() })
+                                s.messages.push(ChatMessage { role: .Some("user"), content: .Some(body.clone()) })
                                 s.draft = ""
                                 let reply = try {
                                     submit_and_stream_ws(a, s.active_session_id.clone(), body)?
@@ -272,7 +272,7 @@ pub fn main() -> u8 {
                                     e => "Error: ${e}"
                                 }
                                 if reply.len() > 0 {
-                                    s.messages.push(ChatMessage { role: "assistant", content: reply })
+                                    s.messages.push(ChatMessage { role: .Some("assistant"), content: .Some(reply) })
                                 }
                             }
                             .None => {}

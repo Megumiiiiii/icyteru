@@ -109,7 +109,7 @@ jobs:
           blood build icyteru_blood.main --release -o dist\bin\icyteru-blood.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path 'dist\bin\icyteru-blood.exe')) { throw 'Expected dist\bin\icyteru-blood.exe after build.' }
-          python -c "import struct, pathlib; p = pathlib.Path('dist/bin/icyteru-blood.exe'); b = bytearray(p.read_bytes()); assert b[:2] == b'MZ'; off = struct.unpack_from('<I', b, 0x3C)[0]; assert b[off:off+4] == b'PE\x00\x00'; magic = struct.unpack_from('<H', b, off + 24)[0]; assert magic == 0x20B, hex(magic); sub = struct.unpack_from('<H', b, off + 92)[0]; struct.pack_into('<H', b, off + 92, 2); struct.pack_into('<I', b, off + 88, 0); p.write_bytes(b); print(f'Patched PE Subsystem: {sub} -> 2 (WINDOWS_GUI)')"
+          python packaging\patch_pe.py dist\bin\icyteru-blood.exe assets\icon.ico
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package

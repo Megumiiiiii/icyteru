@@ -22,7 +22,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayName=Icyteru Blood
-UninstallDisplayIcon={app}\icyteru-blood.exe
+UninstallDisplayIcon={app}\icon.ico
 CloseApplications=force
 
 [Tasks]
@@ -30,10 +30,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
 Source: "..\dist\bin\icyteru-blood.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; AppUserModelID: "dev.megumii.icyteru.blood"
-Name: "{userdesktop}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; AppUserModelID: "dev.megumii.icyteru.blood"; Tasks: desktopicon
+Name: "{group}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; IconFilename: "{app}\icon.ico"; AppUserModelID: "dev.megumii.icyteru.blood"
+Name: "{userdesktop}\Icyteru Blood"; Filename: "{app}\icyteru-blood.exe"; IconFilename: "{app}\icon.ico"; AppUserModelID: "dev.megumii.icyteru.blood"; Tasks: desktopicon
 
 ; The app writes these itself; the uninstaller takes them away.
 [Registry]
