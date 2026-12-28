@@ -72,6 +72,14 @@ fn count(number: &Value, noun: &str) -> String {
     format!("{number} {noun}{}", if number == 1 { "" } else { "s" })
 }
 
+/// Most subjects are a single chat, so only more than one is worth telling.
+fn subject_note(row: &Value, last: f64) -> String {
+    let chats = Some(count(&row["sessions"], "chat")).filter(|_| row["sessions"].as_u64() > Some(1));
+    let day = chrono::DateTime::from_timestamp(last as i64, 0).filter(|_| last > 0.0);
+    let day = day.map(|at| at.with_timezone(&chrono::Local).format("%-d %b").to_string());
+    [chats, Some(count(&row["msgs"], "message")), day].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 fn named(title: String) -> String {
     if title.is_empty() { "Untitled chat".into() } else { title }
 }
@@ -155,7 +163,7 @@ impl Wiki {
                 let (title, last) = (named(text(row, "title")), row["last"].as_f64().unwrap_or(0.0));
                 let chats = row["ids"].as_array().into_iter().flatten().filter_map(Value::as_str);
                 Topic {
-                    note: format!("{}, {}", count(&row["sessions"], "chat"), count(&row["msgs"], "message")),
+                    note: subject_note(row, last),
                     entries: chats
                         .map(|id| Entry {
                             chat: id.into(),
@@ -384,7 +392,7 @@ mod tests {
         wiki.take(Part::Soul(Ok(json!({"content": "Ceria", "exists": true}))));
         wiki.take(Part::Pages(Ok(json!({
             "generated": "2026-12-28T10:15:40",
-            "titles": [{"title": "kirame", "sessions": 1, "msgs": 12, "ids": ["a"]}, {"title": "evmlp", "sessions": 2, "msgs": 3, "ids": ["b", "c"]}],
+            "titles": [{"title": "kirame", "sessions": 1, "msgs": 12, "ids": ["a"]}, {"title": "evmlp", "sessions": 2, "msgs": 3, "last": 1798426800, "ids": ["b", "c"]}],
             "terms": [{"term": "rust", "sessions": 1, "hits": 4, "msgs": [{"t": "", "sid": "a", "x": "pakai\nwgpu"}]}],
             "days": [{"date": "2026-12-28", "count": 1, "sessions": ["kirame"], "items": [{"sid": "a", "t": "kirame", "ts": 5.0, "x": "gas"}]}],
             "recent": [{"id": "a", "title": "kirame", "source": "local", "model": "m", "msgs": 12, "last": 9.0}],
@@ -396,7 +404,8 @@ mod tests {
     #[test]
     fn pages_become_topics() {
         let wiki = wiki();
-        assert_eq!(wiki.chapters[0][0].note, "1 chat, 12 messages");
+        assert_eq!(wiki.chapters[0][0].note, "12 messages");
+        assert_eq!(wiki.chapters[0][1].note, "2 chats, 3 messages, 28 Dec");
         assert_eq!(wiki.chapters[0][1].entries.len(), 2);
         assert_eq!(
             (wiki.chapters[1][0].entries[0].title.as_str(), wiki.chapters[1][0].entries[0].text.as_str()),
