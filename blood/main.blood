@@ -1,0 +1,102 @@
+namespace icyteru_blood
+
+const SESSIONS: [str; 3] = [
+    "General",
+    "Blood port notes",
+    "Gateway smoke",
+]
+
+@derive(Copy, Eq)
+enum Msg {
+    ToggleTheme,
+    Select(u64),
+    Ping,
+}
+
+@derive(Copy)
+struct State {
+    dark: bool = true
+    selected: u64 = 0
+    pings: u64 = 0
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let sidebar = v.style(ui.Style {
+        bg: .Some(t.surface)
+        pad: ui.Insets.all(16.0)
+        border_w: 1.0
+        border: .Some(t.border)
+    })
+    let main_pane = v.style(ui.Style {
+        bg: .Some(t.bg)
+        pad: ui.Insets.all(24.0)
+    })
+    let card = v.style(ui.Style {
+        bg: .Some(t.surface)
+        pad: ui.Insets.all(20.0)
+        radius: 12.0
+        border_w: 1.0
+        border: .Some(t.border)
+    })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let heading = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let theme_label = if s.dark { "Light theme" } else { "Dark theme" }
+    let active = if s.selected < 3 { SESSIONS[s.selected] } else { SESSIONS[0] }
+
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("sidebar", ui.Box { w: .Fixed(240.0), h: .Fill, gap: 10.0, style: sidebar }) { mut v =>
+            v.text("brand", "Icyteru Blood", title)
+            v.text("sub", "Fase 1 baseline", muted)
+            v.button("theme", theme_label, .ToggleTheme)
+            v.text("sessions_label", "Sessions", muted)
+            for i in 0..3u64 {
+                let prefix = if s.selected == i { "> " } else { "" }
+                v.button("s_${i}", "${prefix}${SESSIONS[i]}", .Select(i))
+            }
+        }
+        v.col("main", ui.Box { h: .Fill, gap: 16.0, style: main_pane }) { mut v =>
+            v.text("header", active, title)
+            v.col("card", ui.Box { gap: 10.0, style: card }) { mut v =>
+                v.text("status_title", "Isolated Blood client", heading)
+                v.text("status_body", "Runs beside Icyteru (Tauri) and Icyteru Native (Slint).", muted)
+                v.text("ping_count", "Pings: ${s.pings}", ui.StyleId.none())
+                v.button("ping", "Ping state", .Ping)
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .ToggleTheme => s.dark = !s.dark
+        .Select(i) => s.selected = i
+        .Ping => s.pings += 1
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.run("Icyteru Blood", 1080.0, 720.0, State {}, draw, on) }
+}
+
+test "toggle theme flips dark flag" {
+    let s = State {}
+    assert s.dark == true
+    s.dark = !s.dark
+    assert s.dark == false
+}
+
+test "select session updates index" {
+    let s = State {}
+    s.selected = 2
+    assert s.selected == 2
+}
+
+test "ping increments counter" {
+    let s = State {}
+    s.pings += 1
+    assert s.pings == 1
+}

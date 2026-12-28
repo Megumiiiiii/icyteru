@@ -1,0 +1,11 @@
+.blood/
+dist/
+target/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/icyteru_blood

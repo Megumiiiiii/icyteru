@@ -1,0 +1,129 @@
+name: Blood build
+
+# Experimental Blood-native client under blood/. Produces an installer that lives
+# beside the Tauri and Slint apps. Builds that pass go to the pre-release `blood`,
+# which never touches main, beta, or native releases.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [blood]
+    paths:
+      - 'blood/**'
+      - '.github/workflows/blood-windows.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      ICYTERU_BLOOD_VERSION: 0.0.1.${{ github.run_number }}
+      BLOOD_VERSION: v0.0.25
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blood toolchain and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.LOCALAPPDATA }}\Programs\Blood
+            ${{ env.LOCALAPPDATA }}\blood\cache
+          key: ${{ runner.os }}-blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('blood/package.blood', 'blood/package.lock', 'blood/**/*.blood') }}
+          restore-keys: |
+            ${{ runner.os }}-blood-${{ env.BLOOD_VERSION }}-
+
+      - name: Install Blood toolchain
+        working-directory: .
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:BLOOD_VERSION.TrimStart('v')
+          $installRoot = Join-Path $env:LOCALAPPDATA 'Programs\Blood'
+          $binDir = Join-Path $installRoot 'bin'
+          $bloodExe = Join-Path $binDir 'blood.exe'
+          if (-not (Test-Path $bloodExe)) {
+            $inst = Join-Path $env:RUNNER_TEMP 'blood-install.ps1'
+            Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1' -OutFile $inst
+            pwsh -File $inst -Version $ver -InstallRoot $installRoot -NoPathUpdate
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+          & $bloodExe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Ensure LLVM/Clang is on PATH
+        working-directory: .
+        run: |
+          $llvmBin = 'C:\Program Files\LLVM\bin'
+          if (Test-Path $llvmBin) {
+            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+            $env:PATH = "$llvmBin;$env:PATH"
+          }
+          $clang = Get-Command clang -ErrorAction SilentlyContinue
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue
+          Write-Host "clang: $($clang.Source)"
+          Write-Host "lld-link: $($lld.Source)"
+          if ($clang) { clang --version | Select-Object -First 1 }
+          if ($lld) { lld-link --version | Select-Object -First 1 }
+
+      - name: Detect Blood app project
+        id: detect
+        working-directory: .
+        run: |
+          $hasApp = Test-Path 'blood\package.blood'
+          "has_app=$($hasApp.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "has_app=$hasApp"
+
+      - name: Check
+        if: steps.detect.outputs.has_app == 'true'
+        run: |
+          blood check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test
+        if: steps.detect.outputs.has_app == 'true'
+        run: |
+          blood test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build
+        if: steps.detect.outputs.has_app == 'true'
+        run: |
+          New-Item -ItemType Directory -Force 'dist\bin' | Out-Null
+          blood build icyteru_blood.main --release -o dist\bin\icyteru-blood.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'dist\bin\icyteru-blood.exe')) { throw 'Expected dist\bin\icyteru-blood.exe after build.' }
+
+      - name: Package
+        if: steps.detect.outputs.has_app == 'true'
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc "/DAppVersion=$env:ICYTERU_BLOOD_VERSION" packaging\icyteru-blood.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.detect.outputs.has_app == 'true'
+        with:
+          name: Icyteru-Blood-windows-${{ github.run_number }}
+          path: blood/dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Offer it as an update
+        if: github.ref == 'refs/heads/blood' && steps.detect.outputs.has_app == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./packaging/publish.ps1
