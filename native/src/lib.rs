@@ -31,6 +31,7 @@ pub mod toast;
 pub mod transcript;
 pub mod tray;
 pub mod update;
+pub mod wiki;
 pub mod window;
 
 pub mod ui {

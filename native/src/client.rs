@@ -18,6 +18,7 @@ use crate::{
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
     transcript::{Media, Message, Role, STEER, Transcript, is_delegate, is_read_steer, now},
+    wiki::{self, Wiki},
 };
 
 const PAGE: usize = 120;
@@ -374,6 +375,7 @@ pub struct View {
     pub profiles: Arc<Vec<Profile>>,
     pub inbox: Arc<Vec<Delivery>>,
     pub jobs: Arc<Vec<Job>>,
+    pub wiki: Arc<Wiki>,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     /// The latest few, newest last.
@@ -452,6 +454,9 @@ pub enum Command {
     PinProfile(String, bool),
     HideProfile(String, bool),
     LoadInbox,
+    /// Load the Memory Wiki, or drop it.
+    ShowWiki(bool),
+    ReadSkill(String),
     /// Open a chat of any agent, as soon as there is a connection.
     Visit {
         session: String,
@@ -549,6 +554,7 @@ enum Input {
     Inbox(String, Option<Vec<Delivery>>),
     Avatar(String, image::RgbaImage),
     Jobs(String, Result<Vec<Job>, String>),
+    Wiki(String, wiki::Part),
     Projects(String, Result<Vec<Project>, String>),
     Moved(u64, Result<Value, String>),
     News(u64, Option<(f64, Vec<News>)>),
@@ -801,7 +807,7 @@ fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
-fn rows_of<'a>(value: &'a Value, keys: &[&str]) -> &'a [Value] {
+pub fn rows_of<'a>(value: &'a Value, keys: &[&str]) -> &'a [Value] {
     if let Some(rows) = value.as_array() {
         return rows;
     }
@@ -1427,6 +1433,26 @@ impl Client {
                 self.refresh_jobs(Duration::ZERO);
                 return;
             }
+            Command::ShowWiki(open) => {
+                self.view.wiki = Arc::new(if open { self.view.wiki.opened() } else { Wiki::default() });
+                if open {
+                    let profile = encode(&self.view.profile);
+                    // Only the default profile serves the plugin's files.
+                    let pages =
+                        format!("/api/plugins/icyteru-push/memwiki?profile=default&wiki_profile={profile}");
+                    self.read_wiki(pages, wiki::Part::Pages);
+                    self.read_wiki(format!("/api/profiles/{profile}/soul"), wiki::Part::Soul);
+                    self.read_wiki(format!("/api/skills?profile={profile}"), wiki::Part::Skills);
+                }
+            }
+            Command::ReadSkill(name) => {
+                let path = format!(
+                    "/api/skills/content?name={}&profile={}",
+                    encode(&name),
+                    encode(&self.view.profile)
+                );
+                self.read_wiki(path, |answer| wiki::Part::Skill(name, answer));
+            }
             Command::RunJob(id) => {
                 let Some(conn) = self.conn.clone() else { return };
                 let path =
@@ -1636,6 +1662,24 @@ impl Client {
         });
     }
 
+    fn read_wiki(
+        &self,
+        path: String,
+        part: impl FnOnce(Result<Value, String>) -> wiki::Part + Send + 'static,
+    ) {
+        let conn = self.conn.clone();
+        let profile = self.view.profile.clone();
+        self.spawn(async move {
+            Input::Wiki(
+                profile,
+                part(match conn {
+                    Some(conn) => conn.get_json(&path).await,
+                    None => Err(OFFLINE.into()),
+                }),
+            )
+        });
+    }
+
     fn refresh_jobs(&mut self, after: Duration) {
         let Some(conn) = self.conn.clone() else { return };
         let profile = self.view.profile.clone();
@@ -1735,6 +1779,8 @@ impl Client {
         } else if let Some(item) = self.view.inbox.iter().find(|i| i.id == id) {
             // The chat list leaves scheduled runs out.
             self.view.title = item.name.clone();
+        } else if !keep {
+            self.view.title = self.view.wiki.title_of(&id).unwrap_or("Chat").to_string();
         }
         self.live = Some(Live {
             live: id.clone(),
@@ -2770,6 +2816,12 @@ impl Client {
                 Err(error) => self.view.notice = format!("Could not load the schedules: {error}"),
                 _ => {}
             },
+            Input::Wiki(profile, part) => {
+                if !self.view.wiki.open || profile != self.view.profile {
+                    return;
+                }
+                Arc::make_mut(&mut self.view.wiki).take(part);
+            }
             Input::Projects(profile, projects) if profile == self.view.profile => {
                 self.view.projects = Some(Arc::new(projects.unwrap_or_else(|error| {
                     self.view.notice = format!("Could not load the projects: {error}");

@@ -104,7 +104,7 @@ fn media_row(file: &Media, own: bool) -> Row {
     }
 }
 
-fn time_label(seconds: f64) -> SharedString {
+pub fn time_label(seconds: f64) -> SharedString {
     use chrono::{Datelike, Local, TimeZone};
     let Some(at) = Local.timestamp_opt(seconds as i64, 0).single().filter(|_| seconds > 0.0) else {
         return SharedString::default();
@@ -178,6 +178,17 @@ fn block_row(block: Block) -> Row {
         },
         Block::Rule => row(RowKind::Rule),
     }
+}
+
+/// A text on its own, outside of the chat.
+pub fn document(source: &str) -> Vec<Row> {
+    markdown::parse(source).into_iter().map(block_row).collect()
+}
+
+/// Plain words set apart from the text below them.
+pub fn quoted(words: &str) -> Option<Row> {
+    let styled = StyledText::from_plain_text(words);
+    (!words.is_empty()).then(|| Row { styled, text: words.into(), ..row(RowKind::Quote) })
 }
 
 /// A page a reply points to. Its picture is a thumbnail for a video, the site's

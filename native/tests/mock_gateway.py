@@ -218,6 +218,43 @@ async def jobs(request):
     return web.json_response(rows)
 
 
+async def wiki(request):
+    # The profile of the plugin's host, and the one that is asked for.
+    assert request.query["profile"] == "default"
+    real = os.environ.get("MOCK_WIKI")
+    if real:
+        return web.json_response(json.loads(pathlib.Path(real).read_text()))
+    if request.query["wiki_profile"] != "default":
+        return web.json_response({"detail": "The session wiki for that profile has not been generated yet."}, status=404)
+    return web.json_response({
+        "generated": "2026-12-28T10:15:40",
+        "titles": [{"title": "Obrolan short", "sessions": 1, "msgs": 3, "last": 5, "ids": ["short"]},
+                   {"title": "Obrolan lama sekali", "sessions": 1, "msgs": 3, "last": 5, "ids": ["kuno"]}],
+        "terms": [{"term": "rust", "sessions": 1, "hits": 2, "msgs": [{"t": "Obrolan short", "sid": "short", "x": "pakai rust aja"}]}],
+        "days": [{"date": "2026-12-28", "count": 1, "sessions": ["Obrolan short"], "items": [{"sid": "short", "t": "Obrolan short", "ts": 1798390000, "x": "gas"}]}],
+        "recent": [{"id": "short", "title": "Obrolan short", "source": "local", "model": "glm-5", "msgs": 3, "start": 1, "last": 1798390000}],
+        "memory": {"MEMORY.md": "Disk **penuh** kalau target bengkak.\n§\nPakai `cargo clean`.", "USER.md": "Suka osu!"}})
+
+
+async def soul(request):
+    return web.json_response({"content": f"# {request.match_info['name']}\n\n- Ceria\n- Jujur", "exists": True})
+
+
+async def skills(_):
+    return web.json_response([
+        {"name": f"skill-{i:02}", "description": f"Use when nomor {i} dibutuhkan.", "category": "software-development", "enabled": i != 3} for i in range(40)])
+
+
+async def skill(request):
+    name = request.query["name"]
+    if name == "skill-05":
+        return web.json_response({"detail": "Skill 'skill-05' has no SKILL.md."}, status=404)
+    real = os.environ.get("MOCK_SKILL")
+    if real:
+        return web.json_response({"name": name, "path": real, "content": pathlib.Path(real).read_text()})
+    return web.json_response({"name": name, "path": "/x", "content": f"---\nname: {name}\n---\n\n# Isi {name}\n\n1. Baca\n2. Kerjakan\n\n```bash\ncargo test\n```\n"})
+
+
 async def trigger(request):
     READ.add(request.match_info["id"])
     return web.json_response({"ok": True})
@@ -674,6 +711,10 @@ app.router.add_get("/api/sessions/{id}/mutation-snapshot", revision)
 app.router.add_patch("/api/sessions/{id}", rename)
 app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
 app.router.add_get("/api/cron/jobs", jobs)
+app.router.add_get("/api/plugins/icyteru-push/memwiki", wiki)
+app.router.add_get("/api/profiles/{name}/soul", soul)
+app.router.add_get("/api/skills", skills)
+app.router.add_get("/api/skills/content", skill)
 app.router.add_get("/api/plugins/icyteru-push/events", events)
 app.router.add_post("/happen", happen)
 app.router.add_get("/api/sessions/{id}", detail)

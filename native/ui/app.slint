@@ -53,6 +53,11 @@ export struct ProjectItem { name: string, path: string, current: bool }
 
 export struct JobItem { id: string, name: string, schedule: string, next: string, active: bool, running: bool, failed: bool }
 
+export struct WikiTopic { name: string, note: string }
+
+// A place in a chat, or a row of text.
+export struct WikiLine { entry: bool, chat: string, title: string, time: string, text: string, row: Row }
+
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
 
 export struct Toast { id: string, text: string, detail: string, level: int, open: bool }
@@ -1989,6 +1994,65 @@ component InboxCard inherits Rectangle {
     }
 }
 
+component WikiTopicRow inherits Rectangle {
+    in property <WikiTopic> topic;
+    in property <bool> current;
+    callback clicked;
+    height: 50px;
+    accessible-role: button;
+    accessible-label: topic.name + ", " + topic.note;
+    accessible-action-default => { touch.clicked(); }
+    Rectangle {
+        x: 10px;
+        y: 1px;
+        width: parent.width - 20px;
+        height: parent.height - 2px;
+        border-radius: 10px;
+        background: root.current ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.line : transparent;
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: center;
+            spacing: 2px;
+            Text { min-width: 0px; text: root.topic.name; color: Theme.ink; font-size: 13.5px; font-weight: root.current ? 600 : 400; overflow: elide; }
+            Text { min-width: 0px; text: root.topic.note; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+component WikiEntry inherits Rectangle {
+    in property <WikiLine> line;
+    callback clicked;
+    private property <length> inset: (self.width - min(self.width - 40px, 820px)) / 2;
+    accessible-role: button;
+    accessible-label: "Open chat " + line.title;
+    accessible-action-default => { touch.clicked(); }
+    VerticalLayout {
+        padding-left: root.inset;
+        padding-right: root.inset;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        Card {
+            border-color: touch.has-hover ? Theme.accent : Theme.line;
+            touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+            VerticalLayout {
+                padding: 11px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.line.title; color: Theme.ink; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                    Text { text: root.line.time; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; Drawn { width: 12px; height: 12px; commands: Sign.closed; stroke: touch.has-hover ? Theme.accent : Theme.muted; } }
+                }
+                if root.line.text != "": Text { min-width: 0px; text: root.line.text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
 component SignIn inherits Rectangle {
     in-out property <string> url;
     in-out property <string> username;
@@ -2130,9 +2194,21 @@ export component AppWindow inherits Window {
     in property <int> agent-count-shown;
     in property <int> hidden-agents;
     private property <bool> hidden-shown;
-    // What covers the chat: "inbox", "bots" or nothing.
+    // What covers the chat: "inbox", "bots", "wiki" or nothing.
     in-out property <string> page;
     in-out property <length> sidebar-width: 270px;
+    in-out property <int> wiki-chapter;
+    in-out property <string> wiki-search;
+    in-out property <string> wiki-picked;
+    in property <string> wiki-shown;
+    in property <string> wiki-note;
+    in property <string> wiki-made;
+    in property <[WikiTopic]> wiki-topics;
+    in property <[WikiLine]> wiki-lines;
+    callback wiki-changed;
+    callback wiki-visible(bool);
+    private property <bool> wiki-open: root.page == "wiki" && root.signed-in;
+    changed wiki-open => { root.wiki-visible(self.wiki-open); }
     in property <[InboxItem]> inbox;
     in property <int> inbox-unread;
     // All, routines, Telegram, Discord, system.
@@ -2581,6 +2657,16 @@ export component AppWindow inherits Window {
                     padding: 10px;
                     spacing: 8px;
                     Chip { text: "Settings"; quiet: true; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+                    HeadButton {
+                        label: "Memory Wiki";
+                        current: root.page == "wiki";
+                        commands: "M12 6.5 C10 4.8 7 4.5 3.5 4.8 V18.3 C7 18 10 18.3 12 20 C14 18.3 17 18 20.5 18.3 V4.8 C17 4.5 14 4.8 12 6.5 Z M12 6.5 V20";
+                        clicked => {
+                            root.wiki-search = "";
+                            root.wiki-picked = "";
+                            root.page = root.page == "wiki" ? "" : "wiki";
+                        }
+                    }
                     if root.update-version != "": Chip {
                         text: root.update-note != "" ? root.update-note : "Update";
                         primary: true;
@@ -3872,6 +3958,108 @@ export component AppWindow inherits Window {
                         if item.unread { root.inbox-mark(item.id, true); }
                     }
                     mark => { root.inbox-mark(item.id, item.unread); }
+                }
+            }
+        }
+    }
+
+    if root.wiki-open: Rectangle {
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
+        background: Theme.panel;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.page = ""; return accept; }
+                return reject;
+            }
+            VerticalLayout {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 24px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Text { text: "Memory Wiki"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.wiki-made; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                    Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 24px;
+                    spacing: root.width - root.sidebar-width < 620px ? 4px : 8px;
+                    alignment: start;
+                    for name[index] in ["Subjects", "Terms", "Daily", "Recent", "Memory", "Skills"]: Chip {
+                        text: name;
+                        primary: root.wiki-chapter == index;
+                        height: 28px;
+                        clicked => {
+                            root.wiki-chapter = index;
+                            root.wiki-search = "";
+                            root.wiki-picked = "";
+                            index-list.content-y = 0;
+                            root.wiki-changed();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: clamp((root.width - root.sidebar-width) * 0.36, 170px, 310px);
+                        spacing: 8px;
+                        HorizontalLayout {
+                            padding-left: 22px;
+                            padding-right: 10px;
+                            Field {
+                                horizontal-stretch: 1;
+                                min-width: 60px;
+                                placeholder: "Search";
+                                text <=> root.wiki-search;
+                                edited => { index-list.content-y = 0; root.wiki-changed(); }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            index-list := ListView {
+                                width: 100%;
+                                height: 100%;
+                                for topic in root.wiki-topics: WikiTopicRow {
+                                    topic: topic;
+                                    current: topic.name == root.wiki-shown;
+                                    clicked => { root.wiki-picked = topic.name; root.wiki-changed(); }
+                                }
+                            }
+                            if root.wiki-note != "": Text { x: 24px; y: 10px; width: parent.width - 36px; text: root.wiki-note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        }
+                    }
+                    Rectangle { width: 1px; background: Theme.line; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        private property <string> shown: root.wiki-shown;
+                        changed shown => { page-list.content-y = 0; }
+                        page-list := ListView {
+                            width: 100%;
+                            height: 100%;
+                            for line in root.wiki-lines: Rectangle {
+                                VerticalLayout {
+                                    if line.entry: WikiEntry {
+                                        line: line;
+                                        clicked => { root.page = ""; root.open-session(line.chat); }
+                                    }
+                                    if !line.entry: MessageRow {
+                                        // No part of the chat's selection.
+                                        index: -1;
+                                        entry: line.row;
+                                        copy(text) => { root.copy(text); }
+                                        open-link(link) => { root.open-link(link); }
+                                        open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.wiki-shown == "" && root.wiki-topics.length > 0: Text { text: "Pick one from the list"; color: Theme.muted; font-size: 14px; }
+                    }
                 }
             }
         }

@@ -28,7 +28,7 @@ use crate::{
     transcript::{self, tool_family},
     tray,
     ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
-    update,
+    update, wiki,
 };
 
 pub type Shared = Rc<RefCell<State>>;
@@ -59,6 +59,8 @@ pub struct State {
     pub commands: Option<mpsc::UnboundedSender<Command>>,
     /// Number of the last news that was announced.
     pub news_seen: u64,
+    /// The skill whose text was asked for last.
+    pub skill_asked: String,
 }
 
 pub fn run() -> Result<(), String> {
@@ -106,6 +108,7 @@ pub fn run() -> Result<(), String> {
         unsaved: None,
         commands: Some(commands.clone()),
         news_seen: 0,
+        skill_asked: String::new(),
     }));
     prepare(&window, &state);
     let place = state.borrow().settings.window;
@@ -242,7 +245,9 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
             match event {
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                    ElementState::Pressed => selection.press(pointer),
+                    // Pages have texts of their own, over the chat.
+                    ElementState::Pressed if window.get_page().is_empty() => selection.press(pointer),
+                    ElementState::Pressed => {}
                     ElementState::Released => {
                         selection.release();
                         // A dragged chat whose row was scrolled away never hears of this.
@@ -398,6 +403,7 @@ fn wire(
     context::wire(window, state, commands, selection);
     inspector::wire(window, state, commands);
     inbox::wire(window, state, commands);
+    wiki::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -611,6 +617,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         alerts::update(window, &mut state);
         inbox::paint(window, &mut state);
     }
+    wiki::update(window, &mut state, &previous.wiki);
     if !Arc::ptr_eq(&state.view.news, &previous.news) {
         toast::update(window, &mut state);
     }

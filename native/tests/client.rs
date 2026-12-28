@@ -658,3 +658,39 @@ async fn a_preamble_leaves_the_thought_while_the_call_runs() {
         ["preamble", "Aku cek dulu berkasnya.", "Ketemu, sekarang aku perbaiki.", "Beres semua."]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wiki_is_only_kept_while_it_is_shown() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::ShowWiki(true));
+    let view = app
+        .until("all chapters", |v| {
+            v.wiki.chapters[..4].iter().all(|c| !c.is_empty())
+                && v.wiki.chapters[4].len() == 3
+                && v.wiki.chapters[5].len() == 40
+        })
+        .await;
+    assert_eq!(view.wiki.chapters[4][2].text, "# default\n\n- Ceria\n- Jujur");
+    app.send(Command::ReadSkill("skill-01".into()));
+    let read = |v: &View, name: &str| v.wiki.skill.clone().filter(|(n, _)| n == name).map(|(_, text)| text);
+    let view = app.until("a skill", |v| read(v, "skill-01").is_some()).await;
+    assert!(read(&view, "skill-01").unwrap().unwrap().starts_with("# Isi skill-01"));
+    app.send(Command::ReadSkill("skill-05".into()));
+    let view = app.until("a refusal", |v| read(v, "skill-05").is_some()).await;
+    assert!(read(&view, "skill-05").unwrap().is_err());
+
+    // A chat that the list does not have goes by its name in the wiki.
+    app.send(Command::Open("short".into()));
+    app.until("a listed chat", |v| v.title == "Obrolan short").await;
+    app.send(Command::Open("kuno".into()));
+    app.until("its own title", |v| v.active == "kuno" && v.title == "Obrolan lama sekali").await;
+
+    // An answer that comes too late does not bring it back.
+    app.send(Command::ReadSkill("skill-02".into()));
+    app.send(Command::ShowWiki(false));
+    app.until("dropped", |v| v.wiki.chapters[5].is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(app.views.borrow().wiki.skill.is_none());
+}
