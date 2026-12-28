@@ -10,6 +10,7 @@ const SESSIONS: [str; 3] = [
 enum Msg {
     ToggleTheme,
     Select(u64),
+    CheckGateway,
     Ping,
 }
 
@@ -18,39 +19,71 @@ struct State {
     dark: bool = true
     selected: u64 = 0
     pings: u64 = 0
+    gw_state: u8 = 0
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
-    let root = v.style(ui.Style { bg: .Some(t.bg) })
+    let p = palette(s.dark)
+    let root = v.style(ui.Style { bg: .Some(p.bg), color: .Some(p.ink) })
     let sidebar = v.style(ui.Style {
-        bg: .Some(t.surface)
+        bg: .Some(p.sidebar)
         pad: ui.Insets.all(16.0)
         border_w: 1.0
-        border: .Some(t.border)
+        border: .Some(p.border)
+        color: .Some(p.ink)
     })
     let main_pane = v.style(ui.Style {
-        bg: .Some(t.bg)
+        bg: .Some(p.bg)
         pad: ui.Insets.all(24.0)
+        color: .Some(p.ink)
     })
     let card = v.style(ui.Style {
-        bg: .Some(t.surface)
+        bg: .Some(p.card)
         pad: ui.Insets.all(20.0)
         radius: 12.0
         border_w: 1.0
-        border: .Some(t.border)
+        border: .Some(p.border)
+        color: .Some(p.ink)
     })
-    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
-    let heading = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let theme_label = if s.dark { "Light theme" } else { "Dark theme" }
+    let accent_btn = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.accent_ink)
+        radius: 8.0
+        pad: ui.Insets.xy(14.0, 8.0)
+    })
+    let title = v.style(ui.Style {
+        font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.ink)
+    })
+    let heading = v.style(ui.Style {
+        font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+        color: .Some(p.ink)
+    })
+    let muted = v.style(ui.Style { color: .Some(p.muted) })
+    let ok_style = v.style(ui.Style { color: .Some(p.ok) })
+    let err_style = v.style(ui.Style { color: .Some(p.danger) })
+    let theme_label = if s.dark { "Blood Cream" } else { "Blood Dark" }
     let active = if s.selected < 3 { SESSIONS[s.selected] } else { SESSIONS[0] }
+    let gw_label = if s.gw_state == 1 {
+        "Gateway: reachable (127.0.0.1:9119)"
+    } else if s.gw_state == 2 {
+        "Gateway: unreachable (127.0.0.1:9119)"
+    } else {
+        "Gateway: not checked yet"
+    }
+    let gw_style = if s.gw_state == 1 {
+        ok_style
+    } else if s.gw_state == 2 {
+        err_style
+    } else {
+        muted
+    }
 
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         v.col("sidebar", ui.Box { w: .Fixed(240.0), h: .Fill, gap: 10.0, style: sidebar }) { mut v =>
             v.text("brand", "Icyteru Blood", title)
-            v.text("sub", "Fase 1 baseline", muted)
-            v.button("theme", theme_label, .ToggleTheme)
+            v.text("sub", "Crimson / Cream", muted)
+            v.button_styled("theme", theme_label, accent_btn, .ToggleTheme)
             v.text("sessions_label", "Sessions", muted)
             for i in 0..3u64 {
                 let prefix = if s.selected == i { "> " } else { "" }
@@ -59,6 +92,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.col("main", ui.Box { h: .Fill, gap: 16.0, style: main_pane }) { mut v =>
             v.text("header", active, title)
+            v.col("gw_card", ui.Box { gap: 10.0, style: card }) { mut v =>
+                v.text("gw_title", "Hermes Gateway", heading)
+                v.text("gw_url", "Endpoint: http://127.0.0.1:9119/api/status", muted)
+                v.text("gw_status", gw_label, gw_style)
+                v.button_styled("gw_check", "Test connection", accent_btn, .CheckGateway)
+            }
             v.col("card", ui.Box { gap: 10.0, style: card }) { mut v =>
                 v.text("status_title", "Isolated Blood client", heading)
                 v.text("status_body", "Runs beside Icyteru (Tauri) and Icyteru Native (Slint).", muted)
@@ -69,17 +108,26 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg {
-        .ToggleTheme => s.dark = !s.dark
-        .Select(i) => s.selected = i
-        .Ping => s.pings += 1
-    }
-    move cmds
-}
-
 pub fn main() -> u8 {
-    provide { ui.WindowHost } { ui.run("Icyteru Blood", 1080.0, 720.0, State {}, draw, on) }
+    provide { http.Client.Host, ui.WindowHost } {
+        ui.run("Icyteru Blood", 1080.0, 720.0, State {}, draw, |mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>| {
+            match msg {
+                .ToggleTheme => s.dark = !s.dark
+                .Select(i) => s.selected = i
+                .Ping => s.pings += 1
+                .CheckGateway => {
+                    let ok = try {
+                        let _ = check_gateway("http://127.0.0.1:9119")?
+                        true
+                    } catch {
+                        _ => false
+                    }
+                    s.gw_state = if ok { 1u8 } else { 2u8 }
+                }
+            }
+            move cmds
+        })
+    }
 }
 
 test "toggle theme flips dark flag" {

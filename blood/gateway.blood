@@ -1,0 +1,40 @@
+namespace icyteru_blood
+
+@derive(std.Json)
+pub struct StatusResp {
+    pub version: str = ""
+}
+
+pub fn normalize_base(raw: str) -> str {
+    let s = raw.trim()
+    if s.ends_with("/") {
+        s[0..s.len() - 1].clone()
+    } else {
+        s.clone()
+    }
+}
+
+pub fn check_gateway(base: str) -> str needs { http.Client } fails { http.ClientError } {
+    let url = "${normalize_base(base)}/api/status"
+    let req = http.ClientRequest.get(url)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    let body = resp.json<StatusResp>()?
+    if body.version.len() > 0 {
+        "Connected: Hermes ${body.version}"
+    } else {
+        "Connected: HTTP ${resp.status}"
+    }
+}
+
+test "normalize_base trims slash and whitespace" {
+    assert normalize_base("  http://127.0.0.1:9119/ ") == "http://127.0.0.1:9119"
+    assert normalize_base("http://127.0.0.1:9119") == "http://127.0.0.1:9119"
+}
+
+test "check_gateway parses status version from stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/status", 200, r#"{"version": "2.4.0"}"#)
+        let msg = check_gateway("http://127.0.0.1:9119")?
+        assert msg == "Connected: Hermes 2.4.0"
+    }
+}

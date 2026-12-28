@@ -2,7 +2,19 @@ Package {
     name: "icyteru_blood"
     version: "0.0.1"
     entry: "icyteru_blood.main"
+    windows: Windows {
+        icon: "assets/icon.ico"
+        product: "Icyteru Blood"
+        description: "Experimental Blood-native Icyteru desktop client"
+        company: "Megumiiiiii"
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

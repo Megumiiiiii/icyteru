@@ -1,0 +1,56 @@
+namespace icyteru_blood
+
+/// Blood-red / cream palette for Icyteru Blood (distinct from Tauri/Slint purple).
+pub struct Palette {
+    pub bg: ui.Color
+    pub sidebar: ui.Color
+    pub card: ui.Color
+    pub border: ui.Color
+    pub ink: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub accent_ink: ui.Color
+    pub ok: ui.Color
+    pub danger: ui.Color
+}
+
+fn srgb_to_linear(c: u8) -> f32 {
+    let x = c.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055) * ((x + 0.055) / 1.055) }
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> ui.Color {
+    ui.Color { r: srgb_to_linear(r), g: srgb_to_linear(g), b: srgb_to_linear(b), a: 1.0 }
+}
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        // Blood Dark: deep crimson-black + warm cream ink + blood crimson accent.
+        Palette {
+            bg: rgb(0x16, 0x06, 0x0a)
+            sidebar: rgb(0x21, 0x09, 0x10)
+            card: rgb(0x2c, 0x0d, 0x16)
+            border: rgb(0x59, 0x1c, 0x2b)
+            ink: rgb(0xf7, 0xef, 0xe6)
+            muted: rgb(0xcf, 0xb2, 0xb8)
+            accent: rgb(0xd9, 0x38, 0x4e)
+            accent_ink: rgb(0xff, 0xf7, 0xf2)
+            ok: rgb(0x8f, 0xe0, 0xa8)
+            danger: rgb(0xff, 0x8a, 0x98)
+        }
+    } else {
+        // Blood Cream: warm cream + deep blood ink + blood crimson accent.
+        Palette {
+            bg: rgb(0xfa, 0xf3, 0xea)
+            sidebar: rgb(0xf0, 0xe3, 0xd3)
+            card: rgb(0xff, 0xfa, 0xf4)
+            border: rgb(0xd9, 0xc3, 0xb0)
+            ink: rgb(0x29, 0x0a, 0x11)
+            muted: rgb(0x7a, 0x49, 0x52)
+            accent: rgb(0xa6, 0x1b, 0x31)
+            accent_ink: rgb(0xff, 0xfa, 0xf4)
+            ok: rgb(0x1d, 0x7a, 0x3e)
+            danger: rgb(0xb3, 0x24, 0x3c)
+        }
+    }
+}
