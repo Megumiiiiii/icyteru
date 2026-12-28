@@ -933,3 +933,37 @@ async fn a_group_asks_goes_on_and_is_changed() {
     tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
     assert!(!app.views.borrow().groups.room.failed.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pet_is_chosen_resized_and_put_away() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::PetDensity(1.5));
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    assert!(app.views.borrow().pet.is_none());
+    app.send(Command::ShowPets(true));
+    app.until("the list", |v| v.pets.list.len() == 304 && !v.pets.loading).await;
+    for slug in ["boba", "cat", "dog", "pet-1", "pet-2", "pet-3", "boba"] {
+        app.send(Command::PetThumb(slug.into()));
+    }
+    app.until("six pictures", |v| v.pets.thumbs.len() == 6 && v.pets.thumbs.values().all(Option::is_some))
+        .await;
+
+    app.send(Command::UsePet("linnea-2".into()));
+    let view = app.until("the pet", |v| v.pet.is_some() && v.pets.busy.is_empty()).await;
+    assert_eq!(view.pet.as_ref().unwrap().name, "Linnea");
+    assert_eq!((view.pets.active.as_str(), view.pets.enabled), ("linnea-2", true));
+    assert!(view.pets.list.iter().any(|p| p.slug == "linnea-2" && p.installed));
+
+    app.send(Command::PetScale(0.5));
+    app.until("a larger one", |v| v.pet.as_ref().is_some_and(|p| p.scale == 0.5)).await;
+    app.send(Command::ShowPets(false));
+    app.until("the list is gone", |v| v.pets.list.is_empty() && v.pets.thumbs.is_empty()).await;
+    app.send(Command::ShowPet(false));
+    app.until("put away", |v| v.pet.is_none()).await;
+    app.send(Command::ShowPet(true));
+    app.until("back", |v| v.pet.as_ref().is_some_and(|p| p.slug == "linnea-2")).await;
+
+    app.send(Command::RemovePet("linnea-2".into()));
+    app.until("removed", |v| v.pet.is_none()).await;
+}

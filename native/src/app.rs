@@ -19,7 +19,7 @@ use crate::{
     gateway::Credentials,
     groups, hands, identity, inbox, inspector,
     instance::{self, Request},
-    media, platform, registry, report,
+    media, pet, platform, registry, report,
     rows::{CHAT_LINK, Rows, Source, spent, sync},
     select::Selection,
     sessions,
@@ -38,6 +38,7 @@ pub struct State {
     pub composer: Composer,
     pub group: groups::Writing,
     pub identity: identity::Editor,
+    pub pet: pet::Keeper,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -96,6 +97,7 @@ pub fn run() -> Result<(), String> {
         composer: Composer::default(),
         group: groups::Writing::default(),
         identity: identity::Editor::default(),
+        pet: pet::Keeper::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -257,7 +259,9 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                     // Pages have texts of their own, over the chat.
-                    ElementState::Pressed if window.get_page().is_empty() => selection.press(pointer),
+                    ElementState::Pressed if window.get_page().is_empty() && !window.get_pet_hovered() => {
+                        selection.press(pointer);
+                    }
                     ElementState::Pressed => {}
                     ElementState::Released => {
                         selection.release();
@@ -419,6 +423,7 @@ fn wire(
     hands::wire(window, state);
     groups::wire(window, state, commands);
     identity::wire(window, state, commands);
+    pet::wire(window, state, commands);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
@@ -645,6 +650,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     }
     wiki::update(window, &mut state, &previous.wiki);
     groups::update(window, &mut state, &previous.groups);
+    pet::update(window, &mut state, &previous);
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

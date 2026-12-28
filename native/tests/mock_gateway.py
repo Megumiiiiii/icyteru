@@ -207,6 +207,7 @@ connectors.operation.status gateway.ping inbox.list inbox.read model.options onb
 profiles.configure profiles.get_asset profiles.set_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
 prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
+pet.disable pet.gallery pet.info pet.info.meta pet.remove pet.scale pet.select pet.thumb
 subagent.list image.attach_bytes file.attach session.context_breakdown
 groups.list groups.capabilities groups.state groups.log groups.create groups.send groups.stop groups.disband
 groups.rename groups.members.update groups.context groups.continue groups.approve groups.retry groups.discard groups.attachment.upload groups.attachment.download
@@ -347,6 +348,64 @@ def group_call(method, params):
         return {"name": "x", "mime": "text/plain", "data_base64": room["files"][params["attachment_id"]]}
     del ROOMS[key]
     return {"ok": True}
+
+
+PET = {"enabled": False, "slug": "", "scale": 0.33, "installed": {"dog"}}
+if os.environ.get("ICYTERU_MOCK_PET"):
+    PET.update(enabled=True, slug="linnea-2", installed={"dog", "linnea-2"})
+PETS = {"boba": "Boba", "cat": "Boba Cat", "dog": "Dog", "linnea-2": "Linnea", **{f"pet-{i}": f"Pet {i}" for i in range(300)}}
+
+
+def rgba(width, height, line):
+    """A PNG with an alpha channel; `line` gives the bytes of a row."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + line(y) for y in range(height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) \
+        + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
+
+
+def pet_sheet():
+    """Six pictures in every one of the nine rows; ICYTERU_MOCK_PET names a real sheet."""
+    if os.environ.get("ICYTERU_MOCK_PET"):
+        return pathlib.Path(os.environ["ICYTERU_MOCK_PET"]).read_bytes()
+    cells = [b"".join((b"\0" * 4 * 60 + bytes((row * 25, 120 + step * 20, 200, 255)) * 72 + b"\0" * 4 * 60) if step < 6 else b"\0" * 4 * 192
+                      for step in range(8)) for row in range(9)]
+    return rgba(1536, 1872, lambda y: cells[y // 208])
+
+
+def pet_call(method, params):
+    fields = {"pet.gallery": {"localOnly"}, "pet.select": {"slug"}, "pet.remove": {"slug"}, "pet.thumb": {"slug", "url"}, "pet.scale": {"scale"}}
+    assert set(params) - {"profile"} <= fields.get(method, set()) and params["profile"], (method, params)
+    if method == "pet.gallery":
+        names = PET["installed"] if params.get("localOnly") else PETS
+        pets = [{"slug": s, "displayName": PETS[s], "installed": s in PET["installed"], "spritesheetUrl": f"https://petdex.dev/{s}.webp"} for s in names]
+        return {"enabled": PET["enabled"], "active": PET["slug"], "pets": pets}
+    if method == "pet.thumb":
+        return {"ok": True, "slug": params["slug"], "dataUri": "data:image/png;base64," + base64.b64encode(rgba(96, 104, lambda y: bytes((y, 120, 200, 255)) * 96)).decode()}
+    if method == "pet.select":
+        assert params["slug"] in PETS
+        PET["installed"].add(params["slug"])
+        PET.update(enabled=True, slug=params["slug"])
+        return {"ok": True, "slug": params["slug"], "displayName": PETS[params["slug"]]}
+    if method == "pet.remove":
+        PET["installed"].discard(params["slug"])
+        if PET["slug"] == params["slug"]:
+            PET.update(enabled=False, slug="")
+        return {"ok": True, "slug": params["slug"]}
+    if method == "pet.disable":
+        PET["enabled"] = False
+        return {"ok": True}
+    if method == "pet.scale":
+        PET["scale"] = params["scale"]
+        return {"ok": True, "scale": params["scale"]}
+    if not PET["enabled"]:
+        return {"enabled": False}
+    meta = {"enabled": True, "slug": PET["slug"], "displayName": PETS[PET["slug"]], "scale": PET["scale"], "spritesheetRevision": PET["slug"]}
+    if method == "pet.info":
+        meta |= {"spritesheetBase64": base64.b64encode(pet_sheet()).decode(), "mime": "image/png",
+                 "stateRows": ["idle", "running-right", "running-left", "waving", "jumping", "failed", "waiting", "running", "review"]}
+    return meta
 
 
 MADE, FOLDERS, PINNED = [], set(), {}
@@ -682,6 +741,8 @@ async def socket(request):
             for row in rows:
                 row.update(title=TITLES.get(row["id"], row["title"]), pinned=row["id"] in PINS)
             result = {"sessions": rows if params.get("profile") == "default" else []}
+        elif method.startswith("pet."):
+            result = pet_call(method, params)
         elif method.startswith("groups."):
             result = group_call(method, params)
         elif method == "session.context_breakdown":

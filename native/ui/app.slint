@@ -70,6 +70,10 @@ export struct GroupAction { kind: string, title: string, detail: string, can-all
 
 export struct GroupMember { profile: string, label: string, initial: string, picture: image, has-picture: bool, chosen: bool, note: string }
 
+// A pet to choose, and two of them side by side.
+export struct PetItem { slug: string, name: string, picture: image, has-picture: bool, installed: bool, active: bool, busy: bool }
+export struct PetPair { left: PetItem, right: PetItem }
+
 export struct ThemeItem { id: string, label: string, bg: color, panel: color, ink: color, accent: color, current: bool }
 
 export struct Toast { id: string, text: string, detail: string, level: int, open: bool }
@@ -2323,6 +2327,50 @@ component Area inherits Rectangle {
     }
 }
 
+component PetTile inherits Rectangle {
+    in property <PetItem> item;
+    // One at a time.
+    in property <bool> free;
+    callback wanted(string);
+    callback use(string);
+    callback remove(string);
+    private property <string> slug: item.slug;
+    changed slug => { root.wanted(self.slug); }
+    init => { root.wanted(self.slug); }
+    horizontal-stretch: 1;
+    min-width: 0px;
+    height: 64px;
+    border-radius: 12px;
+    border-width: item.active ? 1px : 0px;
+    border-color: Theme.accent;
+    background: item.active ? Theme.accent.with-alpha(0.14) : Theme.line;
+    visible: item.slug != "";
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 44px; height: 48px; source: root.item.picture; image-fit: contain; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text { min-width: 0px; text: root.item.name; color: Theme.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+            if root.item.busy || root.item.active || root.item.installed: Text { min-width: 0px; text: root.item.busy ? "One moment…" : root.item.active ? "In use" : "Installed"; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+        if root.item.installed && !root.item.busy: VerticalLayout {
+            alignment: center;
+            GlyphButton { label: "Remove " + root.item.name; commands: Sign.cross; clicked => { if root.free { root.remove(root.item.slug); } } }
+        }
+        if !root.item.active: VerticalLayout {
+            alignment: center;
+            Chip { text: "Use"; height: 28px; enabled: root.free && !root.item.busy; clicked => { root.use(root.item.slug); } }
+        }
+    }
+}
+
 component SignIn inherits Rectangle {
     in-out property <string> url;
     in-out property <string> username;
@@ -2475,6 +2523,33 @@ export component AppWindow inherits Window {
     in property <string> wiki-made;
     in property <[WikiTopic]> wiki-topics;
     in property <[WikiLine]> wiki-lines;
+    // The pet over the chat. Its place is a part of the free room, so it stays in
+    // sight in a window of any size.
+    in property <bool> pet-on;
+    // As the switch stands; back to `pet-on` when the gateway did not go along.
+    in-out property <bool> pet-wished;
+    in property <string> pet-name;
+    in property <image> pet-frame;
+    in-out property <float> pet-scale: 0.33;
+    in-out property <float> pet-at-x: 0.97;
+    in-out property <float> pet-at-y: 0.76;
+    in-out property <bool> pet-hovered;
+    out property <bool> pet-seen: root.pet-on && root.signed-in && root.page == "" && !root.agents-open && !root.preview-visible;
+    in property <[PetPair]> pets;
+    in property <string> pets-note;
+    in property <bool> pets-failed;
+    callback pet-carried(int);
+    callback pet-dropped(bool);
+    callback pet-turn(bool);
+    callback pet-size(float, bool);
+    callback pets-visible(bool);
+    callback pets-search(string);
+    callback pet-wanted(string);
+    callback pet-use(string);
+    callback pet-remove(string);
+    private property <bool> pets-open;
+    private property <bool> pets-shown: root.pets-open && root.settings-open;
+    changed pets-shown => { root.pets-visible(self.pets-shown); }
     in property <[GroupItem]> groups;
     in property <string> groups-note;
     in property <string> group-id;
@@ -3736,6 +3811,39 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.pet-seen: pet := Rectangle {
+        private property <length> room-x: max(1px, root.width - root.sidebar-width - self.width);
+        private property <length> room-y: max(1px, root.height - 48px - self.height);
+        x: root.sidebar-width + self.room-x * root.pet-at-x;
+        y: 48px + self.room-y * root.pet-at-y;
+        width: 192px * root.pet-scale;
+        height: 208px * root.pet-scale;
+        accessible-role: image;
+        accessible-label: root.pet-name;
+        Image { width: 100%; height: 100%; source: root.pet-frame; }
+        TouchArea {
+            private property <bool> carried;
+            mouse-cursor: self.pressed ? grabbing : grab;
+            changed has-hover => { root.pet-hovered = self.has-hover; }
+            moved => {
+                if !self.pressed { return; }
+                let x = self.mouse-x - self.pressed-x;
+                let y = self.mouse-y - self.pressed-y;
+                if !self.carried && abs(x / 1px) + abs(y / 1px) < 4 { return; }
+                self.carried = true;
+                if abs(x / 1px) >= 1 { root.pet-carried(x < 0px ? -1 : 1); }
+                root.pet-at-x = clamp((pet.x + x - root.sidebar-width) / pet.room-x, 0, 1);
+                root.pet-at-y = clamp((pet.y + y - 48px) / pet.room-y, 0, 1);
+            }
+            pointer-event(event) => {
+                if event.button == PointerEventButton.left && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.pet-dropped(self.carried);
+                    self.carried = false;
+                }
+            }
+        }
+    }
+
     if root.menu != "": TouchArea { clicked => { root.menu = ""; } }
 
     if root.menu == "send": Rectangle {
@@ -4356,6 +4464,43 @@ export component AppWindow inherits Window {
                                 Chip { text: "Test approval card"; clicked => { root.close-settings(); root.test-approval(); } }
                                 Chip { text: "Report a problem"; clicked => { root.settings-open = false; root.open-report(); } }
                             }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Heading { text: "Pet"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { horizontal-stretch: 1; min-width: 0px; text: root.pet-on ? root.pet-name + " shows what " + root.assistant + " is doing" : "A small figure that shows what " + root.assistant + " is doing"; color: Theme.muted; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
+                                VerticalLayout { alignment: center; Chip { text: root.pets-open ? "Close" : root.pet-on ? "Change pet" : "Choose a pet"; clicked => { root.pets-open = !root.pets-open; } } }
+                            }
+                            Toggle { text: "Show the pet in the chat"; checked <=> root.pet-wished; toggled => { root.pet-turn(root.pet-wished); } }
+                            if root.pet-on: HorizontalLayout {
+                                spacing: 12px;
+                                Text { text: "Size"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                Track { horizontal-stretch: 1; label: "Size of the pet"; value: (root.pet-scale - 0.2) / 0.8; moved(to, done) => { root.pet-size(to, done); } }
+                            }
+                            if root.pets-open: Field { placeholder: "Search pets"; edited => { root.pets-search(self.text); } }
+                            if root.pets-open: Rectangle {
+                                // As high as it will be while it loads, so nothing jumps.
+                                height: root.pets.length == 0 ? 296px : min(296px, root.pets.length * 72px);
+                                ListView {
+                                    width: 100%;
+                                    height: 100%;
+                                    for pair in root.pets: HorizontalLayout {
+                                        height: 72px;
+                                        padding-bottom: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        for item in [pair.left, pair.right]: PetTile {
+                                            width: (parent.width - 16px) / 2;
+                                            item: item;
+                                            free: root.online;
+                                            wanted(slug) => { root.pet-wanted(slug); }
+                                            use(slug) => { root.pet-use(slug); }
+                                            remove(slug) => { root.pet-remove(slug); }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.pets-open: Text { text: root.pets-note; color: root.pets-failed ? Theme.danger : Theme.muted; font-size: 12.5px; wrap: word-wrap; }
                             if root.on-windows: Rectangle { height: 1px; background: Theme.line; }
                             if root.on-windows: Heading { text: "Windows"; }
                             if root.on-windows: Toggle { text: "Keep running in the tray when the window is closed"; checked <=> root.stay; toggled => { root.system-changed(); } }

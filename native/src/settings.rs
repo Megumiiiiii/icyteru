@@ -75,6 +75,8 @@ pub struct Settings {
     pub pins: Vec<String>,
     /// The chat each thread belongs to.
     pub threads: HashMap<String, String>,
+    /// Where the pet stands, as parts of the room it has.
+    pub pet_at: (f32, f32),
     /// Rounds a talk may take, for groups that go on past the limit of Hermes.
     pub rounds: HashMap<String, u64>,
     /// Width of the chat list.
@@ -115,6 +117,7 @@ impl Default for Settings {
             folded: vec![],
             pins: vec![],
             threads: HashMap::new(),
+            pet_at: (0.97, 0.76),
             rounds: HashMap::new(),
             sidebar: 270.0,
             seen: HashMap::new(),

@@ -18,6 +18,7 @@ use crate::{
     groups::{self, Group, Groups, Room},
     media::{SITE_ICONS, VIDEO_THUMBS},
     ops::{self, Chat, Draft, Inventory, ModelChange, ModelChoice, ModelPick, Quota, Submit},
+    pet::{self, Pets, Pixels, Sheet},
     threads::{self, Report, Threads},
     transcript::{Media, Message, Role, STEER, Transcript, is_delegate, is_read_steer, now},
     usage::Usage,
@@ -389,6 +390,9 @@ pub struct View {
     pub threads: Arc<Threads>,
     pub usage: Usage,
     pub groups: Arc<Groups>,
+    /// Of the agent whose chats are shown; none while it is put away.
+    pub pet: Option<Arc<Sheet>>,
+    pub pets: Arc<Pets>,
     /// Unknown until asked for.
     pub projects: Option<Arc<Vec<Project>>>,
     /// The latest few, newest last.
@@ -470,6 +474,15 @@ pub enum Command {
     RenameProfile(String, String),
     /// Without a picture the stored one is removed.
     SetAvatar(String, Option<image::RgbaImage>),
+    /// Pixels per unit of length, for how large the pet has to be.
+    PetDensity(f32),
+    ShowPet(bool),
+    PetScale(f32),
+    /// Load the pets to choose from, or drop them.
+    ShowPets(bool),
+    PetThumb(String),
+    UsePet(String),
+    RemovePet(String),
     LoadInbox,
     /// Load the Memory Wiki, or drop it.
     ShowWiki(bool),
@@ -605,6 +618,13 @@ enum Input {
     /// `None` from a gateway without an Inbox.
     Inbox(String, Option<Vec<Delivery>>),
     Avatar(String, image::RgbaImage),
+    /// All of these with the agent they are about.
+    Pet(String, Result<Option<Arc<Sheet>>, String>),
+    Pets(String, Result<Value, String>),
+    PetThumb(String, Option<Pixels>),
+    /// The one that is used now, or none.
+    PetSet(String, Result<Option<String>, String>),
+    PetGone(String, String, Result<(), String>),
     AvatarSaved(String, Result<Option<image::RgbaImage>, String>),
     Jobs(String, Result<Vec<Job>, String>),
     Wiki(String, wiki::Part),
@@ -756,6 +776,12 @@ struct Client {
     loading_earlier: bool,
     refresh_queued: bool,
     pace: crate::usage::Pace,
+    pet_density: f32,
+    /// Pets whose picture is waited for, the newest last, and how many are on their way.
+    pet_queue: Vec<String>,
+    pet_asked: usize,
+    /// Pets whose picture is there, the oldest first.
+    pet_kept: std::collections::VecDeque<String>,
     /// Generation and admission of the running turn; both fence control calls.
     generation: i64,
     admission: String,
@@ -814,6 +840,10 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         refresh_queued: false,
         generation: 0,
         pace: crate::usage::Pace::default(),
+        pet_density: 0.0,
+        pet_queue: vec![],
+        pet_asked: 0,
+        pet_kept: Default::default(),
         admission: String::new(),
         resend: None,
         polling: false,
@@ -1499,6 +1529,8 @@ impl Client {
                     self.view.inbox = Default::default();
                     self.view.jobs = Default::default();
                     self.view.projects = None;
+                    self.view.pet = None;
+                    self.load_pet();
                     self.next_place = Place::default();
                     self.new_chat();
                     self.refresh_sessions();
@@ -1569,6 +1601,80 @@ impl Client {
                 }
             }
             Command::LoadUsage => return self.load_usage(),
+            Command::PetDensity(density) => {
+                self.pet_density = density;
+                self.load_pet();
+                return;
+            }
+            Command::ShowPet(on) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let done = if on {
+                        pet::wake(&conn, &profile).await.map(Some)
+                    } else {
+                        conn.rpc("pet.disable", json!({ "profile": profile })).await.map(|_| None)
+                    };
+                    Input::PetSet(profile, done)
+                });
+            }
+            Command::PetScale(scale) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let (profile, active) =
+                    (self.view.profile.clone(), self.view.pet.as_ref().map(|pet| pet.slug.clone()));
+                self.spawn(async move {
+                    // Whole hundredths: the pet is cut anew for every other number.
+                    let scale = (f64::from(scale) * 100.0).round() / 100.0;
+                    let done = conn.rpc("pet.scale", json!({ "profile": profile, "scale": scale })).await;
+                    Input::PetSet(profile, done.map(|_| active))
+                });
+            }
+            Command::ShowPets(open) => {
+                self.view.pets = Arc::new(Pets { open, loading: open, ..Pets::default() });
+                self.pet_queue.clear();
+                self.pet_kept.clear();
+                if open {
+                    self.load_pets();
+                }
+            }
+            Command::PetThumb(slug) => {
+                let known = self.view.pets.thumbs.contains_key(&slug) || self.pet_queue.contains(&slug);
+                if slug.is_empty() || known || !self.view.pets.open {
+                    return;
+                }
+                self.pet_queue.push(slug);
+                // Those were scrolled past long ago.
+                if self.pet_queue.len() > 40 {
+                    self.pet_queue.remove(0);
+                }
+                return self.load_thumbs();
+            }
+            Command::UsePet(slug) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let pets = Arc::make_mut(&mut self.view.pets);
+                if !pets.busy.is_empty() {
+                    return;
+                }
+                (pets.busy, pets.error) = (slug.clone(), String::new());
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let done = conn.rpc("pet.select", json!({ "profile": profile, "slug": slug })).await;
+                    Input::PetSet(profile, done.map(|_| Some(slug)))
+                });
+            }
+            Command::RemovePet(slug) => {
+                let Some(conn) = self.conn.clone() else { return self.offline() };
+                let pets = Arc::make_mut(&mut self.view.pets);
+                if !pets.busy.is_empty() {
+                    return;
+                }
+                (pets.busy, pets.error) = (slug.clone(), String::new());
+                let profile = self.view.profile.clone();
+                self.spawn(async move {
+                    let done = conn.rpc("pet.remove", json!({ "profile": profile, "slug": slug })).await;
+                    Input::PetGone(profile, slug, done.map(drop))
+                });
+            }
             Command::ShowGroups(open) => {
                 self.view.groups = Arc::new(Groups { open, loading: open, ..Groups::default() });
                 if open {
@@ -2548,6 +2654,44 @@ impl Client {
         );
     }
 
+    /// The pet of the agent, unless it is there already as it should be.
+    fn load_pet(&self) {
+        let Some(conn) = self.conn.clone() else { return };
+        // Not before it is known how large it is drawn.
+        if self.pet_density == 0.0 {
+            return;
+        }
+        let (profile, density, have) = (self.view.profile.clone(), self.pet_density, self.view.pet.clone());
+        self.spawn(async move {
+            let pet = pet::load(&conn, &profile, density, have).await;
+            Input::Pet(profile, pet)
+        });
+    }
+
+    fn load_pets(&self) {
+        let (profile, conn) = (self.view.profile.clone(), self.conn.clone());
+        self.spawn(async move {
+            let list = match conn {
+                Some(conn) => conn.rpc("pet.gallery", json!({ "profile": profile })).await,
+                None => Err(OFFLINE.into()),
+            };
+            Input::Pets(profile, list)
+        });
+    }
+
+    /// A few at a time: the gateway fetches a whole sheet for each new one.
+    fn load_thumbs(&mut self) {
+        while self.pet_asked < 4 {
+            let (Some(conn), Some(slug)) = (self.conn.clone(), self.pet_queue.pop()) else { return };
+            let Some(entry) = self.view.pets.list.iter().find(|pet| pet.slug == slug).cloned() else {
+                continue;
+            };
+            let profile = self.view.profile.clone();
+            self.pet_asked += 1;
+            self.spawn(async move { Input::PetThumb(slug, pet::thumb(&conn, &profile, &entry).await) });
+        }
+    }
+
     fn load_groups(&self) {
         let profile = self.view.profile.clone();
         let conn = self.conn.clone();
@@ -3209,6 +3353,83 @@ impl Client {
             Input::Avatar(name, picture) => {
                 Arc::make_mut(&mut self.view.avatars).insert(name, picture);
             }
+            Input::Pet(profile, pet) => {
+                // Without an answer the one that is there stays.
+                let (true, Ok(pet)) = (profile == self.view.profile, pet) else { return };
+                self.view.pet = pet;
+            }
+            Input::Pets(profile, body) => {
+                if !self.view.pets.open || profile != self.view.profile {
+                    return;
+                }
+                let pets = Arc::make_mut(&mut self.view.pets);
+                pets.loading = false;
+                match body {
+                    Ok(body) => {
+                        pets.enabled = body["enabled"] == true;
+                        pets.active = string(&body, "active");
+                        pets.list = Arc::new(pet::list_from(&body));
+                    }
+                    Err(error) => pets.error = error,
+                }
+            }
+            Input::PetThumb(slug, picture) => {
+                self.pet_asked = self.pet_asked.saturating_sub(1);
+                self.load_thumbs();
+                if !self.view.pets.open {
+                    return;
+                }
+                let pets = Arc::make_mut(&mut self.view.pets);
+                pets.thumbs.insert(slug.clone(), picture);
+                self.pet_kept.push_back(slug);
+                if self.pet_kept.len() > 120
+                    && let Some(old) = self.pet_kept.pop_front()
+                {
+                    pets.thumbs.remove(&old);
+                }
+            }
+            Input::PetSet(profile, done) => {
+                if profile != self.view.profile {
+                    return;
+                }
+                let pets = Arc::make_mut(&mut self.view.pets);
+                pets.busy.clear();
+                match done {
+                    Ok(slug) => {
+                        pets.enabled = slug.is_some();
+                        if let Some(slug) = slug {
+                            if let Some(pet) =
+                                Arc::make_mut(&mut pets.list).iter_mut().find(|p| p.slug == slug)
+                            {
+                                pet.installed = true;
+                            }
+                            pets.active = slug;
+                        }
+                        self.load_pet();
+                    }
+                    Err(error) if pets.open => pets.error = error,
+                    Err(error) => self.view.notice = pet::explain(&error),
+                }
+            }
+            Input::PetGone(profile, slug, done) => {
+                if profile != self.view.profile {
+                    return;
+                }
+                let pets = Arc::make_mut(&mut self.view.pets);
+                pets.busy.clear();
+                match done {
+                    Ok(()) => {
+                        if let Some(pet) = Arc::make_mut(&mut pets.list).iter_mut().find(|p| p.slug == slug) {
+                            pet.installed = false;
+                        }
+                        if pets.active == slug {
+                            (pets.enabled, pets.active) = (false, String::new());
+                        }
+                        self.load_pet();
+                    }
+                    Err(error) => pets.error = error,
+                }
+            }
             Input::AvatarSaved(name, saved) => match saved {
                 Ok(Some(picture)) => drop(Arc::make_mut(&mut self.view.avatars).insert(name, picture)),
                 Ok(None) => drop(Arc::make_mut(&mut self.view.avatars).remove(&name)),
@@ -3776,6 +3997,7 @@ impl Client {
             self.view.profile = home.name.clone();
         }
         self.view.profiles = Arc::new(ready.profiles);
+        self.load_pet();
         for name in self.view.profiles.iter().map(|p| p.name.clone()) {
             if let (Some(conn), false) = (self.conn.clone(), self.view.avatars.contains_key(&name)) {
                 let tx = self.tx.clone();
@@ -3918,6 +4140,8 @@ impl Client {
                     alerts.iter_mut().filter(|a| a.key == key).for_each(|a| a.gone = true);
                 }
             }
+            // Also from another app, or the command line.
+            "pet.changed" => return self.load_pet(),
             "notice" => self.alert("", INFO, &string(payload, "message"), "", Some(BRIEF)),
             "review.summary" if active => {
                 let text = string(payload, "text");
