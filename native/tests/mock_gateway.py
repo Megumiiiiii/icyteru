@@ -623,6 +623,7 @@ async def socket(request):
                 rows.append({"role": "assistant", "content": answer, "timestamp": time.time()})
                 return
         rows.append({"role": "assistant", "content": answer, "timestamp": time.time()})
+        await event("session.usage", {"usage": {"avg_tps": 41.6}}, session)
         await event("message.complete", {"text": answer}, session)
         if text == "kabar":
             await event("review.summary", {"text": "💾 Self-improvement review: Skill 'icyteru-app' updated: native build notes"}, session)

@@ -2539,6 +2539,9 @@ export component AppWindow inherits Window {
     in property <string> usage-tokens;
     in property <string> usage-cache;
     in property <string> usage-messages;
+    in property <string> usage-speed;
+    // Only while words come in.
+    in property <string> usage-pace;
     in property <string> chat-id;
     callback open-info;
     callback wiki-changed;
@@ -3256,8 +3259,11 @@ export component AppWindow inherits Window {
                 }
                 if root.streaming && !root.answering: HorizontalLayout {
                     padding-left: root.gutter + 8px;
+                    padding-right: root.gutter + 8px;
                     padding-top: 9px;
-                    Text { text: root.status; color: Theme.muted; font-size: 13px; overflow: elide; }
+                    spacing: 12px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.status; color: Theme.muted; font-size: 13px; overflow: elide; }
+                    if root.usage-pace != "": Text { text: root.usage-pace; color: Theme.muted; font-size: 13px; accessible-label: "Writing speed, about " + root.usage-pace; }
                 }
 
                 if root.connection-visible: HorizontalLayout {
@@ -3895,6 +3901,7 @@ export component AppWindow inherits Window {
             InfoLine { name: "Context"; value: root.usage-tokens + (root.usage-percent >= 0 ? " (" + root.usage-percent + "%)" : ""); }
             if root.usage-messages != "": InfoLine { name: "Messages"; value: root.usage-messages; }
             if root.model != "": InfoLine { name: "Model"; value: root.model; }
+            if root.usage-speed != "": InfoLine { name: "Speed"; value: root.usage-speed; }
             if root.usage-cache != "": InfoLine { name: "Cache"; value: root.usage-cache; }
             InfoLine { name: "Session ID"; value: root.chat-id; }
             HorizontalLayout {

@@ -750,6 +750,7 @@ struct Client {
     paged: bool,
     loading_earlier: bool,
     refresh_queued: bool,
+    pace: crate::usage::Pace,
     /// Generation and admission of the running turn; both fence control calls.
     generation: i64,
     admission: String,
@@ -807,6 +808,7 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         loading_earlier: false,
         refresh_queued: false,
         generation: 0,
+        pace: crate::usage::Pace::default(),
         admission: String::new(),
         resend: None,
         polling: false,
@@ -2038,6 +2040,7 @@ impl Client {
         self.view.model_confirm.clear();
         self.view.reasoning.clear();
         self.view.usage = Usage::default();
+        self.pace.clear();
         self.model_pick = None;
         self.generation = 0;
         self.admission.clear();
@@ -3954,7 +3957,23 @@ impl Client {
                 if more {
                     self.land_steers(false);
                 }
+                let length = |t: &crate::transcript::Transcript| {
+                    let last = t.messages.last();
+                    last.map_or(0, |m| m.text.len() + m.thoughts.iter().map(|t| t.text.len()).sum::<usize>())
+                };
+                let before = length(&self.transcript);
                 let applied = self.transcript.apply(kind, payload);
+                if kind.ends_with(".delta") {
+                    // A delta may also repeat what is there already.
+                    let grown = length(&self.transcript).saturating_sub(before);
+                    let chars = payload["text"].as_str().map_or(0, |text| text.chars().count()).min(grown);
+                    if chars > 0 {
+                        self.view.usage.pace = self.pace.note(std::time::Instant::now(), chars);
+                    }
+                } else if kind == "tool.start" || kind == "message.complete" {
+                    self.pace.clear();
+                    self.view.usage.pace = None;
+                }
                 let busy = self.transcript.messages.iter().flat_map(|m| &m.tools).any(|tool| tool.running);
                 if kind == "tool.start" && self.transcript.may_hide_preamble() {
                     self.look_for_preamble(1);

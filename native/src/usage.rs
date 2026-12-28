@@ -1,5 +1,10 @@
 //! How full a chat's context is, and what else there is to know about the chat.
 
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
 use serde_json::Value;
 use slint::ComponentHandle;
 use tokio::sync::mpsc;
@@ -20,9 +25,52 @@ pub struct Usage {
     /// When the provider forgets the prompt, in seconds; 0 when unknown.
     pub warm_until: f64,
     pub messages: u64,
+    /// Tokens per second over the last calls, waiting included; 0 when unknown.
+    pub speed: f64,
+    /// What is being written right now, and when that was measured.
+    pub pace: Option<(Instant, u32)>,
+}
+
+/// How fast words come in. No event says how many tokens they are, so four
+/// characters are taken for one.
+#[derive(Default)]
+pub struct Pace {
+    seen: VecDeque<(Instant, usize)>,
+}
+
+impl Pace {
+    /// Words often arrive in lumps; this long evens them out.
+    const WINDOW: Duration = Duration::from_secs(3);
+
+    pub fn note(&mut self, now: Instant, chars: usize) -> Option<(Instant, u32)> {
+        self.seen.push_back((now, chars));
+        while self.seen.front().is_some_and(|(at, _)| now - *at > Self::WINDOW) {
+            self.seen.pop_front();
+        }
+        let since = (now - self.seen.front()?.0).as_secs_f64();
+        // Too short to tell a lump from a stream.
+        if since < 1.0 {
+            return None;
+        }
+        // The first lump was written before the time that is measured.
+        let chars: usize = self.seen.iter().skip(1).map(|(_, chars)| chars).sum();
+        Some((now, (chars as f64 / 4.0 / since).round() as u32)).filter(|(_, pace)| *pace > 0)
+    }
+
+    pub fn clear(&mut self) {
+        self.seen.clear();
+    }
 }
 
 impl Usage {
+    /// For the status line; empty as soon as nothing is being written.
+    pub fn pace_label(&self) -> String {
+        match self.pace {
+            Some((at, pace)) if at.elapsed() < Duration::from_secs(2) => format!("{pace} tok/s"),
+            _ => String::new(),
+        }
+    }
+
     /// Take over what an answer or event says; what it leaves out stays.
     pub fn take(&mut self, body: &Value) {
         let number = |key: &str| body[key].as_f64().filter(|n| *n > 0.0);
@@ -32,6 +80,9 @@ impl Usage {
         if let Some(used) = number("context_used") {
             self.used = used as u64;
             self.estimated = body["context_estimated"] == true;
+        }
+        if let Some(speed) = number("avg_tps") {
+            self.speed = speed;
         }
         self.percent = (self.used > 0 && self.limit > 0)
             .then(|| (self.used as f64 / self.limit as f64 * 100.0).round().min(100.0) as u8);
@@ -92,6 +143,9 @@ pub fn paint(window: &AppWindow, view: &View) {
     window.set_usage_arc(arc(usage.percent.unwrap_or(0)).into());
     window.set_usage_tokens(tokens(usage).into());
     window.set_usage_cache(cache(usage, crate::transcript::now()).into());
+    let speed =
+        if usage.speed > 0.0 { format!("{:.0} tok/s on average", usage.speed) } else { String::new() };
+    window.set_usage_speed(speed.into());
     let messages = if usage.messages > 0 { grouped(usage.messages) } else { String::new() };
     window.set_usage_messages(messages.into());
     window.set_chat_id(view.active.as_str().into());
@@ -112,6 +166,25 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_pace_evens_out_lumps() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut pace = Pace::default();
+        assert_eq!(pace.note(at(0), 4000), None);
+        assert_eq!(pace.note(at(500), 100), None);
+        assert_eq!(pace.note(at(1000), 100), Some((at(1000), 50)));
+        assert_eq!(pace.note(at(2000), 200), Some((at(2000), 50)));
+        // After a pause it starts over.
+        assert_eq!(pace.note(at(9000), 4000), None);
+        let mut usage = Usage { pace: Some((Instant::now(), 50)), ..Usage::default() };
+        assert_eq!(usage.pace_label(), "50 tok/s");
+        usage.pace = None;
+        assert_eq!(usage.pace_label(), "");
+        usage.take(&json!({"avg_tps": 41.6}));
+        assert_eq!(usage.speed, 41.6);
+    }
 
     #[test]
     fn an_answer_and_an_event_say_the_same() {

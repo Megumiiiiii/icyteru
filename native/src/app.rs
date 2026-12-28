@@ -172,6 +172,7 @@ pub fn run() -> Result<(), String> {
         if window.get_streaming() {
             let mut state = shared.borrow_mut();
             window.set_status(status_line(&state.view, state.turn_started).into());
+            window.set_usage_pace(state.view.usage.pace_label().into());
             state.rows.refresh();
         } else if window.get_agents_working() > 0 {
             shared.borrow_mut().rows.refresh();
@@ -605,6 +606,7 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         _ => None,
     };
     window.set_status(status_line(view, started).into());
+    window.set_usage_pace(view.usage.pace_label().into());
     if view.version != previous.version {
         window.set_version(
             format!("{}, Hermes {}", update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")), view.version)
