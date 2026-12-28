@@ -1,6 +1,8 @@
 .blood/
 dist/
 target/
+__pycache__/
+*.pyc
 *.exe
 *.dll
 *.pdb

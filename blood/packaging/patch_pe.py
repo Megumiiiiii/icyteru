@@ -39,8 +39,8 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
     k32.BeginUpdateResourceW.restype = wintypes.HANDLE
     k32.UpdateResourceW.argtypes = [
         wintypes.HANDLE,
-        wintypes.LPCWSTR,
-        wintypes.LPCWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
         wintypes.WORD,
         wintypes.LPVOID,
         wintypes.DWORD,
@@ -48,6 +48,12 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
     k32.UpdateResourceW.restype = wintypes.BOOL
     k32.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
     k32.EndUpdateResourceW.restype = wintypes.BOOL
+    k32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
+    k32.LoadLibraryExW.restype = wintypes.HMODULE
+    k32.EnumResourceNamesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM]
+    k32.EnumResourceNamesW.restype = wintypes.BOOL
+    k32.FreeLibrary.argtypes = [wintypes.HMODULE]
+    k32.FreeLibrary.restype = wintypes.BOOL
 
     handle = k32.BeginUpdateResourceW(str(exe_path), False)
     if not handle:
@@ -64,8 +70,8 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
         buf = ctypes.create_string_buffer(img_data, len(img_data))
         ok = k32.UpdateResourceW(
             handle,
-            ctypes.cast(RT_ICON, wintypes.LPCWSTR),
-            ctypes.cast(icon_id, wintypes.LPCWSTR),
+            ctypes.c_void_p(RT_ICON),
+            ctypes.c_void_p(icon_id),
             LANG_EN_US,
             buf,
             len(img_data),
@@ -78,8 +84,8 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
     grp_buf = ctypes.create_string_buffer(bytes(grp), len(grp))
     ok = k32.UpdateResourceW(
         handle,
-        ctypes.cast(RT_GROUP_ICON, wintypes.LPCWSTR),
-        ctypes.cast(1, wintypes.LPCWSTR),
+        ctypes.c_void_p(RT_GROUP_ICON),
+        ctypes.c_void_p(1),
         LANG_EN_US,
         grp_buf,
         len(grp),
@@ -91,18 +97,23 @@ def embed_icon(exe_path: pathlib.Path, ico_path: pathlib.Path) -> None:
     if not k32.EndUpdateResourceW(handle, False):
         raise OSError(f"EndUpdateResourceW failed (err={ctypes.GetLastError()})")
 
-    # Verify RT_GROUP_ICON 1 is embedded.
+    # Verify RT_GROUP_ICON 1 is embedded using 64-bit safe types.
     hmod = k32.LoadLibraryExW(str(exe_path), None, 0x2)
     if not hmod:
         raise OSError(f"LoadLibraryExW verify failed (err={ctypes.GetLastError()})")
     found = []
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPARAM)
+    ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, wintypes.LPARAM)
+
+    @ENUMPROC
     def cb(_h, _t, rname, _lp):
-        found.append(rname if isinstance(rname, str) else int(rname))
+        if rname is not None and rname < 0x10000:
+            found.append(int(rname))
+        elif rname is not None:
+            found.append(ctypes.wstring_at(rname))
         return True
 
-    k32.EnumResourceNamesW(hmod, RT_GROUP_ICON, cb, 0)
+    k32.EnumResourceNamesW(hmod, ctypes.c_void_p(RT_GROUP_ICON), ctypes.cast(cb, ctypes.c_void_p), 0)
     k32.FreeLibrary(hmod)
     assert 1 in found, f"Expected RT_GROUP_ICON ID 1 after embed, found: {found}"
     print(f"Embedded {count} icon frames as RT_GROUP_ICON {found}")
