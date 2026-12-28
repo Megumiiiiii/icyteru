@@ -39,18 +39,19 @@ fn strip_heading(line: str) -> Option<str> {
 
 fn split_lines(raw: str) -> Vec<str> {
     let out: Vec<str> = []
-    let start: u64 = 0u64
-    let n = raw.len()
-    let i: u64 = 0u64
-    while i < n {
-        if raw[i..i + 1] == "\n" {
-            out.push(strip_cr(raw[start..i].clone()))
-            start = i + 1u64
+    let rest = raw.clone()
+    while true {
+        let pos: Option<u64> = try { Option.Some(rest.find("\n")?) } catch { _ => .None }
+        match pos {
+            .Some(idx) => {
+                out.push(strip_cr(rest[0..idx].clone()))
+                rest = rest[idx + 1u64..rest.len()].clone()
+            }
+            .None => {
+                out.push(strip_cr(rest))
+                break
+            }
         }
-        i += 1u64
-    }
-    if start <= n {
-        out.push(strip_cr(raw[start..n].clone()))
     }
     out
 }
@@ -132,6 +133,15 @@ pub fn parse_markdown(raw: str) -> Vec<MdBlock> {
         blocks.push(MdBlock { kind: .Paragraph, text: para_buf })
     }
     blocks
+}
+
+test "parse_markdown handles multibyte utf8 safely" {
+    let sample = "Halo sayang ♡ (´,,•ω•,,)♡ — tes\n\n```rust\n// 💖\nlet x = 1\n```"
+    let blocks = parse_markdown(sample)
+    assert blocks.len() == 2
+    assert blocks[0].kind == .Paragraph
+    assert blocks[1].kind == .Code
+    assert blocks[1].lang == "rust"
 }
 
 test "parse_markdown splits heading, code, quote, list, and paragraph" {

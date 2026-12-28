@@ -296,14 +296,26 @@ pub fn load_profiles_http(auth: AuthSession) -> Vec<ProfileInfo>
     let url = "${auth.base}/api/profiles"
     let req = with_auth_headers(http.ClientRequest.get(url), auth.cookie, auth.token)
     let resp = http.Client.execute(req)?.filter_status_ok()?
-    let body = resp.json<ProfilesResp>()?
-    body.profiles
+    let body = try {
+        resp.clone().json<ProfilesResp>()?.profiles
+    } catch {
+        _ => resp.json<Vec<ProfileInfo>>()?
+    }
+    body
 }
 
 pub fn load_profiles(auth: AuthSession) -> Vec<ProfileInfo>
     needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let http_list: Vec<ProfileInfo> = try {
+        load_profiles_http(auth.clone())?
+    } catch {
+        _ => []
+    }
+    if http_list.len() > 0 {
+        return http_list
+    }
     let ws_list: Vec<ProfileInfo> = try {
-        let ws = open_ws(auth.clone())?
+        let ws = open_ws(auth)?
         defer ws.abort()
         let dl = http.read_deadline(std.sys.Clock.now(), 10_000u64)
         let frame = r#"{"jsonrpc":"2.0","id":"pr1","method":"profiles.list","params":{"include_sessions":true}}"#
@@ -335,15 +347,7 @@ pub fn load_profiles(auth: AuthSession) -> Vec<ProfileInfo>
         _ => []
     }
     if ws_list.len() > 0 {
-        return ws_list
-    }
-    let http_list: Vec<ProfileInfo> = try {
-        load_profiles_http(auth)?
-    } catch {
-        _ => []
-    }
-    if http_list.len() > 0 {
-        http_list
+        ws_list
     } else {
         [ProfileInfo { name: "default" }]
     }

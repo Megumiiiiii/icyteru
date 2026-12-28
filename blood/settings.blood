@@ -6,6 +6,7 @@ pub struct Credentials {
     pub username: str = ""
     pub password: str = ""
     pub token: str = ""
+    pub profile: str = "default"
 }
 
 pub fn settings_dir() -> str needs { std.sys.Env } {

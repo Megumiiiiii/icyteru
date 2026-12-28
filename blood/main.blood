@@ -363,14 +363,84 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+fn current_creds(s: State) -> Credentials {
+    Credentials {
+        url: s.url.clone()
+        username: s.username.clone()
+        password: s.password.clone()
+        token: s.token.clone()
+        profile: s.active_profile.clone()
+    }
+}
+
+fn perform_connect(mut s: State, save: bool)
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let c = current_creds(s)
+    if save {
+        save_credentials(c.clone())
+    }
+    let auth_res: Option<AuthSession> = try {
+        Option.Some(connect_http(c)?)
+    } catch {
+        e => {
+            s.status = "Login failed: ${e}"
+            s.status_ok = false
+            s.screen = .Login
+            .None
+        }
+    }
+    match auth_res {
+        .Some(a) => {
+            let ver = a.version.clone()
+            s.auth = .Some(a.clone())
+            s.profiles = load_profiles(a.clone())
+            let want = s.active_profile.clone()
+            let has_want = false
+            for i in 0..s.profiles.len() {
+                if s.profiles[i].name == want { has_want = true }
+            }
+            if !has_want {
+                if s.profiles.len() > 0 {
+                    s.active_profile = s.profiles[0].name.clone()
+                } else {
+                    s.active_profile = "default"
+                }
+            }
+            let (list, note) = load_sessions(a.clone(), s.active_profile.clone())
+            s.sessions = list
+            if note.len() > 0 {
+                s.status = "Connected (Hermes ${ver}), sessions: ${note}"
+                s.status_ok = false
+            } else {
+                s.status = "Hermes ${ver} — ${s.sessions.len()} sessions"
+                s.status_ok = true
+            }
+            if s.sessions.len() > 0 {
+                s.screen = .Chat
+                let first = s.sessions[0]
+                let fid = first.effective_id()
+                s.active_session_id = fid.clone()
+                s.active_session_title = first.display_title()
+                s.messages = try { fetch_messages(a, s.active_profile.clone(), fid)? } catch { _ => [] }
+            }
+        }
+        .None => {}
+    }
+}
+
 pub fn main() -> u8 {
     provide { http.Client.Host, ui.WindowHost } {
         let creds = load_credentials()
         let initial = State {
-            url: if creds.url.len() > 0 { creds.url } else { "http://127.0.0.1:9119" }
-            username: creds.username
-            password: creds.password
-            token: creds.token
+            url: if creds.url.len() > 0 { creds.url.clone() } else { "http://127.0.0.1:9119" }
+            username: creds.username.clone()
+            password: creds.password.clone()
+            token: creds.token.clone()
+            active_profile: if creds.profile.len() > 0 { creds.profile.clone() } else { "default" }
+        }
+        let has_saved = creds.url.trim().len() > 0 && (creds.token.trim().len() > 0 || (creds.username.trim().len() > 0 && creds.password.len() > 0))
+        if has_saved {
+            perform_connect(mut initial, false)
         }
         ui.run("Icyteru Blood", 1120.0, 760.0, move initial, draw, |mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>| {
             match msg {
@@ -388,57 +458,13 @@ pub fn main() -> u8 {
                     s.preview_draft = false
                 }
                 .Connect => {
-                    let c = Credentials {
-                        url: s.url.clone()
-                        username: s.username.clone()
-                        password: s.password.clone()
-                        token: s.token.clone()
-                    }
-                    save_credentials(c.clone())
-                    let auth_res: Option<AuthSession> = try {
-                        Option.Some(connect_http(c)?)
-                    } catch {
-                        e => {
-                            s.status = "Login failed: ${e}"
-                            s.status_ok = false
-                            .None
-                        }
-                    }
-                    match auth_res {
-                        .Some(a) => {
-                            let ver = a.version.clone()
-                            s.auth = .Some(a.clone())
-                            s.profiles = load_profiles(a.clone())
-                            if s.profiles.len() > 0 {
-                                s.active_profile = s.profiles[0].name.clone()
-                            } else {
-                                s.active_profile = "default"
-                            }
-                            let (list, note) = load_sessions(a.clone(), s.active_profile.clone())
-                            s.sessions = list
-                            if note.len() > 0 {
-                                s.status = "Connected (Hermes ${ver}), sessions: ${note}"
-                                s.status_ok = false
-                            } else {
-                                s.status = "Hermes ${ver} — ${s.sessions.len()} sessions"
-                                s.status_ok = true
-                            }
-                            if s.sessions.len() > 0 {
-                                s.screen = .Chat
-                                let first = s.sessions[0]
-                                let fid = first.effective_id()
-                                s.active_session_id = fid.clone()
-                                s.active_session_title = first.display_title()
-                                s.messages = try { fetch_messages(a, s.active_profile.clone(), fid)? } catch { _ => [] }
-                            }
-                        }
-                        .None => {}
-                    }
+                    perform_connect(mut s, true)
                 }
                 .SelectProfile { index } => {
                     if index < s.profiles.len() {
                         let pr = s.profiles[index].name.clone()
                         s.active_profile = pr.clone()
+                        save_credentials(current_creds(s))
                         s.wiki_soul = ""
                         s.wiki_skills = []
                         s.wiki_skill_name = ""
