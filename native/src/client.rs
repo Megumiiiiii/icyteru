@@ -401,6 +401,8 @@ pub struct View {
     pub news: Arc<Vec<News>>,
     pub place: Place,
     pub making: Making,
+    /// A file or page the agent wants to be seen, numbered.
+    pub shown: Option<Arc<Shown>>,
     pub alerts: Arc<Vec<Alert>>,
     /// What Hermes learned from the open chat, and when.
     pub reviews: Vec<(f64, String)>,
@@ -457,6 +459,14 @@ pub type Fetched = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
 
 /// Receives the stored rows of a chat, off the UI thread.
 pub type FetchedRows = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub number: u64,
+    /// A path on the Hermes host, or an address.
+    pub place: String,
+    pub label: String,
+}
 
 /// Receives an answer of the gateway, off the UI thread.
 pub type Answered = Box<dyn FnOnce(Result<Value, String>) + Send>;
@@ -4197,6 +4207,15 @@ impl Client {
             }
             // Also from another app, or the command line.
             "pet.changed" => return self.load_pet(),
+            // Work in another chat must not take over the panel.
+            "preview.open" if active => {
+                let place = string(payload, "url").trim().to_string();
+                if !place.is_empty() {
+                    let number = self.view.shown.as_ref().map_or(1, |shown| shown.number + 1);
+                    let label = string(payload, "label");
+                    self.view.shown = Some(Arc::new(Shown { number, place, label }));
+                }
+            }
             "notice" => self.alert("", INFO, &string(payload, "message"), "", Some(BRIEF)),
             "review.summary" if active => {
                 let text = string(payload, "text");

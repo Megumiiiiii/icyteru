@@ -39,6 +39,8 @@ pub enum Kind {
     Document,
     /// A small program in Slint, which runs right in the panel.
     App,
+    /// A block of code that was enlarged by hand; it is only ever shown as code.
+    Source,
 }
 
 impl Kind {
@@ -48,7 +50,8 @@ impl Kind {
             "mermaid" => Self::Diagram,
             "markdown" | "md" => Self::Document,
             "slint" => Self::App,
-            _ => Self::Page,
+            "html" | "html-preview" | "widget" => Self::Page,
+            _ => Self::Source,
         }
     }
 
@@ -59,6 +62,7 @@ impl Kind {
             Self::Diagram => "Diagram",
             Self::Document => "Document",
             Self::App => "App",
+            Self::Source => "Code",
         }
     }
 
@@ -69,6 +73,7 @@ impl Kind {
             Self::Diagram => "mermaid",
             Self::Document => "markdown",
             Self::App => "slint",
+            Self::Source => "txt",
         }
     }
 
@@ -94,6 +99,7 @@ pub fn title(kind: Kind, source: &str) -> Option<String> {
             rest.or_else(|| line.strip_prefix("pie title "))
         }),
         Kind::Document => source.lines().find_map(|line| line.strip_prefix("# ")),
+        Kind::Source => None,
         Kind::App => source
             .lines()
             .take(5)
@@ -108,6 +114,10 @@ struct Item {
     kind: Kind,
     title: String,
     named: bool,
+    /// What it is written in.
+    lang: String,
+    /// Not from a reply, so it stays until the chat is left.
+    kept: bool,
     versions: Vec<Arc<str>>,
 }
 
@@ -117,7 +127,7 @@ fn collect(messages: &[Arc<Message>]) -> Vec<Item> {
     for message in messages.iter().filter(|m| m.role == Role::Assistant && m.text.contains("```")) {
         for block in markdown::parse(&message.text) {
             if let Block::Artifact { lang, text } = block {
-                add(&mut items, Kind::of(&lang), &text);
+                add(&mut items, Kind::of(&lang), &lang, &text);
             }
         }
     }
@@ -125,7 +135,7 @@ fn collect(messages: &[Arc<Message>]) -> Vec<Item> {
 }
 
 /// Where it is now: which one, and which version of it.
-fn add(items: &mut Vec<Item>, kind: Kind, source: &str) -> (usize, usize) {
+fn add(items: &mut Vec<Item>, kind: Kind, lang: &str, source: &str) -> (usize, usize) {
     if let Some(at) = find(items, source) {
         return at;
     }
@@ -142,7 +152,14 @@ fn add(items: &mut Vec<Item>, kind: Kind, source: &str) -> (usize, usize) {
         (None, 0) => kind.name().to_string(),
         (None, before) => format!("{} {}", kind.name(), before + 1),
     };
-    items.push(Item { kind, title, named: name.is_some(), versions: vec![source.into()] });
+    items.push(Item {
+        kind,
+        title,
+        named: name.is_some(),
+        lang: lang.into(),
+        kept: false,
+        versions: vec![source.into()],
+    });
     (items.len() - 1, 0)
 }
 
@@ -162,6 +179,8 @@ pub struct Side {
     /// Its source, while that is on show.
     pub lines: Rc<VecModel<SideLine>>,
     program: Option<Program>,
+    /// The agent showed something in this turn: what the reply holds must not cover it.
+    pub presented: bool,
     /// Numbers what is drawn, so a late drawing of something else is dropped.
     drawn: i32,
 }
@@ -332,10 +351,16 @@ pub fn show(window: &AppWindow, state: &mut State) {
     };
     let source = &source;
     let side = &mut state.side;
-    let code = window.get_side_code();
+    let code = window.get_side_code() || item.kind == Kind::Source;
+    window.set_side_code(code);
+    window.set_side_source(item.kind == Kind::Source);
     window.set_side_page(item.kind == Kind::Page);
+    window.set_side_address(is_address(source));
     if code {
-        side.lines.set_vec(browse::text_lines(source, item.kind.lang()));
+        side.lines.set_vec(browse::text_lines(
+            source,
+            if item.kind == Kind::Source { &item.lang } else { item.kind.lang() },
+        ));
         return find::again(window, state);
     }
     side.rows.set_vec(match item.kind {
@@ -404,7 +429,12 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
         return;
     }
     let other = view.active != previous.active && !previous.active.is_empty();
-    let items = collect(&view.messages);
+    let presented = std::mem::take(&mut state.side.presented);
+    let mut items = collect(&view.messages);
+    // What was enlarged by hand is in no reply as an artifact.
+    if !other {
+        items.extend(state.side.items.iter().filter(|item| item.kept).cloned());
+    }
     if items == state.side.items && !other {
         return;
     }
@@ -419,7 +449,7 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
     let shown = old.get(state.side.shown.0).and_then(|item| item.versions.get(state.side.shown.1));
     let kept = shown.and_then(|source| find(&side.items, source));
     // Older messages that were loaded are no news.
-    let grown = previous.streaming && !other;
+    let grown = previous.streaming && !other && !presented;
     let shown = match (newest, kept) {
         // A program at work only makes room for its own next version.
         (Some(newest), kept)
@@ -461,7 +491,33 @@ fn file_name(item: &Item) -> String {
     let safe = |c: char| if c.is_alphanumeric() || " -_".contains(c) { c } else { ' ' };
     let name: String = item.title.chars().map(safe).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("{}.{}", if name.is_empty() { "artifact" } else { &name }, item.kind.extension())
+    let known = item.lang.len() <= 4 && item.lang.chars().all(char::is_alphanumeric) && !item.lang.is_empty();
+    let ending = if item.kind == Kind::Source && known { &item.lang } else { item.kind.extension() };
+    format!("{}.{ending}", if name.is_empty() { "artifact" } else { &name })
+}
+
+/// A page on the web instead of a source.
+pub fn is_address(source: &str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
+/// Bring something up in the panel, from the chat or from elsewhere.
+pub fn open(window: &AppWindow, state: &mut State, lang: &str, source: &str, label: &str) {
+    let (kind, known) = (Kind::of(lang), find(&state.side.items, source).is_some());
+    state.side.shown = add(&mut state.side.items, kind, lang, source);
+    if !known {
+        let item = &mut state.side.items[state.side.shown.0];
+        // A new version of something in the chat is already as lasting as that.
+        item.kept |= item.versions.len() == 1;
+        if !label.is_empty() {
+            item.title = label.into();
+        }
+    }
+    window.set_side_place(browse::MADE.into());
+    window.set_side_code(false);
+    window.set_side_count(state.side.items.len() as i32);
+    window.set_side_open(true);
+    show(window, state);
 }
 
 pub fn wire(window: &AppWindow, state: &Shared) {
@@ -470,14 +526,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     window.set_side_width(state.borrow().settings.side);
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_open_artifact(move |lang, source| {
-        let (window, mut state) = (weak.unwrap(), shared.borrow_mut());
-        // Also from places that are not the chat, which it is not a part of then.
-        state.side.shown = add(&mut state.side.items, Kind::of(&lang), &source);
-        window.set_side_place(browse::MADE.into());
-        window.set_side_code(false);
-        window.set_side_count(state.side.items.len() as i32);
-        window.set_side_open(true);
-        show(&window, &mut state);
+        open(&weak.unwrap(), &mut shared.borrow_mut(), &lang, &source, "");
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_side_toggle(move || {
@@ -511,6 +560,9 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         // Below zero: the newest.
         let version = usize::try_from(version - 1).map_or(last, |version| version.min(last));
         state.side.shown = (index as usize, version);
+        if window.get_side_source() {
+            window.set_side_code(false);
+        }
         show(&window, &mut state);
     });
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -541,7 +593,10 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_side_browse(move || {
         let source = shared.borrow().side.current().map(|(_, source)| source.clone());
-        if let Some(Err(error)) = source.map(|source| crate::app::open_artifact(&source)) {
+        if let Some(Err(error)) = source.map(|source| match is_address(&source) {
+            true => open::that_detached(&*source).map_err(|error| error.to_string()),
+            false => crate::app::open_artifact(&source),
+        }) {
             weak.unwrap().set_notice(format!("Could not open the page: {error}").into());
         }
     });
@@ -638,7 +693,14 @@ mod tests {
             Some("Tea Timer")
         );
         assert_eq!(name("svg", "<svg><title> </title></svg>"), None);
-        let odd = Item { kind: Kind::Diagram, title: "a/b: \"c\"?".into(), named: true, versions: vec![] };
+        let odd = Item {
+            kind: Kind::Diagram,
+            title: "a/b: \"c\"?".into(),
+            named: true,
+            lang: String::new(),
+            kept: false,
+            versions: vec![],
+        };
         assert_eq!(file_name(&odd), "a b c.mmd");
     }
 

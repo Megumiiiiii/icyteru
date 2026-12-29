@@ -65,6 +65,16 @@ pub struct Settings {
     pub toasts: bool,
     /// Show the model's reasoning between its calls.
     pub thoughts: bool,
+    /// Chats that differ from that, by `View::key`.
+    pub thoughts_of: HashMap<String, bool>,
+    /// Say what Hermes learned after a turn.
+    pub reviews: bool,
+    /// Replies sit in bubbles too.
+    pub bubbles: bool,
+    /// Replies without any formatting.
+    pub plain: bool,
+    /// What the user thought of a reply, by `reaction_key`.
+    pub reactions: HashMap<String, String>,
     /// Cards for the pages a reply points to.
     pub links: bool,
     /// Split the chat list by where the chats come from.
@@ -120,6 +130,11 @@ impl Default for Settings {
             stay: false,
             toasts: true,
             thoughts: true,
+            thoughts_of: HashMap::new(),
+            reviews: true,
+            bubbles: false,
+            plain: false,
+            reactions: HashMap::new(),
             links: true,
             grouped: false,
             folded: vec![],

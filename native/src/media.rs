@@ -220,8 +220,10 @@ pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: 
             detail = format!("{} × {}, {detail}", image.width(), image.height());
         }
         let picture = image.map(|image| {
-            let large = image.width() > size.width || image.height() > size.height;
-            pixels(if large { image.thumbnail(size.width.max(1), size.height.max(1)) } else { image })
+            // More than fits, for zooming in.
+            let most = size.width.max(size.height).saturating_mul(2).clamp(1, 4096);
+            let large = image.width() > most || image.height() > most;
+            pixels(if large { image.thumbnail(most, most) } else { image })
         });
         let text = if picture.is_none() { excerpt(&bytes) } else { None };
         let viewable = image::guess_format(&bytes).is_ok();

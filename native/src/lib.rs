@@ -18,6 +18,7 @@ pub mod groups;
 pub mod hands;
 pub mod identity;
 pub mod inbox;
+pub mod insights;
 pub mod inspector;
 pub mod instance;
 pub mod listing;

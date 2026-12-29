@@ -791,6 +791,8 @@ async def socket(request):
             await event("tool.start", {"tool_id": "t1", "name": "terminal", "args": {"command": "free -h"}}, session)
             await asyncio.sleep(0.4)
             await event("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "ok"}, session)
+            if text.startswith("buka "):
+                await event("preview.open", {"url": text[5:], "label": ""}, session)
             answer = {"artefak": ARTIFACTS, "teh": TEA, "rusak": TEA.replace("font-weight", "font-berat")}.get(text, REPLY)
         offset = 0
         for start in range(0, len(answer), 12):
@@ -1117,7 +1119,7 @@ async def folder(request):
 
 async def file_text(request):
     path = request.query["path"]
-    text = MAIN if path.endswith("main.py") else "isi\n"
+    text = MAIN if path.endswith("main.py") else "# Catatan\n\nIsi **dokumen**.\n" if path.endswith(".md") else "isi\n"
     if path.endswith("panjang.py"):
         text = "".join(f"    nilai_{n} = {n}  # {'kata ' * (n % 40)}\n" if n % 1100 else f"    Sasaran = {n}\n" for n in range(1, 3001))
     return web.json_response({"binary": False, "byteSize": len(text), "path": path, "text": text, "truncated": False})
@@ -1138,6 +1140,7 @@ async def file_diff(request):
 
 TUNED = {
     "main": {"provider": "opencode-go", "model": "deepseek-v4.1-flash"},
+    "effort": "high",
     "fallbacks": [{"provider": "custom:subq", "model": "subq-savant-1.5", "base_url": "http://subq"},
                   {"provider": "opencode-go", "model": "glm-5"}],
     "aux": {"vision": {"provider": "opencode-go", "model": "glm-5"}, "compression": {}, "approval": {}, "mcp": {},
@@ -1146,11 +1149,13 @@ TUNED = {
 
 
 async def config_get(_):
-    return web.json_response({"model": TUNED["main"]["model"], "fallback_providers": TUNED["fallbacks"]})
+    return web.json_response({"model": TUNED["main"]["model"], "fallback_providers": TUNED["fallbacks"], "agent": {"reasoning_effort": TUNED["effort"]}})
 
 
 async def config_put(request):
-    TUNED["fallbacks"] = (await request.json())["config"]["fallback_providers"]
+    config = (await request.json())["config"]
+    TUNED["fallbacks"] = config.get("fallback_providers", TUNED["fallbacks"])
+    TUNED["effort"] = config.get("agent", {}).get("reasoning_effort", TUNED["effort"])
     return web.json_response({"ok": True})
 
 
@@ -1173,7 +1178,26 @@ async def model_set(request):
     return web.json_response({"ok": True})
 
 
+async def insights(request):
+    if request.query["days"] == "7":
+        return web.json_response({"empty": True})
+    return web.json_response({
+        "overview": {"total_sessions": 36, "total_messages": 4470, "avg_messages_per_session": 12.4, "total_tool_calls": 911,
+                     "total_tokens": 5039073, "total_input_tokens": 707065, "total_output_tokens": 49896,
+                     "total_cache_read_tokens": 4282112, "total_hours": 43.7, "estimated_cost": 1.25, "actual_cost": 0},
+        "models": [{"model": "deepseek-v4.1-flash", "total_tokens": 2699486}, {"model": "glm-5", "total_tokens": 1075198}],
+        "platforms": [{"platform": "telegram", "messages": 371}, {"platform": "desktop", "messages": 1200}],
+        "tools": [{"tool": "terminal", "count": 610}, {"tool": "read_file", "count": 205}],
+        "skills": {"top_skills": [{"skill": "icyteru-app", "total_count": 16}]},
+        "activity": {"by_day": [{"day": d, "count": n} for d, n in zip("Mon Tue Wed Thu Fri Sat Sun".split(), (24, 6, 9, 3, 12, 30, 18))],
+                     "by_hour": [{"hour": h, "count": (h * 7) % 13} for h in range(24)]},
+        "top_sessions": [{"label": "Most messages", "session_id": "x", "value": "57 msgs", "date": "Dec 08"}],
+        "first_session_at": 1767000000,
+    })
+
+
 app = web.Application()
+app.router.add_get("/api/plugins/icyteru-push/insights", insights)
 app.router.add_get("/api/config", config_get)
 app.router.add_put("/api/config", config_put)
 app.router.add_get("/api/model/auxiliary", auxiliary)

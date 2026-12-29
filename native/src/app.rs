@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -18,10 +18,10 @@ use crate::{
     composer::{self, Composer},
     connection, context, find,
     gateway::Credentials,
-    groups, hands, identity, inbox, inspector,
+    groups, hands, identity, inbox, insights, inspector,
     instance::{self, Request},
     media, pet, platform, registry, report,
-    rows::{CHAT_LINK, Rows, Source, spent, sync},
+    rows::{self, CHAT_LINK, Look, Rows, Source, spent, sync},
     select::Selection,
     sessions,
     settings::{self, Settings},
@@ -43,6 +43,8 @@ pub struct State {
     pub side: artifact::Side,
     pub browser: browse::Browser,
     pub tuner: tune::Tuner,
+    /// The same as in the settings, to hand on cheaply.
+    pub reactions: Rc<HashMap<String, String>>,
     pub finder: find::Finder,
     /// Selected inside one text of the panel, as last asked.
     pub marked: Option<String>,
@@ -76,6 +78,25 @@ pub struct State {
     pub skill_asked: String,
 }
 
+impl State {
+    /// Whether the open chat shows what the model thinks.
+    pub fn thoughts(&self) -> bool {
+        self.settings.thoughts_of.get(&self.view.key()).copied().unwrap_or(self.settings.thoughts)
+    }
+
+    fn look(&self) -> Look {
+        Look { bubbles: self.settings.bubbles, plain: self.settings.plain }
+    }
+}
+
+/// Draw the chat again after a setting of it changed.
+pub fn repaint(state: &mut State) {
+    let (thoughts, links, look) = (state.thoughts(), state.settings.links, state.look());
+    let reviews = if state.settings.reviews { state.view.reviews.clone() } else { vec![] };
+    state.rows.keep(state.reactions.clone(), reviews);
+    state.rows.show(thoughts, links, look);
+}
+
 pub fn run() -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -102,6 +123,7 @@ pub fn run() -> Result<(), String> {
 
     let (commands, receiver) = mpsc::unbounded_channel();
 
+    let reactions = Rc::new(settings.reactions.clone());
     let state = Rc::new(RefCell::new(State {
         settings,
         composer: Composer::default(),
@@ -111,6 +133,7 @@ pub fn run() -> Result<(), String> {
         side: artifact::Side::default(),
         browser: browse::Browser::default(),
         tuner: tune::Tuner::default(),
+        reactions,
         finder: find::Finder::default(),
         marked: None,
         comment: comment::Comment::default(),
@@ -372,6 +395,9 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     window.set_software_renderer(state.settings.software_renderer);
     window.set_show_thoughts(state.settings.thoughts);
     window.set_show_links(state.settings.links);
+    window.set_show_reviews(state.settings.reviews);
+    window.set_reply_bubbles(state.settings.bubbles);
+    window.set_plain_replies(state.settings.plain);
     window.set_side_auto(state.settings.side_auto);
     window.set_version(update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")).into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
@@ -459,6 +485,7 @@ fn wire(
     artifact::wire(window, state);
     browse::wire(window, state, commands);
     tune::wire(window, state);
+    insights::wire(window, state);
     comment::wire(window, state, selection);
     find::wire(window, state, selection);
     alerts::wire(window, state);
@@ -550,6 +577,20 @@ fn wire(
         paint_prompt(&window, &state);
     });
 
+    let shared = state.clone();
+    window.on_react(move |text, mark| {
+        let mut state = shared.borrow_mut();
+        let key = rows::reaction_key(&text);
+        // The same one again takes it back.
+        if mark.is_empty() || state.settings.reactions.get(&key).is_some_and(|old| *old == mark.as_str()) {
+            state.settings.reactions.remove(&key);
+        } else {
+            state.settings.reactions.insert(key, mark.into());
+        }
+        let _ = state.settings.save();
+        state.reactions = Rc::new(state.settings.reactions.clone());
+        repaint(&mut state);
+    });
     let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
     window.on_settings_changed(move || {
         let window = weak.unwrap();
@@ -557,16 +598,19 @@ fn wire(
         state.settings.software_renderer = window.get_software_renderer();
         if state.settings.thoughts != window.get_show_thoughts() {
             state.settings.thoughts = window.get_show_thoughts();
+            state.settings.thoughts_of.clear();
             let _ = tx.send(Command::ShowThoughts(state.settings.thoughts));
         }
         state.settings.links = window.get_show_links();
+        state.settings.reviews = window.get_show_reviews();
+        state.settings.bubbles = window.get_reply_bubbles();
+        state.settings.plain = window.get_plain_replies();
         state.settings.side_auto = window.get_side_auto();
         if state.settings.grouped != window.get_group_chats() {
             state.settings.grouped = window.get_group_chats();
             sessions::paint(&window, &state);
         }
-        let (thoughts, links) = (state.settings.thoughts, state.settings.links);
-        state.rows.show(thoughts, links);
+        repaint(&mut state);
         if let Err(error) = state.settings.save() {
             window.set_notice(format!("Could not save settings: {error}").into());
         }
@@ -701,14 +745,22 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         has_more,
         sessions,
         streaming: state.view.streaming,
-        thoughts: state.settings.thoughts,
+        thoughts: state.thoughts(),
         links: state.settings.links,
+        look: state.look(),
+        reactions: state.reactions.clone(),
         steers: state.view.steers.clone(),
-        reviews: state.view.reviews.clone(),
+        reviews: if state.settings.reviews { state.view.reviews.clone() } else { vec![] },
         live: state.view.agents.clone(),
         children: state.view.children.clone(),
     };
     let added = state.rows.update(source);
+    if state.view.key() != previous.key() && !state.settings.thoughts_of.is_empty() {
+        let wanted = state.thoughts();
+        if let Some(tx) = &state.commands {
+            let _ = tx.send(Command::ShowThoughts(wanted));
+        }
+    }
     if epoch != previous.epoch {
         inspector::close(window, &mut state);
     }

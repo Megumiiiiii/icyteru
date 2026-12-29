@@ -44,6 +44,7 @@ fn row(kind: RowKind) -> Row {
         items: ModelRc::default(),
         marks: ModelRc::default(),
         inside: false,
+        bubble: 0,
     }
 }
 
@@ -517,6 +518,82 @@ impl Group<'_> {
     }
 }
 
+/// How replies are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub bubbles: bool,
+    pub plain: bool,
+}
+
+/// Names a reply by its words: ids change when a chat is read again.
+pub fn reaction_key(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.trim()).iter().take(12).map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The day a message was written, for the line above it.
+fn day_label(at: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    match (today - at).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..7 => at.format("%A").to_string(),
+        _ if at.year() == today.year() => at.format("%A, %-d %B").to_string(),
+        _ => at.format("%-d %B %Y").to_string(),
+    }
+}
+
+/// Words only: no headings, bold or links that hide where they go.
+fn plain(row: Row) -> Row {
+    match row.kind {
+        RowKind::Text | RowKind::Quote | RowKind::Item => {
+            Row { styled: StyledText::from_plain_text(&row.text), ..row }
+        }
+        RowKind::Heading => {
+            Row { styled: StyledText::from_plain_text(&row.text), kind: RowKind::Text, depth: 0, ..row }
+        }
+        RowKind::Table => {
+            let words = row.text.split('\t').map(StyledText::from_plain_text);
+            let cells: Vec<Cell> =
+                row.cells.iter().zip(words).map(|(cell, text)| Cell { text, ..cell }).collect();
+            Row { cells: Rc::new(VecModel::from(cells)).into(), ..row }
+        }
+        _ => row,
+    }
+}
+
+/// Marks which rows make up a bubble: 1 its top, 2 its middle, 3 its end, 4 all of it.
+fn wrap(rows: &mut [Row]) {
+    let within = |row: &Row| {
+        !row.inside
+            && matches!(
+                row.kind,
+                RowKind::Text
+                    | RowKind::Heading
+                    | RowKind::Item
+                    | RowKind::Quote
+                    | RowKind::Code
+                    | RowKind::Table
+                    | RowKind::Rule
+                    | RowKind::Chart
+                    | RowKind::Artifact
+                    | RowKind::Link
+            )
+    };
+    for at in 0..rows.len() {
+        if within(&rows[at]) {
+            let first = at == 0 || !within(&rows[at - 1]);
+            let last = rows.get(at + 1).is_none_or(|next| !within(next));
+            rows[at].bubble = match (first, last) {
+                (true, true) => 4,
+                (true, false) => 1,
+                (false, true) => 3,
+                (false, false) => 2,
+            };
+        }
+    }
+}
+
 /// What the rows were last made from, to make them again after a fold.
 #[derive(Clone, Default)]
 pub struct Source {
@@ -526,6 +603,8 @@ pub struct Source {
     pub streaming: bool,
     pub thoughts: bool,
     pub links: bool,
+    pub look: Look,
+    pub reactions: Rc<HashMap<String, String>>,
     /// Steers that wait to be read, below everything else.
     pub steers: Vec<String>,
     /// What Hermes learned after a turn, and when.
@@ -705,8 +784,12 @@ impl Rows {
         self.refresh();
     }
 
-    pub fn show(&mut self, thoughts: bool, links: bool) {
-        (self.source.thoughts, self.source.links) = (thoughts, links);
+    pub fn keep(&mut self, reactions: Rc<HashMap<String, String>>, reviews: Vec<(f64, String)>) {
+        (self.source.reactions, self.source.reviews) = (reactions, reviews);
+    }
+
+    pub fn show(&mut self, thoughts: bool, links: bool, look: Look) {
+        (self.source.thoughts, self.source.links, self.source.look) = (thoughts, links, look);
         self.refresh();
     }
 
@@ -753,7 +836,7 @@ impl Rows {
             _ => false,
         };
         let mut groups: Vec<(usize, Group)> = Vec::new();
-        let mut footer: Option<&Row> = None;
+        let mut footer: Option<Row> = None;
         let mut calls: Vec<&Tool> = Vec::new();
         let mut finish = |calls: &mut Vec<&Tool>, out: &mut Vec<Row>| {
             for (mut card, items) in turn_cards(calls, source, &self.open, &mut team) {
@@ -769,13 +852,31 @@ impl Rows {
         let mut reviews = source.reviews.iter().peekable();
         let learned = |text: &String| Row { text: text.as_str().into(), ..row(RowKind::Review) };
         let mut group: Option<usize> = None;
+        let today = chrono::Local::now().date_naive();
+        let written = |seconds: f64| {
+            let at = chrono::DateTime::from_timestamp(seconds as i64, 0).filter(|_| seconds > 0.0)?;
+            Some(at.with_timezone(&chrono::Local).date_naive())
+        };
+        let (mut day, mut divider) = (None, None);
         for (index, message) in source.messages.iter().enumerate() {
+            // Within a turn it would tear its steps apart.
+            if (message.role != Role::Assistant || index == 0)
+                && let Some(at) = written(message.timestamp)
+                && day != Some(at)
+            {
+                day = Some(at);
+                divider = Some(at);
+            }
             if message.role != Role::Assistant {
                 finish(&mut calls, &mut out);
-                out.extend(footer.take().cloned());
+                out.extend(footer.take());
                 while let Some((_, text)) = reviews.next_if(|(at, _)| *at < message.timestamp) {
                     out.push(learned(text));
                 }
+            }
+            if let Some(at) = divider.take() {
+                group = None;
+                out.push(Row { label: day_label(at, today).into(), ..row(RowKind::Day) });
             }
             calls.extend(&message.tools);
             for piece in &self.cache[&Arc::as_ptr(message)].1 {
@@ -796,7 +897,9 @@ impl Rows {
                         group = None;
                         for row in rows.iter().filter(|row| source.links || row.kind != RowKind::Link) {
                             let open = self.open.get(row.key.as_str()).copied().unwrap_or(row.open);
-                            out.push(Row { open, ..row.clone() });
+                            let row = Row { open, ..row.clone() };
+                            let plainly = source.look.plain && message.role == Role::Assistant;
+                            out.push(if plainly { plain(row) } else { row });
                         }
                     }
                     Piece::Notice(card, inner) => {
@@ -814,7 +917,14 @@ impl Rows {
                             );
                         }
                     }
-                    Piece::Footer(row) => footer = Some(row.as_ref()),
+                    Piece::Footer(row) => {
+                        let mark = source
+                            .reactions
+                            .get(&reaction_key(&row.text))
+                            .filter(|_| !source.reactions.is_empty());
+                        footer =
+                            Some(Row { badge: mark.map_or("", |mark| mark).into(), ..row.as_ref().clone() });
+                    }
                     _ => {}
                 }
             }
@@ -825,7 +935,7 @@ impl Rows {
             if index + 1 == source.messages.len() {
                 finish(&mut calls, &mut out);
                 if over {
-                    out.extend(footer.take().cloned());
+                    out.extend(footer.take());
                 }
             }
         }
@@ -840,6 +950,9 @@ impl Rows {
             let mut rows = Vec::new();
             group.rows(running == Some(index), &self.open, &mut rows);
             out.splice(*at..*at, rows);
+        }
+        if source.look.bubbles {
+            wrap(&mut out);
         }
         for text in &source.steers {
             let styled = bubble(text, &source.sessions);
@@ -897,7 +1010,12 @@ mod tests {
     fn kinds(rows: &Rows) -> Vec<RowKind> {
         let kinds: Vec<RowKind> = rows.model.iter().map(|r| r.kind).collect();
         assert!(kinds.iter().rev().skip(1).all(|kind| *kind != RowKind::End));
-        kinds.into_iter().filter(|kind| *kind != RowKind::End).collect()
+        kinds.into_iter().filter(|kind| !matches!(kind, RowKind::End | RowKind::Day)).collect()
+    }
+
+    /// A row by its place among those `kinds` lists.
+    fn at(rows: &Rows, index: usize) -> Row {
+        rows.model.iter().filter(|row| row.kind != RowKind::Day).nth(index).unwrap()
     }
 
     fn show(rows: &mut Rows, t: &Transcript) -> usize {
@@ -928,7 +1046,8 @@ mod tests {
         let older = Transcript::from_rows(&[json!({"role": "user", "content": "lama"})]).messages;
         t.messages.splice(0..0, older);
         assert_eq!(show(&mut rows, &t), 1);
-        assert_eq!(rows.model.row_count(), 7);
+        // With the day above it all.
+        assert_eq!(rows.model.row_count(), 8);
         show(&mut rows, &Transcript::default());
         assert_eq!(rows.model.row_count(), 0);
     }
@@ -954,11 +1073,11 @@ mod tests {
         use RowKind::*;
         // One group per stretch of work, one footer per turn.
         assert_eq!(kinds(&rows), [User, Time, Group, Text, Group, Text, Copy]);
-        let header = rows.model.row_data(2).unwrap();
+        let header = at(&rows, 2);
         assert_eq!((header.label.as_str(), header.open), ("Worked for 1m 5s · 2 tools", false));
         rows.toggle(&header.key, header.open);
         assert_eq!(kinds(&rows)[2..8], [Group, Thought, Tool, Thought, Tool, Text]);
-        let tool = rows.model.row_data(4).unwrap();
+        let tool = at(&rows, 4);
         assert_eq!(
             (tool.label.as_str(), tool.text.as_str(), tool.note.as_str()),
             ("Ran command", "ls", "2 secs")
@@ -972,14 +1091,14 @@ mod tests {
         show(&mut rows, &t);
         let all = kinds(&rows);
         assert_eq!(all[all.len() - 2..], [Group, Thought]);
-        assert_eq!(rows.model.row_data(all.len() - 1).unwrap().label, "Thinking");
+        assert_eq!(at(&rows, all.len() - 1).label, "Thinking");
         t.apply("message.complete", &json!({ "text": "Selesai" }));
         show(&mut rows, &t);
         let all = kinds(&rows);
         assert_eq!(all[all.len() - 3..], [Group, Text, Copy]);
-        assert!(rows.model.row_data(2).unwrap().open);
+        assert!(at(&rows, 2).open);
 
-        rows.show(false, false);
+        rows.show(false, false, Look::default());
         assert!(!kinds(&rows).contains(&Thought));
     }
 
@@ -996,7 +1115,7 @@ mod tests {
         let mut rows = Rows::default();
         rows.update(Source { messages: t.messages, sessions: Arc::new(sessions), ..Source::default() });
         assert_eq!(kinds(&rows), [RowKind::User, RowKind::Mention, RowKind::Mention, RowKind::Time]);
-        assert_eq!(rows.model.row_data(1).unwrap().label, "Rencana [baru]");
+        assert_eq!(at(&rows, 1).label, "Rencana [baru]");
         assert_eq!(badge("a.tar.gz"), "GZ");
     }
 
@@ -1011,12 +1130,12 @@ mod tests {
         show(&mut rows, &t);
         use RowKind::*;
         assert_eq!(kinds(&rows), [User, Time, Group, Todo, Agents]);
-        let card = rows.model.row_data(3).unwrap();
+        let card = at(&rows, 3);
         let states = |card: &Row| card.items.iter().map(|item| item.state).collect::<Vec<_>>();
         assert_eq!(states(&card), [1, 0]);
         // A list stays the same model, so nothing is built again.
         show(&mut rows, &t);
-        assert!(rows.model.row_data(3).unwrap().items == card.items);
+        assert!(at(&rows, 3).items == card.items);
         assert_eq!(rows.agents[0].goal, "Cari");
 
         t.apply(
@@ -1027,9 +1146,9 @@ mod tests {
         t.push_user("local-2".into(), "lagi", vec![], None);
         rows.update(Source { messages: t.messages.clone(), links: true, ..Source::default() });
         assert_eq!(kinds(&rows), [User, Time, Group, Text, Link, Todo, Agents, Copy, User, Time]);
-        let card = rows.model.row_data(5).unwrap();
+        let card = at(&rows, 5);
         assert_eq!(states(&card), [2, 0]);
-        let link = rows.model.row_data(4).unwrap();
+        let link = at(&rows, 4);
         assert_eq!((link.label.as_str(), link.note.as_str()), ("a.id", "/b"));
         let video = link_row("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3");
         assert!(video.flag && video.key.ends_with("/dQw4w9WgXcQ/hqdefault.jpg"));
@@ -1065,5 +1184,45 @@ mod tests {
             shown.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
             ["satu", "ingat ini", "dua", "dan ini"]
         );
+    }
+
+    #[test]
+    fn days_are_named_from_today() {
+        let day = |text: &str| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
+        let label = |at: &str| day_label(day(at), day("2026-12-29"));
+        assert_eq!((label("2026-12-29"), label("2026-12-28")), ("Today".into(), "Yesterday".into()));
+        assert_eq!(
+            (label("2026-12-26"), label("2026-12-22")),
+            ("Saturday".into(), "Tuesday, 22 December".into())
+        );
+        assert_eq!(label("2025-12-29"), "29 December 2025");
+    }
+
+    #[test]
+    fn a_day_stands_above_its_first_message() {
+        let mut t = Transcript::default();
+        t.apply("message.start", &json!({}));
+        t.apply("message.complete", &json!({ "text": "# Judul\n\n**halo**" }));
+        let mut rows = Rows::default();
+        let source = Source {
+            messages: t.messages.clone(),
+            look: Look { bubbles: true, plain: true },
+            reactions: Rc::new([(reaction_key("# Judul\n\n**halo**"), "x".to_string())].into()),
+            ..Source::default()
+        };
+        rows.update(source);
+        let all: Vec<Row> = rows.model.iter().collect();
+        let seen: Vec<_> = all.iter().map(|row| (row.kind, row.bubble)).collect();
+        assert_eq!(
+            seen,
+            [
+                (RowKind::Day, 0),
+                (RowKind::Text, 1),
+                (RowKind::Text, 3),
+                (RowKind::Copy, 0),
+                (RowKind::End, 0)
+            ]
+        );
+        assert_eq!((all[0].label.as_str(), all[3].badge.as_str()), ("Today", "x"));
     }
 }

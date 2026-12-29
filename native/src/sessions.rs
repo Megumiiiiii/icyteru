@@ -219,6 +219,7 @@ pub fn paint_profiles(window: &AppWindow, state: &State) {
 /// What a right click on a chat offers.
 pub fn menu(state: &State, id: &str) -> Vec<(&'static str, &'static str)> {
     let pinned = state.view.sessions.iter().any(|s| s.id == id && s.pinned);
+    let thoughts = state.settings.thoughts_of.get(&format!("{}/{id}", state.view.profile));
     vec![
         ("open", "Open chat"),
         ("mention", "Mention in this chat"),
@@ -226,6 +227,11 @@ pub fn menu(state: &State, id: &str) -> Vec<(&'static str, &'static str)> {
         ("rename", "Rename"),
         ("thread", "New thread…"),
         ("branch", "Branch this chat"),
+        if thoughts.copied().unwrap_or(state.settings.thoughts) {
+            ("hide-thoughts", "Hide reasoning in this chat")
+        } else {
+            ("show-thoughts", "Show reasoning in this chat")
+        },
         ("copy-id", "Copy session ID"),
         ("export", "Export as Markdown…"),
     ]
@@ -252,6 +258,21 @@ pub fn pick(
         "rename" => window.set_renaming(id.into()),
         "thread" => ask_thread(window, &id, ""),
         "copy-id" => window.invoke_copy(id.into()),
+        "show-thoughts" | "hide-thoughts" => {
+            let mut state = state.borrow_mut();
+            let (key, show) = (format!("{}/{id}", state.view.profile), action == "show-thoughts");
+            // Only what differs from the setting is kept.
+            if show == state.settings.thoughts {
+                state.settings.thoughts_of.remove(&key);
+            } else {
+                state.settings.thoughts_of.insert(key, show);
+            }
+            let _ = state.settings.save();
+            if state.view.active == id {
+                let _ = commands.send(Command::ShowThoughts(show));
+                crate::app::repaint(&mut state);
+            }
+        }
         "branch" => drop(commands.send(Command::Branch(id))),
         _ => export(window, state, commands, id),
     }

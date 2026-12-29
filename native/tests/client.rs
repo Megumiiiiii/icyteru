@@ -1021,3 +1021,18 @@ async fn writes_stop_at_a_question_or_a_mistake() {
     let error = write(&app, vec![set("auxiliary", "nope", true)]).await.unwrap().unwrap_err();
     assert!(error.contains("unknown"), "{error}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_the_agent_shows_is_noted() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    app.send(Command::Send("buka /home/u/a.md".into()));
+    let view = app.until("shown", |v| v.shown.is_some()).await;
+    let first = view.shown.clone().unwrap();
+    assert_eq!((first.number, first.place.as_str()), (1, "/home/u/a.md"));
+    app.until("over", |v| !v.streaming).await;
+    // The same file again is news too.
+    app.send(Command::Send("buka /home/u/a.md".into()));
+    app.until("shown again", |v| v.shown.as_ref().is_some_and(|shown| shown.number == 2)).await;
+}

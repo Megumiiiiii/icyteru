@@ -14,6 +14,16 @@ use crate::{
 };
 
 const AUTO: &str = "auto";
+const EFFORTS: [(&str, &str); 8] = [
+    ("none", "Off"),
+    ("minimal", "Minimal"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "X-High"),
+    ("max", "Max"),
+    ("ultra", "Ultra"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Route {
@@ -34,6 +44,8 @@ struct Setup {
     main: Route,
     fallbacks: Vec<Value>,
     jobs: Vec<Job>,
+    /// How long it thinks, unless a chat says otherwise; empty for Hermes' own choice.
+    effort: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +54,7 @@ enum Slot {
     /// Its place in the list; one past the end adds one.
     Fallback(usize),
     Job(usize),
+    Effort,
 }
 
 #[derive(Default)]
@@ -151,6 +164,10 @@ fn writes(profile: &str, saved: &Setup, now: &Setup, sure: bool) -> Vec<Change> 
         let config = json!({ "fallback_providers": now.fallbacks });
         all.push(Change::Put("/api/config".into(), json!({ "config": config, "profile": profile })));
     }
+    if now.effort != saved.effort {
+        let config = json!({ "agent": { "reasoning_effort": now.effort } });
+        all.push(Change::Put("/api/config".into(), json!({ "config": config, "profile": profile })));
+    }
     for (job, old) in now.jobs.iter().zip(&saved.jobs).filter(|(job, old)| job != old) {
         debug_assert_eq!(job.task, old.task);
         all.push(set("auxiliary", &job.task, &job.route));
@@ -189,6 +206,14 @@ fn paint(window: &AppWindow, state: &State) {
     let tuner = &state.tuner;
     let rows = |rows: Vec<TuneRow>| Rc::new(VecModel::from(rows)).into();
     window.set_tune_main(row(tuner, "", &tuner.now.main));
+    let effort = EFFORTS.iter().find(|(id, _)| *id == tuner.now.effort).map(|(_, label)| *label);
+    window.set_tune_effort(TuneRow {
+        title: "Reasoning".into(),
+        model: effort
+            .unwrap_or(if tuner.now.effort.is_empty() { "Automatic" } else { &tuner.now.effort })
+            .into(),
+        provider: Default::default(),
+    });
     let fallbacks = tuner.now.fallbacks.iter().map(|entry| row(tuner, "", &route_of(entry)));
     window.set_tune_fallbacks(rows(fallbacks.collect()));
     window.set_tune_jobs(rows(tuner.now.jobs.iter().map(|job| row(tuner, &job.title, &job.route)).collect()));
@@ -198,11 +223,22 @@ fn paint(window: &AppWindow, state: &State) {
 
 fn paint_choices(window: &AppWindow, state: &State) {
     let tuner = &state.tuner;
+    if tuner.slot == Some(Slot::Effort) {
+        let rows = EFFORTS.iter().enumerate().map(|(index, (id, label))| ModelRow {
+            index: index as i32,
+            label: (*label).into(),
+            provider: Default::default(),
+            current: *id == tuner.now.effort,
+            favorite: false,
+        });
+        window.set_tune_choices(Rc::new(VecModel::from(rows.collect::<Vec<_>>())).into());
+        return window.set_tune_auto(false);
+    }
     let current = match tuner.slot {
         Some(Slot::Main) => tuner.now.main.clone(),
         Some(Slot::Fallback(at)) => tuner.now.fallbacks.get(at).map(route_of).unwrap_or_default(),
         Some(Slot::Job(at)) => tuner.now.jobs.get(at).map(|job| job.route.clone()).unwrap_or_default(),
-        None => return,
+        Some(Slot::Effort) | None => return,
     };
     let needle = window.get_tune_search().trim().to_lowercase();
     let shown = tuner.choices.iter().enumerate().filter(|(_, choice)| {
@@ -265,7 +301,10 @@ fn take(window: &AppWindow, state: &mut State, part: Part, answer: Result<Value,
     };
     match part {
         Part::Choices => tuner.choices = ops::inventory_from(&body).choices,
-        Part::Config => tuner.saved.fallbacks = fallbacks(&body),
+        Part::Config => {
+            tuner.saved.fallbacks = fallbacks(&body);
+            tuner.saved.effort = text(&body["agent"], "reasoning_effort").to_lowercase();
+        }
         Part::Jobs => {
             tuner.saved.jobs = jobs(&body);
             tuner.saved.main = route_of(&body["main"]);
@@ -343,7 +382,7 @@ fn choose(window: &AppWindow, state: &mut State, route: Route) {
                 job.route = route;
             }
         }
-        None => {}
+        Some(Slot::Effort) | None => {}
     }
     window.set_tune_picking(false);
     paint(window, state);
@@ -380,6 +419,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
             state.tuner.slot = Some(match kind {
                 0 => Slot::Main,
                 1 => Slot::Fallback(index),
+                3 => Slot::Effort,
                 _ => Slot::Job(index),
             });
             window.set_tune_search("".into());
@@ -392,6 +432,14 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     let weak = window.as_weak();
     window.on_tune_choose(move |index| {
         with_state(&weak.unwrap(), |window, state| {
+            if state.tuner.slot == Some(Slot::Effort) {
+                if let Some((id, _)) = EFFORTS.get(index.max(0) as usize) {
+                    state.tuner.now.effort = (*id).into();
+                }
+                state.tuner.slot = None;
+                window.set_tune_picking(false);
+                return paint(window, state);
+            }
             let picked = state.tuner.choices.get(index.max(0) as usize).filter(|_| index >= 0);
             let route = picked.map_or(Route { provider: AUTO.into(), model: String::new() }, |choice| {
                 Route { provider: choice.provider_id.clone(), model: choice.id.clone() }
@@ -443,6 +491,7 @@ mod tests {
             main: route("p", "m"),
             fallbacks: vec![own.clone()],
             jobs: vec![job("vision", "v"), job("mcp", "v")],
+            effort: "high".into(),
         };
         assert!(writes("rin", &saved, &saved, false).is_empty());
 
@@ -460,6 +509,14 @@ mod tests {
             (&job["task"], &job["provider"], &job["model"]),
             (&json!("mcp"), &json!("auto"), &json!(""))
         );
+    }
+
+    #[test]
+    fn the_effort_is_written_alone() {
+        let saved = Setup { effort: "high".into(), ..Setup::default() };
+        let all = writes("rin", &saved, &Setup { effort: "low".into(), ..saved.clone() }, false);
+        let body = json!({ "config": { "agent": { "reasoning_effort": "low" } }, "profile": "rin" });
+        assert_eq!(all, [Change::Put("/api/config".into(), body)]);
     }
 
     #[test]

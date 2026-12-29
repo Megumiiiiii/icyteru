@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     app::{Shared, State},
+    artifact,
     client::{Command, View, encode},
     code, find, media,
     ui::{AppWindow, SideLine},
@@ -405,8 +406,60 @@ fn home(state: &State) -> String {
     picked.unwrap_or(&state.view.place.folder).clone()
 }
 
+/// Files the panel can do more with than list their lines.
+fn made_of(name: &str) -> Option<&'static str> {
+    match code::lang_of(name) {
+        "html" | "htm" => Some("html"),
+        "svg" => Some("svg"),
+        "md" | "markdown" => Some("markdown"),
+        "mmd" | "mermaid" => Some("mermaid"),
+        "slint" => Some("slint"),
+        _ => None,
+    }
+}
+
+/// Bring up what the agent wants to be seen.
+fn present(window: &AppWindow, state: &mut State, place: &str, label: &str) {
+    state.side.presented = state.view.streaming;
+    if artifact::is_address(place) {
+        return artifact::open(window, state, "html", place, if label.is_empty() { place } else { label });
+    }
+    let path = place.strip_prefix("file://").unwrap_or(place).to_string();
+    let name = name_of(&path).to_lowercase();
+    if PICTURES.contains(&code::lang_of(&name)) || media::is_playable(&name) {
+        return fetch(window, state, path, |window, name, bytes| {
+            media::preview(window, name, bytes.into(), true)
+        });
+    }
+    let Some(lang) = made_of(&name) else {
+        window.set_side_place(FILES.into());
+        window.set_side_open(true);
+        state.browser.folder = parent(&path);
+        return pick(window, state, SideLine { kind: FILE, text: name.into(), path: path.into(), ..blank() });
+    };
+    let label = if label.is_empty() { name_of(&path).to_string() } else { label.to_string() };
+    let address = format!("/api/fs/read-text?profile={}&path={}", encode(&state.view.profile), encode(&path));
+    let weak = window.as_weak();
+    let done = move |answer: Result<Value, String>| {
+        let _ = weak.upgrade_in_event_loop(move |window| match answer {
+            Ok(body) => with_state(&window, |window, state| {
+                artifact::open(window, state, lang, body["text"].as_str().unwrap_or(""), &label);
+            }),
+            Err(error) => window.set_notice(format!("Could not open {path}: {error}").into()),
+        });
+    };
+    if let Some(commands) = &state.commands {
+        let _ = commands.send(Command::Read(address, Box::new(done)));
+    }
+}
+
 /// Follow the open chat, and its work once a turn is over.
 pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
+    if state.view.shown != previous.shown
+        && let Some(shown) = state.view.shown.clone()
+    {
+        present(window, state, &shown.place, &shown.label);
+    }
     let shown = window.get_side_open() && window.get_side_place() != MADE;
     let begun = previous.active.is_empty() && state.view.streaming;
     let moved = state.view.key() != previous.key() && !begun;

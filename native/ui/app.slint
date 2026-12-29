@@ -5,7 +5,7 @@ import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, Sc
 
 export struct Cell { text: styled-text, weight: float }
 
-export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review, notice, end }
+export enum RowKind { user, text, heading, item, quote, code, artifact, table, rule, tool, error, copy, earlier, media, time, mention, group, thought, todo, agents, link, chart, review, notice, end, day }
 
 export enum MediaState { idle, ready, failed }
 
@@ -43,6 +43,8 @@ export struct Row {
     marks: [Mark],
     // Belongs to the card above it.
     inside: bool,
+    // 1 the top of a bubble, 2 its middle, 3 its end, 4 all of it.
+    bubble: int,
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool, below: bool, threads: int }
@@ -110,6 +112,9 @@ export struct ModelRow { index: int, label: string, provider: string, current: b
 
 // A model that does something: which, and for what.
 export struct TuneRow { title: string, model: string, provider: string }
+export struct InsightStat { label: string, value: string, hint: string }
+// 0 a heading, 1 a bar, 2 a record.
+export struct InsightLine { kind: int, label: string, value: string, share: float }
 export struct CommentChip { words: string, about: string }
 export struct SlashItem { command: string, detail: string }
 
@@ -1146,12 +1151,26 @@ component MessageRow inherits TouchArea {
     callback save-media(string, string);
     callback toggle(string, bool);
     callback inspect(string);
+    callback react(string, string);
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> margin: (root.width - min(root.width - 40px, 820px)) / 2;
     private property <length> inset: margin + (root.entry.inside ? 26px : 0px);
     private property <length> column: root.width - margin - inset;
 
+    if root.entry.bubble > 0: Rectangle {
+        private property <bool> top: root.entry.bubble == 1 || root.entry.bubble == 4;
+        private property <bool> end: root.entry.bubble >= 3;
+        x: root.margin - 14px;
+        width: root.column + 28px;
+        y: top ? 3px : 0px;
+        height: root.height - (top ? 3px : 0px) - (end ? 3px : 0px);
+        background: Theme.card;
+        border-top-left-radius: top ? 16px : 0px;
+        border-top-right-radius: top ? 16px : 0px;
+        border-bottom-left-radius: end ? 16px : 0px;
+        border-bottom-right-radius: end ? 16px : 0px;
+    }
     if root.entry.inside: Rectangle { x: root.margin + 13px; width: 2px; height: 100%; background: Theme.line; }
 
     VerticalLayout {
@@ -1159,8 +1178,8 @@ component MessageRow inherits TouchArea {
         padding-right: root.margin;
         private property <bool> tight: root.entry.kind == RowKind.tool || root.entry.kind == RowKind.thought || root.entry.kind == RowKind.table || root.entry.kind == RowKind.item;
         private property <bool> attached: root.entry.kind == RowKind.media || root.entry.kind == RowKind.time || root.entry.kind == RowKind.mention;
-        padding-top: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user ? 16px : root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px;
-        padding-bottom: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px;
+        padding-top: root.entry.kind == RowKind.end ? 0px : root.entry.kind == RowKind.user ? 16px : (root.entry.kind == RowKind.heading ? 12px : attached ? 3px : tight ? 2px : 5px) + (root.entry.bubble == 1 || root.entry.bubble == 4 ? 9px : 0px);
+        padding-bottom: root.entry.kind == RowKind.end ? 0px : (root.entry.kind == RowKind.user || attached ? 3px : tight ? 1px : 5px) + (root.entry.bubble >= 3 ? 9px : 0px);
 
         if root.entry.kind == RowKind.user: HorizontalLayout {
             alignment: end;
@@ -1272,6 +1291,13 @@ component MessageRow inherits TouchArea {
                 font-size: 12px;
                 wrap: word-wrap;
             }
+        }
+        if root.entry.kind == RowKind.day: HorizontalLayout {
+            height: 34px;
+            spacing: 12px;
+            VerticalLayout { horizontal-stretch: 1; alignment: center; Rectangle { height: 1px; background: Theme.line; } }
+            Text { text: root.entry.label; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+            VerticalLayout { horizontal-stretch: 1; alignment: center; Rectangle { height: 1px; background: Theme.line; } }
         }
         if root.entry.kind == RowKind.time: Text {
             text: root.entry.label;
@@ -1431,6 +1457,7 @@ component MessageRow inherits TouchArea {
                             Text { text: root.entry.label != "" ? root.entry.label : "code"; color: root.entry.depth > 0 ? Theme.ink : Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
                             if root.entry.badge != "": Text { text: root.entry.badge; color: Theme.danger; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                            if root.entry.id != "" && root.entry.depth == 0: VerticalLayout { alignment: center; GlyphButton { label: "Show this code beside the chat"; commands: "M14 4 H20 V10 M20 4 L13.5 10.5 M10 20 H4 V14 M4 20 L10.5 13.5"; clicked => { root.open-artifact(root.entry.label == "" ? "txt" : root.entry.label, root.entry.text); } } }
                             VerticalLayout { alignment: center; CopyButton { clicked => { root.copy(root.entry.text); } } }
                         }
                     }
@@ -1742,16 +1769,43 @@ component MessageRow inherits TouchArea {
             }
         }
         if root.entry.kind == RowKind.error: Text { text: root.entry.text; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
-        if root.entry.kind == RowKind.copy: HorizontalLayout {
+        if root.entry.kind == RowKind.copy: feet := HorizontalLayout {
+            property <bool> choosing;
+            // Names the button under the pointer in place of the time.
+            property <string> hint: copy-reply.hint != "" ? copy-reply.hint : answer.hovered ? answer.label : again.hovered ? again.label : smile.hovered ? smile.label : "";
             alignment: start;
             spacing: 2px;
             copy-reply := CopyButton { width: 28px; height: 26px; label: "Copy reply"; clicked => { root.copy(root.entry.text); } }
             answer := GlyphButton { label: "Reply"; commands: "M9.5 6 L4 11.5 L9.5 17 M4 11.5 H14 A6 6 0 0 1 20 17.5 V19"; clicked => { root.reply(root.entry.label, root.entry.text); } }
             again := GlyphButton { label: "Regenerate"; commands: "M20 12 A8 8 0 1 1 17.2 5.9 L20 8.5 M20 3.5 V8.5 H15"; clicked => { root.retry(root.entry.label); } }
+            smile := GlyphButton { label: "React"; active: feet.choosing; commands: "M12 3.5 A8.5 8.5 0 1 1 11.99 3.5 Z M9 9.5 V10 M15 9.5 V10 M8.3 14 C9.6 16.6 14.4 16.6 15.7 14"; clicked => { feet.choosing = !feet.choosing; } }
+            if feet.choosing: HorizontalLayout {
+                for mark in ["👍", "❤️", "😂", "🎉", "👀", "🔥"]: Rectangle {
+                    width: 28px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: mark-touch.has-hover || mark == root.entry.badge ? Theme.line : transparent;
+                    accessible-role: button;
+                    accessible-label: "React with " + mark;
+                    accessible-action-default => { mark-touch.clicked(); }
+                    Text { text: mark; font-size: 15px; }
+                    mark-touch := TouchArea { mouse-cursor: pointer; clicked => { root.react(root.entry.text, mark); feet.choosing = false; } }
+                }
+            }
+            if !feet.choosing && root.entry.badge != "": Rectangle {
+                width: 34px;
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.accent.with-alpha(0.16);
+                accessible-role: button;
+                accessible-label: "Take back " + root.entry.badge;
+                accessible-action-default => { own-touch.clicked(); }
+                Text { text: root.entry.badge; font-size: 14px; }
+                own-touch := TouchArea { mouse-cursor: pointer; clicked => { root.react(root.entry.text, ""); } }
+            }
             Rectangle { width: 6px; }
-            // Names the button under the pointer in place of the time.
-            if copy-reply.hint == "" && !answer.hovered && !again.hovered: StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
-            if copy-reply.hint != "" || answer.hovered || again.hovered: Text { text: copy-reply.hint != "" ? copy-reply.hint : answer.hovered ? answer.label : again.label; color: Theme.ink; font-size: 11.5px; vertical-alignment: center; }
+            if feet.hint == "": StyledText { text: root.entry.styled; default-color: Theme.muted; default-font-size: 11.5px; vertical-alignment: center; }
+            if feet.hint != "": Text { text: feet.hint; color: Theme.ink; font-size: 11.5px; vertical-alignment: center; }
         }
         // The list is followed to this row: a taller one would be shown from its top.
         if root.entry.kind == RowKind.end: Rectangle { height: 1px; }
@@ -2055,7 +2109,8 @@ component AgentCard inherits Rectangle {
     callback hide;
     callback edit;
     callback tune;
-    private property <bool> hovered: touch.has-hover || tune-button.hovered || edit-button.hovered || pin-button.hovered || hide-button.hovered;
+    callback insights;
+    private property <bool> hovered: touch.has-hover || insight-button.hovered || tune-button.hovered || edit-button.hovered || pin-button.hovered || hide-button.hovered;
     height: 74px;
     border-radius: 14px;
     border-width: 1px;
@@ -2085,6 +2140,15 @@ component AgentCard inherits Rectangle {
                     opacity: root.hovered ? 1 : 0;
                     commands: Sign.pencil;
                     clicked => { root.edit(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                insight-button := GlyphButton {
+                    label: "Insights of " + root.item.label;
+                    opacity: root.hovered ? 1 : 0;
+                    commands: "M4 20 H20 M6.5 16.5 V11 M12 16.5 V5 M17.5 16.5 V8.5";
+                    clicked => { root.insights(); }
                 }
             }
             VerticalLayout {
@@ -2153,6 +2217,7 @@ component AgentGrid inherits VerticalLayout {
     callback hide(string, bool);
     callback edit(string);
     callback tune(string);
+    callback insights(string);
     spacing: 10px;
     for pair in root.pairs: HorizontalLayout {
         spacing: 10px;
@@ -2165,6 +2230,7 @@ component AgentGrid inherits VerticalLayout {
             hide => { root.hide(agent.name, !agent.hidden); }
             edit => { root.edit(agent.name); }
             tune => { root.tune(agent.name); }
+            insights => { root.insights(agent.name); }
         }
         // Keeps a lone card in its column.
         if pair.length == 1: Rectangle { horizontal-stretch: 1; preferred-width: 200px; }
@@ -2667,6 +2733,10 @@ export component AppWindow inherits Window {
     in property <int> side-versions;
     // Only a browser can run it.
     in property <bool> side-page;
+    // Only a source, with nothing to preview.
+    in property <bool> side-source;
+    // It is on the web, so there is no source of it here.
+    in property <bool> side-address;
     in-out property <bool> side-code;
     // "made", "files" or "changes".
     in-out property <string> side-place: "made";
@@ -2946,6 +3016,18 @@ export component AppWindow inherits Window {
     in property <[ModelRow]> tune-choices;
     in property <bool> tune-auto;
     in property <bool> tune-auto-now;
+    in property <TuneRow> tune-effort;
+    // What an agent was used for, see src/insights.rs.
+    in-out property <string> insight-name;
+    in property <string> insight-label;
+    in-out property <int> insight-days: 30;
+    in property <string> insight-note;
+    in property <[InsightStat]> insight-stats;
+    in property <[InsightLine]> insight-lines;
+    in property <[float]> insight-hours;
+    callback insight-load;
+    private property <bool> insight-shown: root.insight-name != "" && root.page == "bots" && root.signed-in;
+    changed insight-shown => { if !self.insight-shown { root.insight-name = ""; } }
     callback tune-open(string);
     callback tune-closed;
     // 0 main, 1 a fallback, 2 a side job; and its place in the list.
@@ -2996,6 +3078,8 @@ export component AppWindow inherits Window {
     in property <string> preview-detail;
     in property <string> preview-text;
     in property <image> preview-picture;
+    private property <float> preview-zoom: 1;
+    changed preview-turn => { root.preview-zoom = 1; }
     in property <bool> preview-has-picture;
     in property <bool> preview-can-open;
     in property <bool> preview-can-save;
@@ -3196,6 +3280,12 @@ export component AppWindow inherits Window {
     callback queue-action(string, string);
     callback queue-save(string, string);
     callback compress;
+    callback react(string, string);
+    in-out property <bool> show-reviews;
+    in-out property <bool> reply-bubbles;
+    in-out property <bool> plain-replies;
+    // The chat whose reminder about its context was put away.
+    private property <string> full-seen;
     callback open-models;
     callback models-changed;
     callback pick-model(int);
@@ -3521,6 +3611,7 @@ export component AppWindow inherits Window {
                             open-media(path) => { root.open-media(path); }
                             save-media(path, name) => { root.save-media(path, name); }
                             inspect(id) => { root.inspect(id); }
+                            react(text, mark) => { root.react(text, mark); }
                             toggle(key, open) => {
                                 // Work that goes on is followed to its newest step.
                                 let following = root.follow && row.kind == RowKind.group && row.flag;
@@ -3607,6 +3698,25 @@ export component AppWindow inherits Window {
                             spacing: 3px;
                             Text { text: root.compress-running ? "Compressing chat" : root.compress-failed ? "Could not compress" : "Chat compressed"; color: Theme.ink; font-size: 13.5px; font-weight: 600; }
                             Text { text: root.compress-text; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                        }
+                    }
+                }
+                if root.usage-percent >= 70 && !root.streaming && !root.compress-visible && root.chat-id != "" && root.full-seen != root.chat-id: HorizontalLayout {
+                    padding-left: root.gutter;
+                    padding-right: root.gutter;
+                    padding-top: 8px;
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.4);
+                        background: Theme.card;
+                        HorizontalLayout {
+                            padding: 7px;
+                            padding-left: 14px;
+                            spacing: 8px;
+                            Text { horizontal-stretch: 1; min-width: 0px; text: "Context is " + root.usage-percent + "% full. Compressing it keeps replies sharp."; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                            Chip { text: "Compress"; height: 28px; primary: true; clicked => { root.compress(); } }
+                            GlyphButton { height: 28px; label: "Not now"; commands: Sign.cross; clicked => { root.full-seen = root.chat-id; } }
                         }
                     }
                 }
@@ -4758,6 +4868,9 @@ export component AppWindow inherits Window {
                             Rectangle { height: 1px; background: Theme.line; }
                             Heading { text: "Chat"; }
                             Toggle { text: "Show what the model thinks"; checked <=> root.show-thoughts; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Show what Hermes learned after a turn"; checked <=> root.show-reviews; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Put replies in bubbles too"; checked <=> root.reply-bubbles; toggled => { root.settings-changed(); } }
+                            Toggle { text: "Replies as plain text, without formatting"; checked <=> root.plain-replies; toggled => { root.settings-changed(); } }
                             Toggle { text: "Show cards for links in replies"; checked <=> root.show-links; toggled => { root.settings-changed(); } }
                             Toggle { text: "Open what a reply made beside the chat"; checked <=> root.side-auto; toggled => { root.settings-changed(); } }
                             Toggle { text: "Group the chat list by source"; checked <=> root.group-chats; toggled => { root.settings-changed(); } }
@@ -4990,8 +5103,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 if side.made && !root.side-code && (root.side-live || root.side-picture.width > 0): Chip { text: "Comment"; height: 28px; quiet: !root.box-on; primary: root.box-on; clicked => { root.box-toggle(); } }
-                if side.made && root.side-count > 0: Chip { text: "Preview"; height: 28px; quiet: true; primary: !root.side-code; clicked => { root.side-tab(false); } }
-                if side.made && root.side-count > 0: Chip { text: "Code"; height: 28px; quiet: true; primary: root.side-code; clicked => { root.side-tab(true); } }
+                if side.made && root.side-count > 0 && !root.side-source: Chip { text: "Preview"; height: 28px; quiet: true; primary: !root.side-code; clicked => { root.side-tab(false); } }
+                if side.made && root.side-count > 0 && !root.side-source: Chip { text: "Code"; height: 28px; quiet: true; primary: root.side-code; clicked => { root.side-tab(true); } }
                 if root.side-place == "changes" && !root.browse-open: Chip { text: "Uncommitted"; height: 28px; quiet: true; primary: !root.browse-branch; clicked => { root.browse-scope(false); } }
                 if root.side-place == "changes" && !root.browse-open: Chip { text: "This branch"; height: 28px; quiet: true; primary: root.browse-branch; clicked => { root.browse-scope(true); } }
             }
@@ -5067,8 +5180,8 @@ export component AppWindow inherits Window {
                     alignment: center;
                     padding: 28px;
                     spacing: 12px;
-                    Text { text: "This page needs a browser to run"; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
-                    Text { text: "Icyteru has none built in, which keeps it small. Its source is under Code."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                    Text { text: root.side-address ? "This page is on the web" : "This page needs a browser to run"; color: Theme.ink; font-size: 14px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+                    Text { text: "Icyteru has no browser built in, which keeps it small." + (root.side-address ? "" : " Its source is under Code."); color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
                     HorizontalLayout { alignment: center; Chip { text: "Open in browser"; primary: true; clicked => { root.side-browse(); } } }
                 }
                 if side.made && root.side-live: keys := FocusScope {
@@ -5960,6 +6073,7 @@ export component AppWindow inherits Window {
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
                         edit(name) => { root.identity-open(name); }
                         tune(name) => { root.tune-open(name); }
+                        insights(name) => { root.insight-name = name; root.insight-load(); }
                     }
                     if root.hidden-agents > 0: HorizontalLayout {
                         alignment: start;
@@ -5975,6 +6089,106 @@ export component AppWindow inherits Window {
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
                         edit(name) => { root.identity-open(name); }
                         tune(name) => { root.tune-open(name); }
+                        insights(name) => { root.insight-name = name; root.insight-load(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.insight-shown: Rectangle {
+        background: #00000080;
+        TouchArea { clicked => { root.insight-name = ""; } }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.insight-name = ""; return accept; }
+                return reject;
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(640px, parent.width - 32px);
+                height: min(720px, parent.height - 32px);
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.solid;
+                clip: true;
+                TouchArea { }
+                VerticalLayout {
+                    padding: 18px;
+                    padding-bottom: 0px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 6px;
+                        Text { horizontal-stretch: 1; min-width: 0px; text: "Insights of " + root.insight-label; color: Theme.ink; font-size: 15px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                        for days in [7, 30, 90, 365]: Chip { text: days == 365 ? "1 year" : days + " days"; height: 28px; quiet: true; primary: days == root.insight-days; clicked => { root.insight-days = days; root.insight-load(); } }
+                        GlyphButton { height: 28px; label: "Close insights"; commands: Sign.cross; clicked => { root.insight-name = ""; } }
+                    }
+                    if root.insight-note != "": Text { vertical-stretch: 1; text: root.insight-note; color: Theme.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
+                    if root.insight-note == "": insight-view := Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: insight-column.preferred-height;
+                        insight-column := VerticalLayout {
+                            width: min(640px, root.width - 32px) - 36px;
+                            alignment: start;
+                            padding-bottom: 18px;
+                            spacing: 5px;
+                            for line in 2: HorizontalLayout {
+                                spacing: 8px;
+                                padding-bottom: 3px;
+                                for column in 4: Rectangle {
+                                    property <int> at: line * 4 + column;
+                                    property <InsightStat> stat: root.insight-stats[self.at];
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 120px;
+                                    height: 78px;
+                                    border-radius: 12px;
+                                    background: self.at < root.insight-stats.length ? Theme.card : transparent;
+                                    VerticalLayout {
+                                        padding: 11px;
+                                        spacing: 2px;
+                                        Text { min-width: 0px; text: stat.label; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+                                        Text { min-width: 0px; text: stat.value; color: Theme.ink; font-size: 18px; font-weight: 700; overflow: elide; }
+                                        Text { min-width: 0px; text: stat.hint; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                    }
+                                }
+                            }
+                            if root.insight-hours.length > 0: Text { text: "Time of day"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                            if root.insight-hours.length > 0: HorizontalLayout {
+                                height: 74px;
+                                spacing: 3px;
+                                for share[hour] in root.insight-hours: Rectangle {
+                                    horizontal-stretch: 1;
+                                    Rectangle { y: 56px - self.height; height: max(3px, 56px * share); border-radius: 3px; background: Theme.accent.with-alpha(share == 0 ? 0.15 : 0.4 + 0.6 * share); }
+                                    if mod(hour, 6) == 0: Text { x: 0px; y: 60px; text: hour + ":00"; color: Theme.muted; font-size: 10.5px; }
+                                }
+                            }
+                            for line in root.insight-lines: Rectangle {
+                                height: line.kind == 0 ? 32px : 26px;
+                                if line.kind == 0: Text { x: 0px; y: 12px; text: line.label; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                                if line.kind > 0: HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { width: 38%; text: line.label; color: Theme.ink; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                    if line.kind == 1: VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: Theme.line;
+                                            Rectangle { x: 0px; width: max(8px, parent.width * line.share); border-radius: 4px; background: Theme.accent; }
+                                        }
+                                    }
+                                    if line.kind == 2: Rectangle { horizontal-stretch: 1; }
+                                    Text { width: line.kind == 1 ? 104px : 220px; text: line.value; color: Theme.muted; font-size: 12.5px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6037,6 +6251,7 @@ export component AppWindow inherits Window {
                             spacing: 4px;
                             Text { text: "Main model"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
                             TuneLine { entry: root.tune-main; clicked => { root.tune-pick(0, 0); } }
+                            TuneLine { entry: root.tune-effort; clicked => { root.tune-pick(3, 0); } }
                             Rectangle { height: 8px; }
                             Text { text: "Fallbacks"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
                             Text { text: "Tried from the top when the main model fails."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
@@ -6280,6 +6495,8 @@ export component AppWindow inherits Window {
                         alignment: center;
                         HorizontalLayout {
                             spacing: 8px;
+                            if root.preview-has-picture && !root.preview-playable: Chip { text: "−"; quiet: true; clicked => { root.preview-zoom = max(1, root.preview-zoom / 1.5); } }
+                            if root.preview-has-picture && !root.preview-playable: Chip { text: "+"; quiet: true; clicked => { root.preview-zoom = min(12, root.preview-zoom * 1.5); } }
                             if root.preview-can-save: Chip { text: "Save"; clicked => { root.preview-save(); } }
                             if root.preview-can-open: Chip { text: "Open in viewer"; clicked => { root.preview-open(); } }
                             IconButton { text: "×"; label: "Close preview"; clicked => { root.preview-close(); } }
@@ -6334,11 +6551,29 @@ export component AppWindow inherits Window {
                 if !root.preview-playable && root.preview-has-picture: Rectangle {
                     vertical-stretch: 1;
                     background: Theme.code;
-                    Image {
-                        width: 100%;
-                        height: 100%;
-                        source: root.preview-picture;
-                        image-fit: root.preview-picture.width * 1px > self.width || root.preview-picture.height * 1px > self.height ? ImageFit.contain : ImageFit.preserve;
+                    look := Flickable {
+                        // How large it is when all of it is seen.
+                        property <length> fit: min(root.preview-picture.width * 1px, min(self.width, self.height * root.preview-picture.width / max(1, root.preview-picture.height)));
+                        property <length> wide: self.fit * root.preview-zoom;
+                        property <length> tall: self.wide * root.preview-picture.height / max(1, root.preview-picture.width);
+                        function by(factor: float, x: length, y: length) {
+                            let next = clamp(root.preview-zoom * factor, 1, 12);
+                            let real = next / root.preview-zoom;
+                            root.preview-zoom = next;
+                            self.content-x = clamp(x - (x - self.content-x) * real, min(0px, self.width - self.fit * next), 0px);
+                            self.content-y = clamp(y - (y - self.content-y) * real, min(0px, self.height - self.tall * real), 0px);
+                        }
+                        content-width: max(self.width, self.wide);
+                        content-height: max(self.height, self.tall);
+                        TouchArea {
+                            mouse-cursor: root.preview-zoom > 1 ? grab : default;
+                            double-clicked => { look.by(root.preview-zoom > 1 ? 1 / root.preview-zoom : 3, self.mouse-x + look.content-x, self.mouse-y + look.content-y); }
+                            scroll-event(event) => {
+                                look.by(event.delta-y > 0 ? 1.25 : 0.8, self.mouse-x + look.content-x, self.mouse-y + look.content-y);
+                                return accept;
+                            }
+                            Image { width: look.wide; height: look.tall; source: root.preview-picture; image-fit: fill; }
+                        }
                     }
                 }
                 if !root.preview-has-picture && root.preview-text != "": HorizontalLayout {
