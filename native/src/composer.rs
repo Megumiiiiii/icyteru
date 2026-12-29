@@ -178,6 +178,13 @@ pub fn add_paths(window: &AppWindow, paths: Vec<PathBuf>) {
 
 /// Take files or a picture from the clipboard; false leaves the paste to the text field.
 fn paste(window: &AppWindow, state: &Shared) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (window, state);
+        return false;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
     if let Ok(paths) = clipboard.get().file_list()
         && !paths.is_empty()
@@ -212,6 +219,7 @@ fn paste(window: &AppWindow, state: &Shared) -> bool {
     state.composer.files.push(ops::compress_image(file));
     paint_files(window, &state.composer.files);
     true
+    }
 }
 
 /// Empty the composer into a draft.
@@ -501,8 +509,14 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     receive_files(window, state);
     let weak = window.as_weak();
     window.on_attach(move || {
+        #[cfg(not(target_os = "android"))]
         if let Some(paths) = rfd::FileDialog::new().set_title("Attach files").pick_files() {
             add_paths(&weak.unwrap(), paths);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = &weak;
+            crate::android::pick_files();
         }
     });
     let (weak, shared) = (window.as_weak(), state.clone());

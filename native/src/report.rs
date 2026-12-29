@@ -271,6 +271,7 @@ pub fn wire(window: &crate::ui::AppWindow, state: &crate::app::Shared, crashed: 
         window.set_report_open(true);
     });
     window.on_show_log(|| {
+        #[cfg(not(target_os = "android"))]
         if let Some(folder) = folder() {
             let _ = open::that_detached(folder);
         }

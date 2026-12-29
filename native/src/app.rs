@@ -98,6 +98,11 @@ pub fn repaint(state: &mut State) {
     state.rows.show(thoughts, links, look);
 }
 
+#[cfg(target_os = "android")]
+pub fn run_android() -> Result<(), String> {
+    run()
+}
+
 pub fn run() -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -121,8 +126,11 @@ pub fn run() -> Result<(), String> {
         window.set_notice(trouble.into());
     }
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
+    window.set_on_android(cfg!(target_os = "android"));
 
     let (commands, receiver) = mpsc::unbounded_channel();
+    #[cfg(target_os = "android")]
+    crate::android::bind_window(window.as_weak(), commands.clone());
 
     let reactions = Rc::new(settings.reactions.clone());
     let state = Rc::new(RefCell::new(State {
@@ -189,6 +197,7 @@ pub fn run() -> Result<(), String> {
     registry::introduce();
     report::wire(&window, &state, crashed);
     report::break_on_request();
+    #[cfg(not(target_os = "android"))]
     update::wire(&window, runtime.handle());
     let tray = tray::wire(&window, &state)?;
     if let Some(listener) = listener {
@@ -259,6 +268,10 @@ pub fn run() -> Result<(), String> {
 }
 
 /// Raw window events: which way the wheel turned, and dropped files.
+#[cfg(target_os = "android")]
+fn watch_window(_window: &AppWindow, _state: &Shared, _selection: Selection, _keeper: crate::window::Keeper) {}
+
+#[cfg(not(target_os = "android"))]
 fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper: crate::window::Keeper) {
     use slint::winit_030::{
         EventResult, WinitWindowAccessor,
@@ -491,6 +504,7 @@ fn wire(
     inbox::wire(window, state, commands);
     wiki::wire(window, state, commands);
     usage::wire(window, state, commands);
+    #[cfg(not(target_os = "android"))]
     hands::wire(window, state);
     groups::wire(window, state, commands);
     identity::wire(window, state, commands);
@@ -509,7 +523,10 @@ fn wire(
 
     let weak = window.as_weak();
     window.on_copy(move |text| {
+        #[cfg(not(target_os = "android"))]
         let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string()));
+        #[cfg(target_os = "android")]
+        let copied = crate::android::copy_text(&text);
         if let Err(error) = copied {
             weak.unwrap().set_notice(format!("Could not copy: {error}").into());
         }
@@ -528,7 +545,10 @@ fn wire(
         }
         // Replies are untrusted: a link may open a page, never a program.
         if ["https://", "http://", "mailto:"].iter().any(|s| link.starts_with(s)) {
+            #[cfg(not(target_os = "android"))]
             let _ = open::that_detached(link.as_str());
+            #[cfg(target_os = "android")]
+            let _ = crate::android::open_url(link.as_str());
         }
     });
 
@@ -662,7 +682,15 @@ pub fn open_artifact(source: &str) -> Result<(), String> {
         )
     };
     std::fs::write(&path, page).map_err(|e| e.to_string())?;
-    open::that_detached(&path).map_err(|e| e.to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        open::that_detached(&path).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = path;
+        Err("Opening standalone artifacts in an external browser is not supported on Android yet.".into())
+    }
 }
 
 fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {

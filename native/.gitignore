@@ -1,2 +1,8 @@
 target/
 dist/
+
+# Android build artifacts
+android/.gradle/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/

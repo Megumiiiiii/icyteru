@@ -1,0 +1,104 @@
+name: Native Android build
+
+# Builds the webview-free Slint/Rust Android APK (arm64-v8a) under native/.
+# Produces an installable artifact alongside the Windows native build.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-experiment]
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Build Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: native/android/**/*.gradle*
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Install Android SDK 35 and NDK r28c
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          set +e
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          set -o pipefail
+          set -e
+          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_PLATFORM=android-35" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$SDK/platforms/android-35/android.jar" >> "$GITHUB_ENV"
+
+      - name: Build libicyteru_native.so (arm64-v8a)
+        working-directory: native
+        run: |
+          set -euo pipefail
+          cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --release --locked
+          SO="android/app/src/main/jniLibs/arm64-v8a/libicyteru_native.so"
+          LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$LLVM/llvm-strip" --strip-debug "$SO"
+          if "$LLVM/llvm-nm" -D -u "$SO" | grep -q "__ndk1"; then
+            echo "::error::Unresolved __ndk1 symbols found in $SO"
+            "$LLVM/llvm-nm" -D -u "$SO" | grep "__ndk1"
+            exit 1
+          fi
+          "$LLVM/llvm-nm" -D "$SO" | grep -E "ANativeActivity_onCreate|android_main"
+          ls -lh "$SO"
+
+      - name: Package APK with Gradle
+        working-directory: native/android
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          mkdir -p ../dist
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist/icyteru-native-android.apk
+
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          APK="native/dist/icyteru-native-android.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          ls -lh "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Icyteru-Native-android-${{ github.run_number }}
+          path: native/dist/icyteru-native-android.apk
+          retention-days: 14
+          if-no-files-found: error

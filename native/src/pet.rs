@@ -329,13 +329,18 @@ fn walk(window: &AppWindow, pet: &mut Keeper) {
 
 /// The next picture.
 fn step(window: &AppWindow, state: &mut State) {
-    use slint::winit_030::WinitWindowAccessor;
     tell_density(window, state);
     let Some(sheet) = state.view.pet.clone() else {
         state.pet.stand();
         return state.pet.clock.stop();
     };
-    let gone = window.window().with_winit_window(|native| native.is_minimized() == Some(true));
+    #[cfg(not(target_os = "android"))]
+    let gone = {
+        use slint::winit_030::WinitWindowAccessor;
+        window.window().with_winit_window(|native| native.is_minimized() == Some(true))
+    };
+    #[cfg(target_os = "android")]
+    let gone = Some(!crate::android::is_foreground());
     if !window.window().is_visible() || gone == Some(true) || !window.get_pet_seen() {
         return state.pet.stand();
     }

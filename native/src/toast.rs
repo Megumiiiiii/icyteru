@@ -59,7 +59,15 @@ pub fn show(title: &str, body: &str, session: &str, profile: &str) -> Result<(),
         }
         shown
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        let shown = crate::android::show_notification(&title, &body, session, profile, &tag);
+        if let Err(error) = &shown {
+            crate::report::note("notification", error);
+        }
+        shown
+    }
+    #[cfg(all(not(windows), not(target_os = "android")))]
     {
         // Automated runs read this.
         eprintln!("toast [{tag}] {title} | {body} | {link}");

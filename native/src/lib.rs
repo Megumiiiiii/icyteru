@@ -1,5 +1,7 @@
 pub mod agents;
 pub mod alerts;
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod app;
 pub mod artifact;
 pub mod browse;
@@ -53,4 +55,9 @@ pub mod window;
 
 pub mod ui {
     slint::include_modules!();
+}
+
+#[cfg(not(target_os = "android"))]
+pub mod tray_ui {
+    include!(concat!(env!("OUT_DIR"), "/tray_ui.rs"));
 }

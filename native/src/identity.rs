@@ -171,6 +171,14 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_identity_pick(move || {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (&weak, &shared);
+            weak.unwrap().set_identity_note("Picking avatar images on Android is coming soon.".into());
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let dialog = rfd::FileDialog::new().set_title("Choose a picture");
         let Some(path) = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file() else {
             return;
@@ -185,6 +193,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
                 paint(&window, &state);
             }
             Err(error) => window.set_identity_note(error.into()),
+        }
         }
     });
     let (weak, shared) = (window.as_weak(), state.clone());

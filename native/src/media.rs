@@ -246,12 +246,21 @@ pub fn preview(window: &AppWindow, name: String, bytes: Arc<Vec<u8>>, can_save: 
 
 /// Ask where to save a file; downloads go to the Downloads folder by default.
 pub fn pick_target(name: &str) -> Option<std::path::PathBuf> {
-    let dialog = rfd::FileDialog::new().set_file_name(name);
-    let dialog = match dirs::download_dir() {
-        Some(folder) => dialog.set_directory(folder),
-        None => dialog,
-    };
-    dialog.save_file()
+    #[cfg(not(target_os = "android"))]
+    {
+        let dialog = rfd::FileDialog::new().set_file_name(name);
+        let dialog = match dirs::download_dir() {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        };
+        dialog.save_file()
+    }
+    #[cfg(target_os = "android")]
+    {
+        let folder = crate::android::data_dir()?.join("downloads");
+        let _ = std::fs::create_dir_all(&folder);
+        Some(folder.join(name))
+    }
 }
 
 pub fn saved_note(target: &Path, saved: Result<(), String>) -> String {
@@ -274,7 +283,15 @@ fn open_picture(bytes: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let path = folder.join(format!("picture-{}.{extension}", uuid::Uuid::new_v4().simple()));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    open::that_detached(&path).map_err(|e| e.to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        open::that_detached(&path).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = path;
+        Err("Opening external viewers is not supported on Android yet.".into())
+    }
 }
 
 pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {

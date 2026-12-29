@@ -258,6 +258,13 @@ impl Program {
         size: Size,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (source, look, size, wake);
+            return Err("Live Slint artifact sandboxes are not supported on Android yet.".into());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let failed = |error: std::io::Error| error.to_string();
         let mut process = Process::new(std::env::current_exe().map_err(failed)?);
         process.arg(RUN).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -288,6 +295,7 @@ impl Program {
             }
         });
         Ok(program)
+        }
     }
 
     fn tell(&mut self, what: &impl Serialize) {

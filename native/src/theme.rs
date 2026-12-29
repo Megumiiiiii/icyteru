@@ -419,19 +419,26 @@ pub fn paint(window: &AppWindow, state: &mut State) {
 
 /// Draw everything larger or smaller, on top of the scale of the screen.
 pub fn zoom(window: &AppWindow, state: &State) {
-    use slint::{platform::WindowEvent, winit_030::WinitWindowAccessor};
     let factor = state.settings.zoom.clamp(0.75, 2.0);
     window.set_zoom((factor * 100.0).round() as i32);
-    let handle = window.window();
-    let Some(native) = handle.with_winit_window(|native| native.scale_factor() as f32) else { return };
-    let scale = native * factor;
-    if (handle.scale_factor() - scale).abs() < 0.001 {
-        return;
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::{platform::WindowEvent, winit_030::WinitWindowAccessor};
+        let handle = window.window();
+        let Some(native) = handle.with_winit_window(|native| native.scale_factor() as f32) else { return };
+        let scale = native * factor;
+        if (handle.scale_factor() - scale).abs() < 0.001 {
+            return;
+        }
+        let size = handle.size();
+        handle.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        handle.dispatch_event(WindowEvent::Resized { size: size.to_logical(scale) });
+        handle.request_redraw();
     }
-    let size = handle.size();
-    handle.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
-    handle.dispatch_event(WindowEvent::Resized { size: size.to_logical(scale) });
-    handle.request_redraw();
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
+    }
 }
 
 pub fn wire(window: &AppWindow, state: &Shared) {
@@ -512,6 +519,14 @@ pub fn wire(window: &AppWindow, state: &Shared) {
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_pick_background(move || {
+        #[cfg(target_os = "android")]
+        {
+            let _ = &shared;
+            weak.unwrap().set_notice("Picking custom backgrounds on Android is coming soon.".into());
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let picked = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file();
         if let Some(path) = picked {
             let mut state = shared.borrow_mut();
@@ -520,6 +535,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
             state.backdrop.file.clear();
             paint(&weak.unwrap(), &mut state);
             let _ = state.settings.save();
+        }
         }
     });
 

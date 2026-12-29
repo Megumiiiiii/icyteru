@@ -139,11 +139,28 @@ async fn password_login(
     Ok(cookie)
 }
 
+/// Builds a `reqwest::ClientBuilder` that works on Android without requiring
+/// `rustls-platform-verifier` Java initialization (uses bundled WebPKI roots).
+fn client_builder() -> reqwest::ClientBuilder {
+    #[cfg(not(target_os = "android"))]
+    {
+        reqwest::Client::builder()
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let mut tls = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        reqwest::Client::builder().use_preconfigured_tls(tls)
+    }
+}
+
 /// A picture for a link preview. Never carries anything of the gateway's.
 pub async fn picture(url: &str) -> Result<Vec<u8>, String> {
     const LIMIT: usize = 2_000_000;
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client = CLIENT.get_or_init(reqwest::Client::new);
+    let client = CLIENT.get_or_init(|| client_builder().build().expect("http client"));
     let response = client.get(url).timeout(Duration::from_secs(10)).send().await.map_err(network_error)?;
     let response = response.error_for_status().map_err(network_error)?;
     if response.content_length().is_some_and(|size| size > LIMIT as u64) {
@@ -157,7 +174,7 @@ pub async fn picture(url: &str) -> Result<Vec<u8>, String> {
 pub async fn page(url: &str) -> Result<String, String> {
     use futures_util::StreamExt;
     const LIMIT: usize = 400_000;
-    let client = reqwest::Client::builder()
+    let client = client_builder()
         .user_agent("Mozilla/5.0 (compatible; IcyteruNative)")
         .timeout(Duration::from_secs(8))
         .build()
@@ -189,7 +206,7 @@ impl Conn {
         creds.token = creds.token.trim().to_string();
         creds.username = creds.username.trim().to_string();
         let base = parse_base(&creds.url)?;
-        let http = reqwest::Client::builder()
+        let http = client_builder()
             .user_agent(concat!("IcyteruNative/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))

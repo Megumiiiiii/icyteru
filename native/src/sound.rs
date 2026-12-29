@@ -11,12 +11,11 @@ use std::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use i_slint_core::{items::TextInput, window::WindowInner};
 use serde::{Deserialize, Serialize};
-use slint::{
-    ComponentHandle,
-    winit_030::winit::{
-        event::KeyEvent,
-        keyboard::{Key, NamedKey},
-    },
+use slint::ComponentHandle;
+#[cfg(not(target_os = "android"))]
+use slint::winit_030::winit::{
+    event::KeyEvent,
+    keyboard::{Key, NamedKey},
 };
 
 use crate::{
@@ -211,6 +210,7 @@ pub fn chime() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn key_sound(key: &Key, shift: bool, repeat: bool) -> Option<(&'static [u8], f32, f64)> {
     let press = |gain| (self::key(), gain, 0.04);
     Some(match key {
@@ -226,6 +226,7 @@ fn key_sound(key: &Key, shift: bool, repeat: bool) -> Option<(&'static [u8], f32
 }
 
 /// A key went down; it is heard where it writes something.
+#[cfg(not(target_os = "android"))]
 pub fn typed(window: &AppWindow, event: &KeyEvent, shift: bool) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let sounds = chosen();

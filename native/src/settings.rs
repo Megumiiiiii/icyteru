@@ -162,6 +162,11 @@ pub fn is_isolated() -> bool {
 }
 
 pub fn home() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        return crate::android::data_dir();
+    }
+    #[cfg(not(target_os = "android"))]
     std::env::var_os(HOME).map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))
 }
 
@@ -241,6 +246,7 @@ impl Settings {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn vault(account: &str) -> Option<keyring::Entry> {
     if std::env::var_os(HOME).is_some() {
         return None;
@@ -248,41 +254,86 @@ fn vault(account: &str) -> Option<keyring::Entry> {
     keyring::Entry::new(SERVICE, account).ok()
 }
 
+#[cfg(not(target_os = "android"))]
 fn entry() -> Option<keyring::Entry> {
     vault(ACCOUNT)
 }
 
 /// The relay of Hermes hands, whose token is a secret too.
 pub fn load_relay() -> Relay {
-    if let Some(home) = std::env::var_os(HOME) {
-        let raw = fs::read(PathBuf::from(home).join("relay.json")).unwrap_or_default();
+    #[cfg(target_os = "android")]
+    {
+        let raw = home().and_then(|dir| fs::read(dir.join("relay.json")).ok()).unwrap_or_default();
         return serde_json::from_slice(&raw).unwrap_or_default();
     }
-    let raw = vault(RELAY).and_then(|entry| entry.get_password().ok());
-    raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(home) = std::env::var_os(HOME) {
+            let raw = fs::read(PathBuf::from(home).join("relay.json")).unwrap_or_default();
+            return serde_json::from_slice(&raw).unwrap_or_default();
+        }
+        let raw = vault(RELAY).and_then(|entry| entry.get_password().ok());
+        raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    }
 }
 
 pub fn save_relay(relay: &Relay) -> Result<(), String> {
-    let Some(entry) = vault(RELAY) else { return Ok(()) };
-    let raw = serde_json::to_string(relay).map_err(|e| e.to_string())?;
-    entry.set_password(&raw).map_err(|e| format!("Windows could not save the relay token: {e}"))
+    #[cfg(target_os = "android")]
+    {
+        let dir = home().ok_or("No app data folder.")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let raw = serde_json::to_vec(relay).map_err(|e| e.to_string())?;
+        return fs::write(dir.join("relay.json"), raw).map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(entry) = vault(RELAY) else { return Ok(()) };
+        let raw = serde_json::to_string(relay).map_err(|e| e.to_string())?;
+        entry.set_password(&raw).map_err(|e| format!("Windows could not save the relay token: {e}"))
+    }
 }
 
 pub fn load_credentials() -> Option<Credentials> {
-    if let Some(home) = std::env::var_os(HOME) {
-        let raw = fs::read(PathBuf::from(home).join("credentials.json")).ok()?;
+    #[cfg(target_os = "android")]
+    {
+        let raw = fs::read(home()?.join("credentials.json")).ok()?;
         return serde_json::from_slice(&raw).ok();
     }
-    serde_json::from_str(&entry()?.get_password().ok()?).ok()
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(home) = std::env::var_os(HOME) {
+            let raw = fs::read(PathBuf::from(home).join("credentials.json")).ok()?;
+            return serde_json::from_slice(&raw).ok();
+        }
+        serde_json::from_str(&entry()?.get_password().ok()?).ok()
+    }
 }
 
 pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
-    let Some(entry) = entry() else { return Ok(()) };
-    let raw = serde_json::to_string(creds).map_err(|e| e.to_string())?;
-    entry.set_password(&raw).map_err(|e| format!("Windows could not save the login: {e}"))
+    #[cfg(target_os = "android")]
+    {
+        let dir = home().ok_or("No app data folder.")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let raw = serde_json::to_vec(creds).map_err(|e| e.to_string())?;
+        return fs::write(dir.join("credentials.json"), raw).map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(entry) = entry() else { return Ok(()) };
+        let raw = serde_json::to_string(creds).map_err(|e| e.to_string())?;
+        entry.set_password(&raw).map_err(|e| format!("Windows could not save the login: {e}"))
+    }
 }
 
 pub fn clear_credentials() {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(dir) = home() {
+            let _ = fs::remove_file(dir.join("credentials.json"));
+        }
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
     if let Some(entry) = entry() {
         let _ = entry.delete_credential();
     }

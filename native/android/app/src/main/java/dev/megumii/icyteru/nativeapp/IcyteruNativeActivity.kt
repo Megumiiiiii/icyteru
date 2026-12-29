@@ -1,0 +1,247 @@
+package dev.megumii.icyteru.nativeapp
+
+import android.Manifest
+import android.app.Activity
+import android.app.NativeActivity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.io.File
+
+/**
+ * Thin NativeActivity wrapper for the Slint/Rust `icyteru_native` library.
+ * Handles only Android-OS bridges that pure NativeActivity cannot do alone:
+ * ForegroundService lifecycle, notifications, SAF file picker, clipboard, URL intents,
+ * and system-bar / IME window insets.
+ */
+class IcyteruNativeActivity : NativeActivity() {
+    companion object {
+        const val MESSAGES_CHANNEL_ID = "icyteru-messages"
+        const val EXTRA_SESSION = "session"
+        const val EXTRA_PROFILE = "profile"
+        private const val REQ_POST_NOTIFICATIONS = 1001
+        private const val REQ_PICK_FILES = 1002
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        createMessageChannel()
+        requestNotificationPermissionIfNeeded()
+        window.decorView.post { pushSystemBarInsets() }
+        handleOpenIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleOpenIntent(intent)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        safeForegroundChanged(true)
+        if (!IcyteruConnectionService.isRunning) {
+            startConnectionService()
+        }
+        window.decorView.post { pushSystemBarInsets() }
+    }
+
+    override fun onPause() {
+        safeForegroundChanged(false)
+        super.onPause()
+    }
+
+    private fun startConnectionService() {
+        val intent = Intent(this, IcyteruConnectionService::class.java)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (_: Throwable) {
+            // Android 12+ may restrict starting FGS from certain background launches.
+        }
+    }
+
+    private fun createMessageChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(MESSAGES_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            MESSAGES_CHANNEL_ID,
+            "Messages",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Notifications for new Hermes replies"
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun pushSystemBarInsets() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val insets = windowManager.currentWindowMetrics.windowInsets
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            val topDp = bars.top / density
+            val bottomDp = bars.bottom / density
+            safeInsetsChanged(topDp, bottomDp)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleOpenIntent(intent: Intent) {
+        val session = intent.getStringExtra(EXTRA_SESSION) ?: return
+        val profile = intent.getStringExtra(EXTRA_PROFILE) ?: ""
+        if (session.isNotEmpty()) {
+            safeNotificationOpen(session, profile)
+        }
+    }
+
+    // ---- Methods invoked from Rust via JNI ----
+
+    fun showNotification(title: String, body: String, session: String, profile: String, tag: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val open = Intent(this, IcyteruNativeActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_SESSION, session)
+            putExtra(EXTRA_PROFILE, profile)
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            tag.hashCode(),
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, MESSAGES_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_icyteru)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        manager.notify(tag, 0, notification)
+    }
+
+    fun openUrl(url: String) {
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun copyText(text: String) {
+        runOnUiThread {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runOnUiThread
+            clipboard.setPrimaryClip(ClipData.newPlainText("Icyteru Native", text))
+        }
+    }
+
+    fun pasteText(): String? {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val item = clipboard.primaryClip?.getItemAt(0) ?: return null
+        return item.coerceToText(this)?.toString()
+    }
+
+    fun pickFiles() {
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_FILES)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_FILES || resultCode != Activity.RESULT_OK || data == null) return
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                uris.add(clip.getItemAt(i).uri)
+            }
+        } ?: data.data?.let { uris.add(it) }
+
+        if (uris.isEmpty()) return
+        val outDir = File(cacheDir, "picked").apply { mkdirs() }
+        val paths = uris.mapNotNull { uri -> copyUriToCache(uri, outDir) }.toTypedArray()
+        if (paths.isNotEmpty()) {
+            safeFilesPicked(paths)
+        }
+    }
+
+    private fun copyUriToCache(uri: Uri, outDir: File): String? {
+        val name = queryDisplayName(uri) ?: "file-${System.currentTimeMillis()}"
+        val safeName = name.replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        val dest = File(outDir, safeName)
+        return try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+            dest.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx)
+            }
+        }
+        return null
+    }
+
+    // ---- Native JNI callbacks into Rust ----
+
+    private external fun nativeOnForegroundChanged(foreground: Boolean)
+    private external fun nativeOnInsetsChanged(topDp: Float, bottomDp: Float)
+    private external fun nativeOnNotificationOpen(session: String, profile: String)
+    private external fun nativeOnFilesPicked(paths: Array<String>)
+
+    private fun safeForegroundChanged(foreground: Boolean) {
+        try { nativeOnForegroundChanged(foreground) } catch (_: UnsatisfiedLinkError) {}
+    }
+
+    private fun safeInsetsChanged(topDp: Float, bottomDp: Float) {
+        try { nativeOnInsetsChanged(topDp, bottomDp) } catch (_: UnsatisfiedLinkError) {}
+    }
+
+    private fun safeNotificationOpen(session: String, profile: String) {
+        try { nativeOnNotificationOpen(session, profile) } catch (_: UnsatisfiedLinkError) {}
+    }
+
+    private fun safeFilesPicked(paths: Array<String>) {
+        try { nativeOnFilesPicked(paths) } catch (_: UnsatisfiedLinkError) {}
+    }
+}

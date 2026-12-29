@@ -95,7 +95,7 @@ mod system {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 mod system {
     use std::os::unix::net::UnixStream;
 
@@ -128,6 +128,21 @@ mod system {
     }
 }
 
+#[cfg(target_os = "android")]
+mod system {
+    use super::*;
+
+    pub struct Listener;
+
+    pub fn claim() -> io::Result<Listener> {
+        Ok(Listener)
+    }
+
+    pub fn connect() -> io::Result<io::Sink> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
 pub use system::Listener;
 
 /// `None` when another instance took the request, so this one can leave. Needs
@@ -144,6 +159,7 @@ pub fn claim(request: &Request) -> Option<Option<Listener>> {
 }
 
 /// Passes on what later starts ask for.
+#[cfg(not(target_os = "android"))]
 pub async fn listen(mut listener: Listener, asked: impl Fn(Request)) {
     use tokio::io::AsyncReadExt;
     loop {
@@ -160,6 +176,11 @@ pub async fn listen(mut listener: Listener, asked: impl Fn(Request)) {
             asked(request);
         }
     }
+}
+
+#[cfg(target_os = "android")]
+pub async fn listen(_listener: Listener, _asked: impl Fn(Request)) {
+    std::future::pending::<()>().await;
 }
 
 #[cfg(test)]

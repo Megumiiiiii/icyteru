@@ -246,8 +246,14 @@ pub fn helped() -> bool {
     true
 }
 
-/// Have a second process draw it.
+/// Have a second process draw it (or render in-process on Android).
 fn draw(order: &Order) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        return lay_out(order);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let failed = |error: std::io::Error| error.to_string();
     let mut process = Process::new(std::env::current_exe().map_err(failed)?);
     process.arg(DRAW).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -283,6 +289,7 @@ fn draw(order: &Order) -> Result<String, String> {
     let answer: Option<Result<String, String>> =
         answer.join().ok().filter(|_| ended).and_then(|answer| serde_json::from_str(&answer).ok());
     answer.unwrap_or_else(|| Err("It could not be drawn.".into()))
+    }
 }
 
 /// Its names and numbers, without touching what is on show.
@@ -594,7 +601,10 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     window.on_side_browse(move || {
         let source = shared.borrow().side.current().map(|(_, source)| source.clone());
         if let Some(Err(error)) = source.map(|source| match is_address(&source) {
+            #[cfg(not(target_os = "android"))]
             true => open::that_detached(&*source).map_err(|error| error.to_string()),
+            #[cfg(target_os = "android")]
+            true => crate::android::open_url(&source),
             false => crate::app::open_artifact(&source),
         }) {
             weak.unwrap().set_notice(format!("Could not open the page: {error}").into());
