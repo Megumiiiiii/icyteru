@@ -346,7 +346,9 @@ mod tests {
         let of = |key: Key, shift| key_sound(&key, shift, false).map(|(clip, ..)| clip.len());
         assert_eq!(of(Key::Named(NamedKey::Backspace), false), Some(clip!("key-delete").len()));
         assert_eq!(of(Key::Named(NamedKey::Enter), false), Some(clip!("key-confirm").len()));
-        assert!(KEYS.iter().any(|clip| Some(clip.len()) == of(Key::Named(NamedKey::Enter), true)));
+        // Drawn once: each call picks another one.
+        let pressed = of(Key::Named(NamedKey::Enter), true);
+        assert!(KEYS.iter().any(|clip| Some(clip.len()) == pressed));
         assert_eq!(of(Key::Named(NamedKey::ArrowLeft), false), None);
         assert_ne!(key().as_ptr(), key().as_ptr());
     }
