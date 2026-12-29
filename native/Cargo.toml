@@ -26,7 +26,7 @@ i-slint-core = "=1.19.1"
 # Runs what a reply wrote in Slint, in a process of its own (src/live.rs).
 slint-interpreter = { version = "=1.19.1", default-features = false, features = ["compat-1-18"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "charset", "http2", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "gzip", "charset", "http2", "system-proxy"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "url"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }

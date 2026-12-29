@@ -16,11 +16,11 @@ use crate::{
     client::{self, Command, Phase, Prompt, PromptKind, View},
     comment,
     composer::{self, Composer},
-    connection, context, find,
+    connection, context, diary, find,
     gateway::Credentials,
     groups, hands, identity, inbox, insights, inspector,
     instance::{self, Request},
-    media, pet, platform, registry, report,
+    media, newagent, pet, platform, registry, report,
     rows::{self, CHAT_LINK, Look, Rows, Source, spent, sync},
     select::Selection,
     sessions,
@@ -46,6 +46,7 @@ pub struct State {
     /// The same as in the settings, to hand on cheaply.
     pub reactions: Rc<HashMap<String, String>>,
     pub finder: find::Finder,
+    pub diary: diary::Diary,
     /// Selected inside one text of the panel, as last asked.
     pub marked: Option<String>,
     /// The comment that is being written.
@@ -135,6 +136,7 @@ pub fn run() -> Result<(), String> {
         tuner: tune::Tuner::default(),
         reactions,
         finder: find::Finder::default(),
+        diary: diary::Diary::default(),
         marked: None,
         comment: comment::Comment::default(),
         boxes: comment::Boxes::default(),
@@ -486,6 +488,8 @@ fn wire(
     browse::wire(window, state, commands);
     tune::wire(window, state);
     insights::wire(window, state);
+    diary::wire(window, state);
+    newagent::wire(window, state);
     comment::wire(window, state, selection);
     find::wire(window, state, selection);
     alerts::wire(window, state);

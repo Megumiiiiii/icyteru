@@ -204,7 +204,7 @@ async def detail(request):
 SERVED = set("""
 approval.respond clarify.respond client.capabilities command.dispatch config.get config.set connection.respond
 connectors.operation.status gateway.ping inbox.list inbox.read model.options onboarding.skip process.list
-profiles.configure profiles.get_asset profiles.set_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
+profiles.create profiles.configure profiles.get_asset profiles.set_asset profiles.list projects.create projects.list prompt.cancel prompt.receipt
 prompt.replace_queued prompt.resume_queue prompt.steer_queued prompt.submit runtime.describe session.create
 session.detach session.interrupt session.list session.mutate session.resume session.redirect session.steer slash.exec
 pet.disable pet.gallery pet.info pet.info.meta pet.remove pet.scale pet.select pet.thumb
@@ -541,6 +541,7 @@ async def mkdir(request):
     return web.json_response({"ok": True, "path": path})
 
 
+AGENTS = []
 PLACES = {"short": "/home/u/repo-lepas"}
 
 
@@ -832,7 +833,15 @@ async def socket(request):
             continue
         result = {}
         if method == "profiles.list":
-            result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}]}
+            result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}] + AGENTS}
+        elif method == "profiles.create":
+            assert set(params) == {"name", "description", "clone_from", "soul", "no_skills", "share_auth"}, params
+            assert params["soul"].startswith("# "), params
+            AGENTS.append({"name": params["name"]})
+            result = {"ok": True, "warnings": ["No key for the model yet."] if params["clone_from"] is None else []}
+        elif method == "profiles.configure" and any(a["name"] == params["name"] for a in AGENTS):
+            look = params["ui_meta"]["hermes-bots"]
+            next(a for a in AGENTS if a["name"] == params["name"]).update(display_name=look["title"], ui_meta={"hermes-bots": look})
         elif method == "profiles.configure":
             assert set(params["ui_meta"]) == {"hermes-bots"}
             if "title" in params["ui_meta"]["hermes-bots"]:
@@ -1111,14 +1120,39 @@ DIFF = """diff --git a/main.py b/main.py
 
 async def folder(request):
     path = request.query["path"]
+    if path == DIARY:
+        if DIARY not in FOLDERS:
+            return web.json_response({"entries": [], "error": "ENOENT"})
+        return web.json_response({"entries": [{"name": p.split("/")[-1], "path": p, "isDirectory": False} for p in NOTES]})
     if path not in HOST:
         return web.json_response({"entries": [], "error": "ENOENT"})
     return web.json_response({"entries": [
         {"name": n.rstrip("/"), "path": f"{path}/{n.rstrip('/')}", "isDirectory": n.endswith("/")} for n in HOST[path]]})
 
 
+DIARY = "~/.hermes/icyteru-diary"
+NOTES = {}
+
+
+async def write_text(request):
+    body = await request.json()
+    assert set(body) == {"path", "content"} and body["path"].startswith(DIARY + "/"), body
+    # Hermes makes no folder for it.
+    assert DIARY in FOLDERS, FOLDERS
+    if "tolak" in body["content"]:
+        return web.json_response({"detail": "Disk full"}, status=500)
+    NOTES[body["path"]] = body["content"]
+    return web.json_response({"ok": True})
+
+
+async def page(request):
+    return web.Response(text="<html><head><title>Slint &amp; Rust</title></head></html>", content_type="text/html")
+
+
 async def file_text(request):
     path = request.query["path"]
+    if path in NOTES:
+        return web.json_response({"binary": False, "path": path, "text": NOTES[path], "truncated": False})
     text = MAIN if path.endswith("main.py") else "# Catatan\n\nIsi **dokumen**.\n" if path.endswith(".md") else "isi\n"
     if path.endswith("panjang.py"):
         text = "".join(f"    nilai_{n} = {n}  # {'kata ' * (n % 40)}\n" if n % 1100 else f"    Sasaran = {n}\n" for n in range(1, 3001))
@@ -1204,6 +1238,8 @@ app.router.add_get("/api/model/auxiliary", auxiliary)
 app.router.add_post("/api/model/set", model_set)
 app.router.add_get("/api/fs/list", folder)
 app.router.add_get("/api/fs/read-text", file_text)
+app.router.add_post("/api/fs/write-text", write_text)
+app.router.add_get("/page", page)
 app.router.add_get("/api/fs/git-root", git_root)
 app.router.add_get("/api/fs/default-cwd", lambda _: asyncio.sleep(0, web.json_response({"cwd": "/home/u", "branch": ""})))
 app.router.add_get("/api/git/review/list", review)

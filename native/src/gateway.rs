@@ -153,6 +153,27 @@ pub async fn picture(url: &str) -> Result<Vec<u8>, String> {
     if bytes.len() > LIMIT { Err("That picture is too large.".into()) } else { Ok(bytes.to_vec()) }
 }
 
+/// The start of a web page, for its title. Never carries anything of the gateway's.
+pub async fn page(url: &str) -> Result<String, String> {
+    use futures_util::StreamExt;
+    const LIMIT: usize = 400_000;
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (compatible; IcyteruNative)")
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(network_error)?;
+    let response = client.get(url).send().await.map_err(network_error)?;
+    let response = response.error_for_status().map_err(network_error)?;
+    let (mut stream, mut bytes) = (response.bytes_stream(), Vec::new());
+    while let Some(part) = stream.next().await {
+        bytes.extend_from_slice(&part.map_err(network_error)?);
+        if bytes.len() > LIMIT {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The query stays out: it can hold names and paths.
 fn note_answer(method: &Method, path: &str, status: StatusCode, detail: &str) {
     let route = path.split('?').next().unwrap_or("");

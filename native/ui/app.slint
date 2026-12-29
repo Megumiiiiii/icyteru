@@ -112,6 +112,10 @@ export struct ModelRow { index: int, label: string, provider: string, current: b
 
 // A model that does something: which, and for what.
 export struct TuneRow { title: string, model: string, provider: string }
+// A heading, or a note; `sign` names the site of its link.
+export struct DiaryItem { header: bool, id: string, title: string, note: string, time: string, sign: string }
+// An agent a new one can start from; no id for none.
+export struct AgentSource { id: string, label: string }
 export struct InsightStat { label: string, value: string, hint: string }
 // 0 a heading, 1 a bar, 2 a record.
 export struct InsightLine { kind: int, label: string, value: string, share: float }
@@ -2396,6 +2400,53 @@ component WikiTopicRow inherits Rectangle {
     }
 }
 
+component DiaryRow inherits Rectangle {
+    in property <DiaryItem> item;
+    in property <bool> current;
+    callback clicked;
+    height: item.header ? 34px : 62px;
+    if root.item.header: Text { x: 22px; y: 12px; text: root.item.title; color: Theme.accent; font-size: 12px; font-weight: 600; }
+    if !root.item.header: Rectangle {
+        x: 12px;
+        y: 1px;
+        width: parent.width - 20px;
+        height: parent.height - 2px;
+        border-radius: 12px;
+        background: root.current ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.line : transparent;
+        accessible-role: button;
+        accessible-label: root.item.title;
+        accessible-action-default => { touch.clicked(); }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 11px;
+            spacing: 11px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 10px;
+                    background: root.item.sign == "" ? Theme.line : Theme.accent.with-alpha(0.18);
+                    if root.item.sign != "": Text { text: root.item.sign; color: Theme.accent; font-size: root.item.sign == "WWW" ? 9.5px : 12px; font-weight: 700; }
+                    if root.item.sign == "": Drawn { width: 16px; height: 16px; stroke: Theme.muted; commands: "M6 3.5 H15 L19 7.5 V20.5 H6 Z M9 11 H16 M9 15 H14"; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.item.title; color: Theme.ink; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                    Text { text: root.item.time; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                }
+                if root.item.note != "": Text { min-width: 0px; text: root.item.note; color: Theme.muted; font-size: 12px; overflow: elide; }
+            }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
 component WikiEntry inherits Rectangle {
     in property <WikiLine> line;
     callback clicked;
@@ -2493,6 +2544,7 @@ component SeatRow inherits Rectangle {
 component Area inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
+    callback edited;
     height: 92px;
     border-radius: 10px;
     border-width: 1px;
@@ -2516,6 +2568,7 @@ component Area inherits Rectangle {
             font-size: 13.5px;
             selection-background-color: Theme.accent;
             selection-foreground-color: Theme.accent-ink;
+            edited => { root.edited(); }
             accessible-label: root.placeholder;
             cursor-position-changed(at) => {
                 if at.y + view.content-y < 0px { view.content-y = -at.y; }
@@ -2955,6 +3008,51 @@ export component AppWindow inherits Window {
     callback open-info;
     callback wiki-changed;
     callback wiki-visible(bool);
+    // Notes and links of the user, see src/diary.rs.
+    in property <[DiaryItem]> diary-items;
+    in property <[string]> diary-tags;
+    in property <string> diary-note;
+    in-out property <string> diary-search;
+    // "" all, "notes", "links" or "#tag".
+    in-out property <string> diary-filter;
+    in-out property <string> diary-open;
+    in-out property <string> diary-title;
+    in-out property <string> diary-body;
+    in-out property <bool> diary-editing;
+    // The button to delete was clicked once.
+    in-out property <bool> diary-sure;
+    in property <bool> diary-pinned;
+    in-out property <bool> diary-failed;
+    in property <string> diary-when;
+    in property <string> diary-link;
+    in property <string> diary-status;
+    in property <[Row]> diary-lines;
+    callback diary-visible(bool);
+    callback diary-changed;
+    callback diary-pick(string);
+    callback diary-add(string) -> bool;
+    callback diary-edited;
+    callback diary-edit(bool);
+    callback diary-pin;
+    callback diary-remove;
+    callback diary-discuss;
+    private property <bool> diary-shown: root.page == "diary" && root.signed-in;
+    changed diary-shown => { root.diary-visible(self.diary-shown); }
+    // A new agent, see src/newagent.rs.
+    in-out property <bool> make-shown;
+    in-out property <string> make-name;
+    in-out property <string> make-about;
+    in-out property <string> make-soul;
+    in-out property <string> make-from;
+    in-out property <bool> make-skills;
+    in-out property <bool> make-share;
+    in property <string> make-id;
+    in property <string> make-note;
+    in-out property <bool> make-busy;
+    in property <[AgentSource]> make-sources;
+    callback make-open;
+    callback make-edited;
+    callback make-go;
     private property <bool> wiki-open: root.page == "wiki" && root.signed-in;
     changed wiki-open => { root.wiki-visible(self.wiki-open); }
     in property <[InboxItem]> inbox;
@@ -3522,6 +3620,12 @@ export component AppWindow inherits Window {
                             root.wiki-picked = "";
                             root.page = root.page == "wiki" ? "" : "wiki";
                         }
+                    }
+                    HeadButton {
+                        label: "Diary";
+                        current: root.page == "diary";
+                        commands: "M6.5 3.5 H18 A1.5 1.5 0 0 1 19.5 5 V19 A1.5 1.5 0 0 1 18 20.5 H6.5 Z M6.5 3.5 V20.5 M4.5 7.5 H8 M4.5 12 H8 M4.5 16.5 H8 M11 8 H16 M11 11.5 H16";
+                        clicked => { root.page = root.page == "diary" ? "" : "diary"; }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if root.update-version != "": Chip {
@@ -5587,6 +5691,147 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.diary-shown: Rectangle {
+        x: root.sidebar-width;
+        width: root.width - root.sidebar-width;
+        background: Theme.panel;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    if root.diary-editing { root.diary-edit(false); self.focus(); } else { root.page = ""; }
+                    return accept;
+                }
+                return reject;
+            }
+            VerticalLayout {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 24px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Text { text: "Diary"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; min-width: 0px; text: root.diary-status; color: root.diary-failed ? Theme.danger : Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                    if root.diary-failed && root.diary-open != "": Chip { text: "Try again"; height: 28px; clicked => { root.diary-edited(); } }
+                    Chip { text: "New note"; height: 28px; primary: true; clicked => { root.diary-add(""); } }
+                    Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: clamp((root.width - root.sidebar-width) * 0.4, 200px, 350px);
+                        padding-top: 14px;
+                        spacing: 9px;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 12px;
+                            quick := Field {
+                                horizontal-stretch: 1;
+                                min-width: 60px;
+                                height: 36px;
+                                placeholder: "Paste a link or write a note, then Enter";
+                                accepted => { if self.text != "" && root.diary-add(self.text) { self.text = ""; } }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 12px;
+                            Field {
+                                horizontal-stretch: 1;
+                                min-width: 60px;
+                                placeholder: "Search";
+                                text <=> root.diary-search;
+                                edited => { diary-list.content-y = 0; root.diary-changed(); }
+                            }
+                        }
+                        diary-chips := Flickable {
+                            height: 28px;
+                            content-width: max(self.width, diary-filters.preferred-width);
+                            content-height: self.height;
+                            diary-filters := HorizontalLayout {
+                                x: 0px;
+                                padding-left: 20px;
+                                padding-right: 12px;
+                                spacing: 4px;
+                                alignment: start;
+                                for name in ["", "notes", "links"]: Chip { text: name == "" ? "All" : name == "notes" ? "Notes" : "Links"; height: 28px; quiet: true; primary: root.diary-filter == name; clicked => { root.diary-filter = name; diary-list.content-y = 0; root.diary-changed(); } }
+                                for tag in root.diary-tags: Chip { text: tag; height: 28px; quiet: true; primary: root.diary-filter == tag; clicked => { root.diary-filter = root.diary-filter == tag ? "" : tag; diary-list.content-y = 0; root.diary-changed(); } }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            diary-list := ListView {
+                                width: 100%;
+                                height: 100%;
+                                for item in root.diary-items: DiaryRow { item: item; current: item.id != "" && item.id == root.diary-open; clicked => { root.diary-pick(item.id); } }
+                            }
+                            if root.diary-note != "": Text { x: 22px; y: 14px; width: parent.width - 40px; text: root.diary-note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        }
+                    }
+                    Rectangle { width: 1px; background: Theme.line; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        if root.diary-open == "": VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            padding: 28px;
+                            Text { text: "Keep what you want to find again"; color: Theme.ink; font-size: 15px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; }
+                            Text { text: "Links get their name by themselves. Write #words to sort your notes."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                        if root.diary-open != "": VerticalLayout {
+                            HorizontalLayout {
+                                padding: 14px;
+                                padding-left: 22px;
+                                padding-right: 16px;
+                                spacing: 4px;
+                                Text { horizontal-stretch: 1; min-width: 0px; text: root.diary-when; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                if root.diary-link != "" && !root.diary-editing: Chip { text: "Open link"; height: 28px; primary: true; clicked => { root.open-link(root.diary-link); } }
+                                Chip { text: root.diary-editing ? "Done" : "Edit"; height: 28px; primary: root.diary-editing; clicked => { root.diary-edit(!root.diary-editing); } }
+                                GlyphButton { height: 28px; label: root.diary-pinned ? "Unpin" : "Pin to the top"; active: root.diary-pinned; commands: Sign.pin; clicked => { root.diary-pin(); } }
+                                GlyphButton { height: 28px; label: "Talk about this with " + root.assistant; commands: "M5 5 H19 A2 2 0 0 1 21 7 V15 A2 2 0 0 1 19 17 H11 L6 21 V17 H5 A2 2 0 0 1 3 15 V7 A2 2 0 0 1 5 5 Z"; clicked => { root.diary-discuss(); } }
+                                if !root.diary-sure: GlyphButton { height: 28px; label: "Delete"; commands: "M5 7 H19 M9.5 7 V4.5 H14.5 V7 M7 7 L8 20 H16 L17 7 M10.5 10.5 V16.5 M13.5 10.5 V16.5"; clicked => { root.diary-sure = true; } }
+                                if root.diary-sure: Chip { text: "Really delete?"; height: 28px; danger: true; clicked => { root.diary-remove(); } }
+                            }
+                            if root.diary-editing: VerticalLayout {
+                                vertical-stretch: 1;
+                                padding-left: 22px;
+                                padding-right: 22px;
+                                padding-bottom: 20px;
+                                spacing: 10px;
+                                Field { height: 38px; placeholder: "Title"; text <=> root.diary-title; escape-clears: false; init => { if root.diary-title == "" { self.focus(); } } edited => { root.diary-edited(); } }
+                                Area { vertical-stretch: 1; height: max(92px, root.height - 180px); placeholder: "Write here. Markdown, links and #words work."; text <=> root.diary-body; edited => { root.diary-edited(); } }
+                            }
+                            if !root.diary-editing: HorizontalLayout {
+                                property <length> inset: max(20px, (self.width - 820px) / 2);
+                                padding-left: self.inset;
+                                padding-right: self.inset;
+                                padding-top: 6px;
+                                padding-bottom: 10px;
+                                Text { min-width: 0px; text: root.diary-title == "" ? "Untitled" : root.diary-title; color: Theme.ink; font-size: 22px; font-weight: 700; wrap: word-wrap; }
+                            }
+                            if !root.diary-editing: diary-page := ListView {
+                                property <string> id: root.diary-open;
+                                changed id => { self.content-y = 0; }
+                                vertical-stretch: 1;
+                                for line in root.diary-lines: MessageRow {
+                                    // No part of the chat's selection.
+                                    index: -1;
+                                    entry: line;
+                                    copy(text) => { root.copy(text); }
+                                    open-link(link) => { root.open-link(link); }
+                                    open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                                    load-media(path) => { root.load-media(path); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if root.groups-open: Rectangle {
         property <bool> confirm;
         property <bool> form: root.group-new || root.group-manage;
@@ -6052,6 +6297,7 @@ export component AppWindow inherits Window {
                 spacing: 12px;
                 Text { text: "Agents"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
                 Text { horizontal-stretch: 1; text: root.agent-count-shown + (root.agent-count-shown == 1 ? " agent" : " agents"); color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                Chip { text: "New agent"; height: 28px; primary: true; enabled: root.online; clicked => { root.make-open(); } }
                 Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
             }
             Rectangle { height: 1px; background: Theme.line; }
@@ -6090,6 +6336,70 @@ export component AppWindow inherits Window {
                         edit(name) => { root.identity-open(name); }
                         tune(name) => { root.tune-open(name); }
                         insights(name) => { root.insight-name = name; root.insight-load(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.make-shown && root.page == "bots" && root.signed-in: Rectangle {
+        background: #00000080;
+        TouchArea { }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape && !root.make-busy { root.make-shown = false; return accept; }
+                return reject;
+            }
+            Rectangle {
+                property <bool> more;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(440px, parent.width - 32px);
+                height: min(make-column.preferred-height, parent.height - 32px);
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.solid;
+                clip: true;
+                TouchArea { }
+                make-box := Flickable {
+                    content-width: self.width;
+                    content-height: make-column.preferred-height;
+                    make-column := VerticalLayout {
+                        width: min(440px, root.width - 32px);
+                        padding: 20px;
+                        spacing: 10px;
+                        Text { text: "New agent"; color: Theme.ink; font-size: 15px; font-weight: 600; }
+                        Text { text: "It has its own memory, skills, settings and chats."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        Field { init => { self.focus(); } placeholder: "Name"; text <=> root.make-name; wrong: root.make-note != ""; escape-clears: false; edited => { root.make-edited(); } accepted => { root.make-go(); } }
+                        if root.make-note != "" || root.make-id != "": Text { text: root.make-note != "" ? root.make-note : "Its id will be \"" + root.make-id + "\". That cannot be changed later."; color: root.make-note != "" ? Theme.danger : Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        Field { placeholder: "What it is for (optional)"; text <=> root.make-about; escape-clears: false; accepted => { root.make-go(); } }
+                        Text { text: "Start from"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                        Rectangle {
+                            height: min(142px, 36px * root.make-sources.length + 8px);
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            clip: true;
+                            ListView {
+                                x: 4px;
+                                y: 4px;
+                                width: parent.width - 8px;
+                                height: parent.height - 8px;
+                                for source in root.make-sources: MenuRow { text: source.label; current: root.make-from == source.id; clicked => { root.make-from = source.id; } }
+                            }
+                        }
+                        Text { text: root.make-from == "" ? "It starts with the skills that come with Hermes." : "Copies the settings, model and skills. Memory, chats and bot accounts stay behind."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout { alignment: start; Chip { text: more ? "Fewer options" : "More options"; height: 28px; quiet: true; clicked => { more = !more; } } }
+                        if more: Toggle { text: "With skills"; checked <=> root.make-skills; }
+                        if more: Toggle { text: "Share the logins of the default agent"; checked <=> root.make-share; }
+                        if more: Area { placeholder: "Character, SOUL.md (optional). Left empty, it is written from the name and purpose."; text <=> root.make-soul; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Chip { text: "Cancel"; quiet: true; enabled: !root.make-busy; clicked => { root.make-shown = false; } }
+                            Chip { text: root.make-busy ? "Creating…" : "Create"; primary: true; enabled: root.online && !root.make-busy && root.make-id != "" && root.make-note == ""; clicked => { root.make-go(); } }
+                        }
                     }
                 }
             }

@@ -1036,3 +1036,38 @@ async fn a_file_the_agent_shows_is_noted() {
     app.send(Command::Send("buka /home/u/a.md".into()));
     app.until("shown again", |v| v.shown.as_ref().is_some_and(|shown| shown.number == 2)).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_are_kept_and_an_agent_is_made() {
+    use icyteru_native::diary::{self, Work};
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let work = |app: &Harness, work: Work| {
+        let tx = tx.clone();
+        app.send(Command::Diary(work, Box::new(move |notes| drop(tx.send(notes)))));
+    };
+    // There is no folder yet.
+    work(&app, Work::Load);
+    assert_eq!(rx.recv().await.unwrap(), Ok(vec![]));
+    let (one, two) = (diary::note("Satu\nisi"), diary::note("Dua"));
+    // At once, and still neither is lost.
+    work(&app, Work::Put(one.clone()));
+    work(&app, Work::Put(two.clone()));
+    rx.recv().await.unwrap().unwrap();
+    assert_eq!(rx.recv().await.unwrap().unwrap().len(), 2);
+    // What fails leaves the file as it was.
+    work(&app, Work::Put(diary::Note { body: "tolak".into(), ..one.clone() }));
+    assert!(rx.recv().await.unwrap().unwrap_err().contains("Disk full"));
+    work(&app, Work::Drop(two));
+    assert_eq!(rx.recv().await.unwrap(), Ok(vec![one]));
+
+    let params = serde_json::json!({ "name": "rin-kecil", "description": "", "clone_from": null,
+        "soul": "# Rin Kecil", "no_skills": false, "share_auth": true });
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let done = Box::new(move |made| drop(tx.send(made)));
+    app.send(Command::MakeAgent { params, title: "Rin Kecil".into(), done });
+    assert_eq!(rx.await.unwrap(), Ok(vec!["No key for the model yet.".to_string()]));
+    app.until("listed", |v| v.profiles.iter().any(|p| p.name == "rin-kecil" && p.label == "Rin Kecil")).await;
+}

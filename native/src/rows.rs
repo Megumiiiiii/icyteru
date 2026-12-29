@@ -198,6 +198,11 @@ pub fn document(source: &str) -> Vec<Row> {
     markdown::parse(source).into_iter().map(block_row).collect()
 }
 
+/// Cards for the links in a text.
+pub fn linked(source: &str) -> impl Iterator<Item = Row> {
+    markdown::links(source).into_iter().map(|link| link_row(&link))
+}
+
 /// Plain words set apart from the text below them.
 pub fn quoted(words: &str) -> Option<Row> {
     let styled = StyledText::from_plain_text(words);

@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     agents::{self, Child, LiveAgent, Task},
     connection::Card,
+    diary,
     gateway::{self, Conn, Credentials, LOST, SocketEvent},
     groups::{self, Group, Groups, Room},
     media::{SITE_ICONS, VIDEO_THUMBS},
@@ -481,7 +482,20 @@ pub enum Change {
 /// Receives the answers to a list of writes, off the UI thread.
 pub type Written = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
 
+/// Receives the notes of the diary, off the UI thread.
+pub type Noted = Box<dyn FnOnce(Result<Vec<diary::Note>, String>) + Send>;
+/// Receives what a new agent still lacks.
+pub type Made = Box<dyn FnOnce(Result<Vec<String>, String>) + Send>;
+
 pub enum Command {
+    Diary(diary::Work, Noted),
+    /// What a web page calls itself.
+    PageTitle(String, Box<dyn FnOnce(String) + Send>),
+    MakeAgent {
+        params: Value,
+        title: String,
+        done: Made,
+    },
     /// One after the other, up to the first that fails or asks something.
     Write(Vec<Change>, Written),
     Fetch(String, Fetched),
@@ -645,6 +659,7 @@ enum Input {
     /// A pin or a name was stored, or not.
     SessionSaved(Result<(), String>),
     /// The profiles as they were, in case the change was refused.
+    Profiles(Vec<Profile>),
     ProfileSaved(Arc<Vec<Profile>>, Result<(), String>),
     /// `None` from a gateway without an Inbox.
     Inbox(String, Option<Vec<Delivery>>),
@@ -1534,6 +1549,37 @@ impl Client {
                 let profile = self.live.as_ref().map(|l| l.profile.clone()).unwrap_or_default();
                 tokio::spawn(async move {
                     done(latest_history(conn, id, profile).await.map(|history| history.rows));
+                });
+                return;
+            }
+            Command::Diary(work, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                tokio::spawn(async move { done(diary::run(&conn, work).await) });
+                return;
+            }
+            Command::PageTitle(link, done) => {
+                tokio::spawn(async move { done(diary::page_title(&link).await) });
+                return;
+            }
+            Command::MakeAgent { params, title, done } => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    // Copying a large agent takes its time.
+                    let made =
+                        conn.rpc_within("profiles.create", params.clone(), Duration::from_secs(300)).await;
+                    let made = match made {
+                        Ok(made) => made,
+                        Err(error) => return done(Err(error)),
+                    };
+                    let look = json!({ "title": title, "created": (now() * 1000.0) as i64 });
+                    let look = json!({ "name": params["name"], "ui_meta": { "hermes-bots": look } });
+                    // Without it only the id is shown.
+                    let _ = conn.rpc("profiles.configure", look).await;
+                    if let Ok(list) = conn.rpc("profiles.list", json!({ "include_sessions": true })).await {
+                        let _ = tx.send(Input::Profiles(profiles_from(&list)));
+                    }
+                    done(Ok(strings(&made["warnings"])));
                 });
                 return;
             }
@@ -3407,6 +3453,11 @@ impl Client {
                     self.add_steer(entry.text.as_str().into(), false);
                     self.steers.last_mut().unwrap().accepted = true;
                     self.watch_steers();
+                }
+            }
+            Input::Profiles(profiles) => {
+                if !profiles.is_empty() {
+                    self.view.profiles = Arc::new(profiles);
                 }
             }
             Input::ProfileSaved(before, result) => {
