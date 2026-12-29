@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::{Shared, State},
     client::{Command, View, encode},
-    code, media,
+    code, find, media,
     ui::{AppWindow, SideLine},
 };
 
@@ -163,16 +163,22 @@ fn say(window: &AppWindow, state: &mut State, note: impl Into<slint::SharedStrin
     state.browser.lines.set_vec(vec![]);
     window.set_browse_summary("".into());
     window.set_browse_note(note.into());
+    find::again(window, state);
 }
 
 fn put(window: &AppWindow, state: &mut State, lines: Vec<SideLine>, summary: String) {
     state.browser.lines.set_vec(lines);
     window.set_browse_note("".into());
     window.set_browse_summary(summary.into());
+    find::again(window, state);
 }
 
 pub fn is_text(line: &SideLine) -> bool {
     matches!(line.kind, PLAIN | ADDED | REMOVED)
+}
+
+pub fn is_entry(line: &SideLine) -> bool {
+    matches!(line.kind, FOLDER | FILE | CHANGED)
 }
 
 pub fn is_removed(line: &SideLine) -> bool {
@@ -186,6 +192,11 @@ pub fn open_name(state: &State, change: bool) -> String {
         true => format!("the change of {}", join(&browser.root, &browser.open)),
         false => browser.open.clone(),
     }
+}
+
+/// Nothing was found in a new line.
+fn blank() -> SideLine {
+    SideLine { from: -1, to: -1, ..Default::default() }
 }
 
 fn count(number: usize, one: &str) -> String {
@@ -290,7 +301,7 @@ fn entries(body: &Value) -> Vec<SideLine> {
             kind,
             text: row["name"].as_str()?.into(),
             path: row["path"].as_str()?.into(),
-            ..Default::default()
+            ..blank()
         })
     })
     .collect()
@@ -316,7 +327,7 @@ fn changes(body: &Value) -> Vec<SideLine> {
             .into(),
             added: row["added"].as_i64().unwrap_or(0) as i32,
             removed: row["removed"].as_i64().unwrap_or(0) as i32,
-            ..Default::default()
+            ..blank()
         })
     })
     .collect()
@@ -330,7 +341,7 @@ pub fn text_lines(text: &str, lang: &str) -> Vec<SideLine> {
         text: text.into(),
         styled,
         number: (index + 1).to_string().into(),
-        ..Default::default()
+        ..blank()
     };
     numbered.map(line).collect()
 }
@@ -376,7 +387,7 @@ fn diff_lines(diff: &str, lang: &str) -> Vec<SideLine> {
         styled,
         text: text.into(),
         number: number.into(),
-        ..Default::default()
+        ..blank()
     };
     rows.into_iter().zip(styled).map(line).collect()
 }

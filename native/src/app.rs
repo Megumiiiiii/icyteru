@@ -16,7 +16,7 @@ use crate::{
     client::{self, Command, Phase, Prompt, PromptKind, View},
     comment,
     composer::{self, Composer},
-    connection, context,
+    connection, context, find,
     gateway::Credentials,
     groups, hands, identity, inbox, inspector,
     instance::{self, Request},
@@ -43,6 +43,7 @@ pub struct State {
     pub side: artifact::Side,
     pub browser: browse::Browser,
     pub tuner: tune::Tuner,
+    pub finder: find::Finder,
     /// Selected inside one text of the panel, as last asked.
     pub marked: Option<String>,
     /// The comment that is being written.
@@ -109,6 +110,7 @@ pub fn run() -> Result<(), String> {
         side: artifact::Side::default(),
         browser: browse::Browser::default(),
         tuner: tune::Tuner::default(),
+        finder: find::Finder::default(),
         marked: None,
         comment: comment::Comment::default(),
         connection: Default::default(),
@@ -276,6 +278,7 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                     ElementState::Pressed if comment::holds(&window, pointer) => {}
                     ElementState::Pressed => {
                         window.set_mark_stage(0);
+                        find::rest(&window, &shared.borrow());
                         // Between them is the edge that is dragged.
                         let end = window.get_chat_end();
                         if pointer.x < end || pointer.x > end + 10.0 {
@@ -313,6 +316,10 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                     let Key::Character(letter) = &key.logical_key else { return EventResult::Propagate };
                     if letter.eq_ignore_ascii_case("l") {
                         window.invoke_ask(true);
+                    } else if letter.eq_ignore_ascii_case("f") {
+                        if find::open(&window, &shared, &selection) {
+                            return EventResult::PreventDefault;
+                        }
                     } else if letter.eq_ignore_ascii_case("c")
                         && let Some((_, text)) = selection.text()
                     {
@@ -451,6 +458,7 @@ fn wire(
     browse::wire(window, state, commands);
     tune::wire(window, state);
     comment::wire(window, state, selection);
+    find::wire(window, state, selection);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 

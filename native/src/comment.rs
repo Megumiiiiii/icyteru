@@ -115,6 +115,19 @@ pub fn offer(window: &AppWindow, state: &Shared, selection: &Selection, at: Logi
     });
 }
 
+/// Write about one line right away.
+pub fn begin(window: &AppWindow, state: &mut State, row: usize, below: f32) {
+    let Some(line) = lines(window, state).and_then(|lines| lines.row_data(row)) else { return };
+    let index = PANEL + row as i32;
+    let (about, quote) = (about(window, state, index, index), line.text.to_string());
+    window.set_mark_quote(quote.trim().into());
+    window.set_mark_about(about.as_str().into());
+    state.comment = Comment { about, quote, words: String::new() };
+    window.set_mark_x(window.get_chat_end() + 60.0);
+    window.set_mark_y(below);
+    window.set_mark_stage(2);
+}
+
 pub fn wire(window: &AppWindow, state: &Shared, selection: &Selection) {
     let weak = window.as_weak();
     window.on_mark_opened(move || {

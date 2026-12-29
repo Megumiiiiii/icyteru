@@ -1082,7 +1082,7 @@ async def log(_):
 
 HOST = {
     "/home/u": ["proyek/", "repo-lepas/", "catatan.txt"],
-    "/home/u/proyek": ["kirame/"],
+    "/home/u/proyek": ["kirame/", "panjang.py"],
     "/home/u/repo-lepas": ["src/", "foto.png", "README.md", "main.py"],
     "/home/u/repo-lepas/src": ["alat.rs"],
 }
@@ -1118,6 +1118,8 @@ async def folder(request):
 async def file_text(request):
     path = request.query["path"]
     text = MAIN if path.endswith("main.py") else "isi\n"
+    if path.endswith("panjang.py"):
+        text = "".join(f"    nilai_{n} = {n}  # {'kata ' * (n % 40)}\n" if n % 1100 else f"    Sasaran = {n}\n" for n in range(1, 3001))
     return web.json_response({"binary": False, "byteSize": len(text), "path": path, "text": text, "truncated": False})
 
 

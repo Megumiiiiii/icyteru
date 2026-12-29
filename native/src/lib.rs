@@ -11,6 +11,7 @@ pub mod composer;
 pub mod connection;
 pub mod context;
 pub mod decode;
+pub mod find;
 pub mod fonts;
 pub mod gateway;
 pub mod groups;

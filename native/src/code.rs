@@ -437,6 +437,23 @@ fn marked(tokens: &[Token]) -> String {
     out
 }
 
+/// How long a line up to there is as `marked` shows it.
+pub fn shown(start: &str) -> usize {
+    let mut leading = true;
+    let of = |c: char| match c {
+        ' ' | '\t' => {
+            let space = if leading { '\u{a0}'.len_utf8() } else { 1 };
+            space * if c == '\t' { 4 } else { 1 }
+        }
+        c if hidden(c) => 0,
+        c => {
+            leading = false;
+            c.len_utf8()
+        }
+    };
+    start.chars().map(of).sum()
+}
+
 /// Each line on its own, coloured as a part of the whole.
 pub fn lines(source: &str, lang: &str) -> Vec<StyledText> {
     let mut lines: Vec<Vec<Token>> = vec![vec![]];
@@ -484,6 +501,11 @@ mod tests {
 
     fn kinds<'a>(source: &'a str, lang: &str) -> Vec<Token<'a>> {
         tokens(source, lang).into_iter().filter(|(kind, _)| *kind != Kind::Plain).collect()
+    }
+
+    #[test]
+    fn a_place_is_counted_as_shown() {
+        assert_eq!((shown("  a b"), shown("\ta"), shown("é\tx")), (7, 9, 7));
     }
 
     #[test]

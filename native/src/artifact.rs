@@ -19,6 +19,7 @@ use crate::{
     app::{Shared, State},
     browse,
     client::View,
+    find,
     live::{Act, Look, News, Program, Size},
     markdown::{self, Block},
     media, rows,
@@ -321,7 +322,7 @@ fn run(window: &AppWindow, source: &str) -> Result<Program, String> {
     })
 }
 
-fn show(window: &AppWindow, state: &mut State) {
+pub fn show(window: &AppWindow, state: &mut State) {
     clear(window, &mut state.side);
     label(window, &state.side);
     let Some((item, source)) = state.side.current().map(|(item, source)| (item.clone(), source.clone()))
@@ -334,14 +335,13 @@ fn show(window: &AppWindow, state: &mut State) {
     window.set_side_page(item.kind == Kind::Page);
     if code {
         side.lines.set_vec(browse::text_lines(source, item.kind.lang()));
+        return find::again(window, state);
     }
     side.rows.set_vec(match item.kind {
-        _ if code => vec![],
         Kind::Document => rows::document(source),
         _ => vec![],
     });
     match item.kind {
-        _ if code => {}
         Kind::Drawing => match slint::Image::load_from_svg_data(source.as_bytes()) {
             Ok(picture) => window.set_side_picture(picture),
             Err(_) => window.set_side_note("This drawing has a mistake in it.".into()),
@@ -498,7 +498,9 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     window.on_side_turn(move |place| {
         let window = weak.unwrap();
         window.set_side_place(place);
-        browse::show(&window, &mut shared.borrow_mut());
+        let mut state = shared.borrow_mut();
+        browse::show(&window, &mut state);
+        find::again(&window, &mut state);
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_side_pick(move |index, version| {

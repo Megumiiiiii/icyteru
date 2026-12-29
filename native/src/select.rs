@@ -161,6 +161,14 @@ impl Selection {
         Timer::single_shot(SETTLE, move || next(&this));
     }
 
+    /// Row, top and height of every row that is laid out now.
+    pub fn seen(&self, next: impl FnOnce(Vec<(i32, f32, f32)>) + 'static) {
+        self.probe(move |this| {
+            let seen = this.drag.borrow().blocks.iter().map(|b| (b.row, b.y, b.height)).collect();
+            next(seen);
+        });
+    }
+
     /// Read the selected and the whole text of a row.
     fn read(&self, row: i32, next: impl FnOnce(&Self, String, String) + 'static) {
         self.drag.borrow_mut().read = Default::default();

@@ -56,7 +56,9 @@ export struct ProjectItem { name: string, path: string, current: bool }
 export struct JobItem { id: string, name: string, schedule: string, next: string, active: bool, running: bool, failed: bool }
 
 // A line of the panel: 0 folder, 1 file, 2 changed file, 3 text, 4 added, 5 removed, 6 the start of a part.
-export struct SideLine { kind: int, text: string, styled: styled-text, detail: string, number: string, added: int, removed: int, path: string }
+export struct SideLine { kind: int, text: string, styled: styled-text, detail: string, number: string, added: int, removed: int, path: string,
+    // Has what is searched for: 1 yes, 2 the current one, which is from `from` to `to`.
+    found: int, from: int, to: int }
 
 export struct WikiTopic { name: string, note: string }
 
@@ -268,6 +270,9 @@ component Field inherits Rectangle {
     in property <bool> escape-clears: true;
     callback edited;
     callback accepted;
+    // Shift+Enter, where that is something else than Enter.
+    in property <bool> has-back;
+    callback back;
     height: 32px;
     border-radius: 10px;
     border-width: 1px;
@@ -290,6 +295,7 @@ component Field inherits Rectangle {
         edited => { root.edited(); }
         accepted => { root.accepted(); }
         key-pressed(event) => {
+            if event.text == Key.Return && event.modifiers.shift && root.has-back { root.back(); return accept; }
             if event.text == Key.Escape && root.escape-clears && root.text != "" { root.text = ""; root.edited(); return accept; }
             return reject;
         }
@@ -546,6 +552,21 @@ component Rich inherits StyledText {
     in property <int> line: -1;
     // Part of a table row, which is only ever marked whole.
     in property <bool> cell;
+    // A found word, marked until it is another one; below zero none.
+    in property <int> pick-from: -1;
+    in property <int> pick-to: -1;
+    private property <bool> picked;
+    function pick() {
+        if self.pick-from >= 0 {
+            self.set-selection-offsets(self.pick-from, self.pick-to);
+            self.picked = true;
+        } else if self.picked {
+            self.clear-selection();
+            self.picked = false;
+        }
+    }
+    changed pick-from => { self.pick(); }
+    changed pick-to => { self.pick(); }
     private property <int> version: Span.version;
     private property <int> probes: Span.probes;
     private property <int> reads: Span.reads;
@@ -561,7 +582,10 @@ component Rich inherits StyledText {
             self.marked = false;
         }
     }
-    init => { if Span.active { self.mark(); } }
+    init => {
+        if Span.active { self.mark(); }
+        if self.pick-from >= 0 { self.pick(); }
+    }
     changed version => { self.mark(); }
     changed probes => { Span.area(self.line, self.cell, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     changed reads => {
@@ -577,7 +601,7 @@ component Rich inherits StyledText {
     }
     private property <int> asks: Pointer.asks;
     changed asks => {
-        if self.has-selection {
+        if self.has-selection && !self.picked {
             Pointer.before-copy();
             self.copy();
             Pointer.selected(self.owner);
@@ -1906,11 +1930,15 @@ component SideRow inherits TouchArea {
     // In the whole of what can be selected, or below zero.
     in property <int> index: -1;
     private property <int> probes: Span.probes;
-    changed probes => { if root.index >= 0 && !root.entry { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); } }
+    changed probes => { if root.index >= 0 { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); } }
     mouse-cursor: entry ? pointer : default;
     private property <bool> entry: line.kind < 3;
     height: entry ? (line.kind == 2 ? 46px : 34px) : line.kind == 6 ? 30px : max(20px, words.preferred-height + 2px);
     Rectangle { background: root.line.kind == 4 ? Theme.added.with-alpha(0.13) : root.line.kind == 5 ? Theme.danger.with-alpha(0.13) : root.line.kind == 6 ? Theme.accent.with-alpha(0.09) : root.entry && root.has-hover ? Theme.line : transparent; }
+    if root.line.found > 0: Rectangle {
+        background: Theme.accent.with-alpha(root.line.found == 2 ? 0.3 : 0.12);
+        Rectangle { x: 0px; width: 3px; background: Theme.accent.with-alpha(root.line.found == 2 ? 1 : 0.5); }
+    }
     if root.entry: HorizontalLayout {
         accessible-role: button;
         accessible-label: root.line.text;
@@ -1942,6 +1970,8 @@ component SideRow inherits TouchArea {
     words := Rich {
         owner: "panel";
         line: root.entry || root.line.kind == 6 ? -1 : root.index;
+        pick-from: root.entry ? -1 : root.line.from;
+        pick-to: root.line.to;
         visible: !root.entry && root.line.kind != 6;
         x: 54px;
         y: 1px;
@@ -2650,7 +2680,7 @@ export component AppWindow inherits Window {
     // Scrolls the panel while a selection is dragged past its end.
     in property <length> side-nudge;
     in-out property <int> side-nudges;
-    out property <length> side-body-top: 98px;
+    out property <length> side-body-top: 98px + root.find-space;
     // A comment on what is selected there: 0 none, 1 offered, 2 being written.
     in-out property <int> mark-stage;
     in property <length> mark-x;
@@ -2667,6 +2697,19 @@ export component AppWindow inherits Window {
     in property <[CommentChip]> comments;
     callback remove-comment(int);
     in-out property <int> browse-key;
+    // Ctrl+F in what has lines, see src/find.rs.
+    in-out property <bool> find-open;
+    in-out property <string> find-text;
+    in-out property <int> find-asks;
+    in property <int> find-count;
+    in property <int> find-at;
+    in property <bool> find-can-comment;
+    callback find-edited;
+    callback find-step(int);
+    callback find-close;
+    callback find-comment;
+    private property <bool> find-shown: root.find-open && (root.side-place != "made" || (root.side-code && root.side-count > 0));
+    private property <length> find-space: root.find-shown ? 45px : 0px;
     callback browse-again;
     callback browse-back;
     callback browse-copy;
@@ -2686,7 +2729,7 @@ export component AppWindow inherits Window {
     in property <image> side-frame;
     out property <length> side-body-width: max(1px, root.side-taken - 1px);
     // Without the three bars of the panel.
-    out property <length> side-body-height: max(1px, root.height - 147px);
+    out property <length> side-body-height: max(1px, root.height - 147px - root.find-space);
     changed side-body-width => { if root.side-live { root.side-fit(); } }
     changed side-body-height => { if root.side-live { root.side-fit(); } }
     callback side-fit;
@@ -4938,6 +4981,38 @@ export component AppWindow inherits Window {
                 if side.made && root.side-count > 0: Chip { text: "Code"; height: 28px; quiet: true; primary: root.side-code; clicked => { root.side-tab(true); } }
                 if root.side-place == "changes" && !root.browse-open: Chip { text: "Uncommitted"; height: 28px; quiet: true; primary: !root.browse-branch; clicked => { root.browse-scope(false); } }
                 if root.side-place == "changes" && !root.browse-open: Chip { text: "This branch"; height: 28px; quiet: true; primary: root.browse-branch; clicked => { root.browse-scope(true); } }
+            }
+            if root.find-shown: Rectangle { height: 1px; background: Theme.line; }
+            if root.find-shown: FocusScope {
+                height: 44px;
+                property <int> asks: root.find-asks;
+                init => { find-field.focus(); }
+                changed asks => { find-field.focus(); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape { root.find-close(); return accept; }
+                    return reject;
+                }
+                HorizontalLayout {
+                    padding: 6px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 4px;
+                    find-field := Field {
+                        horizontal-stretch: 1;
+                        placeholder: "Find";
+                        escape-clears: false;
+                        text <=> root.find-text;
+                        has-back: true;
+                        edited => { root.find-edited(); }
+                        accepted => { root.find-step(1); }
+                        back => { root.find-step(-1); }
+                    }
+                    if root.find-text != "": Text { text: root.find-count == 0 ? "None" : root.find-at + " of " + root.find-count; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; }
+                    VerticalLayout { alignment: center; GlyphButton { label: "Previous result"; opacity: root.find-count > 0 ? 1 : 0.35; commands: "M6 15 L12 9 L18 15"; clicked => { root.find-step(-1); } } }
+                    VerticalLayout { alignment: center; GlyphButton { label: "Next result"; opacity: root.find-count > 0 ? 1 : 0.35; commands: "M6 9 L12 15 L18 9"; clicked => { root.find-step(1); } } }
+                    if root.find-can-comment: VerticalLayout { alignment: center; Chip { text: "Comment"; height: 28px; clicked => { root.find-comment(); } } }
+                    VerticalLayout { alignment: center; GlyphButton { label: "Close the search"; commands: Sign.cross; clicked => { root.find-close(); } } }
+                }
             }
             Rectangle { height: 1px; background: Theme.line; }
             Rectangle {
