@@ -1286,7 +1286,10 @@ component MessageRow inherits TouchArea {
         if root.entry.kind == RowKind.media: HorizontalLayout {
             alignment: root.entry.depth == 1 ? end : start;
             // Rows exist only while they are on screen, so this loads on demand.
-            init => { if root.entry.flag && root.entry.state == MediaState.idle { root.load-media(root.entry.text); } }
+            // A sent file gets its place on the host later, in the row that is there already.
+            property <string> missing: root.entry.flag && root.entry.state == MediaState.idle ? root.entry.text : "";
+            init => { if self.missing != "" { root.load-media(self.missing); } }
+            changed missing => { if self.missing != "" { root.load-media(self.missing); } }
             if root.entry.flag && root.entry.state != MediaState.failed: Rectangle {
                 // Only the width follows the picture: a late one must not move the text being read.
                 height: 180px;
@@ -2691,6 +2694,15 @@ export component AppWindow inherits Window {
     out property <length> mark-height: root.mark-stage == 2 ? 138px : 34px;
     out property <length> mark-left: clamp(root.mark-x - 20px, root.width - root.side-taken + 12px, root.width - self.mark-width - 12px);
     out property <length> mark-top: clamp(root.mark-y + 12px, root.side-body-top + 4px, root.height - self.mark-height - 56px);
+    // Boxes drawn on a picture of the panel.
+    in-out property <bool> box-on;
+    in property <image> box-still;
+    callback box-toggle;
+    callback box-ended;
+    changed box-on => { if !self.box-on { root.box-ended(); } }
+    callback box-drawn(length, length, length, length);
+    out property <length> width-of-window: root.width;
+    public function box-end() { if root.box-on { root.box-on = false; root.mark-stage = 0; } }
     callback mark-add(string);
     callback mark-opened;
     changed mark-stage => { if self.mark-stage == 2 { root.mark-opened(); } }
@@ -4977,6 +4989,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                if side.made && !root.side-code && (root.side-live || root.side-picture.width > 0): Chip { text: "Comment"; height: 28px; quiet: !root.box-on; primary: root.box-on; clicked => { root.box-toggle(); } }
                 if side.made && root.side-count > 0: Chip { text: "Preview"; height: 28px; quiet: true; primary: !root.side-code; clicked => { root.side-tab(false); } }
                 if side.made && root.side-count > 0: Chip { text: "Code"; height: 28px; quiet: true; primary: root.side-code; clicked => { root.side-tab(true); } }
                 if root.side-place == "changes" && !root.browse-open: Chip { text: "Uncommitted"; height: 28px; quiet: true; primary: !root.browse-branch; clicked => { root.browse-scope(false); } }
@@ -5080,6 +5093,60 @@ export component AppWindow inherits Window {
                             if event.button == PointerEventButton.left && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { root.side-pointer(2, self.mouse-x / 1px, self.mouse-y / 1px); }
                         }
                         scroll-event(event) => { root.side-wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px); return accept; }
+                    }
+                }
+                if side.made && root.box-on: boxes := FocusScope {
+                    property <int> stage: root.mark-stage;
+                    property <length> from-x;
+                    property <length> from-y;
+                    property <length> to-x;
+                    property <length> to-y;
+                    property <bool> seen;
+                    width: 100%;
+                    height: 100%;
+                    init => { self.focus(); }
+                    // The field of the comment takes the focus with it when it goes.
+                    changed stage => { if self.stage == 0 { self.focus(); self.seen = box-touch.pressed; } }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape { root.box-toggle(); }
+                        return accept;
+                    }
+                    Image { width: 100%; height: 100%; source: root.box-still; image-fit: fill; }
+                    box-touch := TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(event) => {
+                            if event.button != PointerEventButton.left { return; }
+                            if event.kind == PointerEventKind.down {
+                                boxes.from-x = self.mouse-x; boxes.from-y = self.mouse-y;
+                                boxes.to-x = self.mouse-x; boxes.to-y = self.mouse-y;
+                                boxes.seen = true;
+                            }
+                            if event.kind == PointerEventKind.up {
+                                if frame.width > 8px && frame.height > 8px { root.box-drawn(frame.x, frame.y, frame.x + frame.width, frame.y + frame.height); } else { boxes.seen = false; }
+                            }
+                        }
+                        moved => {
+                            boxes.to-x = clamp(self.mouse-x, 0px, self.width);
+                            boxes.to-y = clamp(self.mouse-y, 0px, self.height);
+                        }
+                    }
+                    frame := Rectangle {
+                        visible: boxes.seen;
+                        x: min(boxes.from-x, boxes.to-x);
+                        y: min(boxes.from-y, boxes.to-y);
+                        width: abs(boxes.to-x - boxes.from-x);
+                        height: abs(boxes.to-y - boxes.from-y);
+                        border-width: 2px;
+                        border-color: #ff2d55;
+                        background: #ff2d5522;
+                    }
+                    if !boxes.seen: Rectangle {
+                        y: 12px;
+                        width: hint.preferred-width + 28px;
+                        height: 30px;
+                        border-radius: 15px;
+                        background: Theme.solid;
+                        hint := Text { text: "Draw a box around what you mean"; color: Theme.ink; font-size: 12.5px; }
                     }
                 }
                 browse-list := ListView {

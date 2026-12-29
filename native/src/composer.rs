@@ -217,13 +217,14 @@ fn paste(window: &AppWindow, state: &Shared) -> bool {
 /// Empty the composer into a draft.
 fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
     let mut state = state.borrow_mut();
-    let draft = Draft {
+    let mut draft = Draft {
         text: text.to_string(),
         files: std::mem::take(&mut state.composer.files),
         reply: state.composer.reply.take(),
         refs: std::mem::take(&mut state.composer.refs),
         comments: std::mem::take(&mut state.composer.comments),
     };
+    draft.attach_marks();
     state.composer.recalled = None;
     state.settings.remember_prompt(text);
     let _ = state.settings.save();

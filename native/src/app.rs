@@ -48,6 +48,7 @@ pub struct State {
     pub marked: Option<String>,
     /// The comment that is being written.
     pub comment: comment::Comment,
+    pub boxes: comment::Boxes,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -113,6 +114,7 @@ pub fn run() -> Result<(), String> {
         finder: find::Finder::default(),
         marked: None,
         comment: comment::Comment::default(),
+        boxes: comment::Boxes::default(),
         connection: Default::default(),
         preview: None,
         player: None,

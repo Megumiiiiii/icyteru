@@ -118,12 +118,16 @@ fn read(path: &Path) -> Result<DynamicImage, String> {
     read().map_err(|error| format!("Could not read that picture: {error}"))
 }
 
-pub fn encode(picture: RgbaImage) -> Result<String, String> {
-    use base64::Engine;
+pub fn png(picture: RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let written = DynamicImage::from(picture).write_to(&mut bytes, image::ImageFormat::Png);
     written.map_err(|error| error.to_string())?;
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+    Ok(bytes.into_inner())
+}
+
+pub fn encode(picture: RgbaImage) -> Result<String, String> {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(png(picture)?);
     Ok(format!("data:image/png;base64,{data}"))
 }
 

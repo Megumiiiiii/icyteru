@@ -290,6 +290,7 @@ fn clear(window: &AppWindow, side: &mut Side) {
     window.set_side_note("".into());
     window.set_side_picture(Default::default());
     window.set_side_frame(Default::default());
+    window.invoke_box_end();
 }
 
 fn hex(colour: slint::Color) -> String {

@@ -60,6 +60,15 @@ impl Draft {
             && self.comments.is_empty()
     }
 
+    /// Put the pictures of the comments with the files.
+    pub fn attach_marks(&mut self) {
+        for picture in self.comments.iter().filter_map(|comment| comment.picture.as_ref()) {
+            if !self.files.contains(picture) {
+                self.files.push(picture.clone());
+            }
+        }
+    }
+
     /// The text as it goes out, mentioned chats and comments first.
     pub fn body(&self) -> String {
         let refs: Vec<String> =
