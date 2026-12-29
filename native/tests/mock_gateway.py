@@ -12,6 +12,7 @@ GET /log returns every RPC method received.
 """
 import asyncio
 import base64
+import contextlib
 import datetime
 import hashlib
 import json
@@ -632,8 +633,10 @@ async def socket(request):
     await ws.prepare(request)
 
     async def event(kind, payload, session=""):
-        await ws.send_json({"jsonrpc": "2.0", "method": "event", "params": {
-            "type": kind, "session_id": session, "execution_generation": 3, "payload": payload}})
+        # The app may have left in the middle of a turn.
+        with contextlib.suppress(ConnectionResetError):
+            await ws.send_json({"jsonrpc": "2.0", "method": "event", "params": {
+                "type": kind, "session_id": session, "execution_generation": 3, "payload": payload}})
 
     async def turn(session, text):
         rows = STORE.setdefault(session, [])
@@ -835,8 +838,9 @@ async def socket(request):
         if method == "profiles.list":
             result = {"profiles": [{"name": "simpan", "display_name": "Simpanan", "ui_meta": {"hermes-bots": {"hidden": True}}}, {"name": "default", "display_name": "Ineffa", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "display_name": "Rin"}] + AGENTS}
         elif method == "profiles.create":
-            assert set(params) == {"name", "description", "clone_from", "soul", "no_skills", "share_auth"}, params
-            assert params["soul"].startswith("# "), params
+            assert set(params) == {"name", "description", "clone_from", "soul", "no_skills", "share_auth", "mirror_credentials"}, params
+            assert params["clone_from"] or params["soul"].startswith("# "), params
+            assert not (params["clone_from"] and params["no_skills"]), params
             AGENTS.append({"name": params["name"]})
             result = {"ok": True, "warnings": ["No key for the model yet."] if params["clone_from"] is None else []}
         elif method == "profiles.configure" and any(a["name"] == params["name"] for a in AGENTS):
@@ -877,6 +881,9 @@ async def socket(request):
         elif method.startswith("pet."):
             result = pet_call(method, params)
         elif method.startswith("groups."):
+            if method == "groups.members.update" and params["expected_revision"] != ROOMS[params["room_id"]]["revision"]:
+                await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "error": {"code": 4090, "message": "The group changed in the meantime"}})
+                continue
             result = group_call(method, params)
         elif method == "session.context_breakdown":
             assert set(params) <= {"session_id", "profile"}
@@ -1017,7 +1024,8 @@ async def socket(request):
         elif method == "slash.exec":
             assert set(params) == {"session_id", "command"}
             result = {"output": f"ran {params['command']}"}
-        await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "result": result})
+        with contextlib.suppress(ConnectionResetError):
+            await ws.send_json({"jsonrpc": "2.0", "id": frame["id"], "result": result})
     return ws
 
 

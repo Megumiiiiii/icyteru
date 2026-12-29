@@ -327,7 +327,8 @@ pub fn paint(window: &AppWindow, state: &mut State) {
     let note = match () {
         _ if !found.is_empty() => String::new(),
         _ if wiki.waiting.get(chapter) == Some(&true) => "Loading…".into(),
-        _ if !error.is_empty() => format!("Not available on this Hermes: {error}"),
+        _ if error.starts_with("Hermes returned") => format!("Not available on this Hermes: {error}"),
+        _ if !error.is_empty() => error.clone(),
         _ if !words.trim().is_empty() => "Nothing found".into(),
         _ => "Nothing here yet".into(),
     };

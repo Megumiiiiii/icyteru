@@ -1,7 +1,7 @@
 //! Making an agent, the way the Hermes desktop app does: a name anyone can read, an
 //! id made from it, and another agent to start from.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use slint::{ComponentHandle, VecModel};
 use std::rc::Rc;
 
@@ -49,6 +49,22 @@ fn soul(id: &str, name: &str, about: &str) -> String {
     )
 }
 
+/// What to ask Hermes for. `login`: 0 shares the logins, 1 copies them, 2 takes none.
+fn order(id: &str, name: &str, about: &str, own: &str, from: &str, skills: bool, login: i32) -> Value {
+    let copy = !from.is_empty();
+    let soul = match own.trim().is_empty() {
+        false => Some(own.to_string()),
+        // A copy keeps the character of the one it was made from.
+        true if copy => None,
+        true => Some(soul(id, name, about)),
+    };
+    json!({
+        "name": id, "description": about, "clone_from": copy.then_some(from), "soul": soul,
+        // Hermes refuses a copy without its skills, and copies the keys in any case.
+        "no_skills": !copy && !skills, "share_auth": login == 0, "mirror_credentials": copy || login != 2,
+    })
+}
+
 fn paint(window: &AppWindow, state: &State) {
     let name = window.get_make_name();
     let id = slug(&name);
@@ -76,7 +92,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
             clear(&window, "".into());
         }
         window.set_make_skills(true);
-        window.set_make_share(true);
+        window.set_make_login(0);
         window.set_make_busy(false);
         window.set_make_shown(true);
         paint(&window, &state);
@@ -93,12 +109,15 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         }
         let about = window.get_make_about().trim().to_string();
         let own = window.get_make_soul();
-        let soul = if own.trim().is_empty() { soul(&id, &name, &about) } else { own.to_string() };
-        let from = Some(window.get_make_from().to_string()).filter(|from| !from.is_empty());
-        let params = json!({
-            "name": id, "description": about, "clone_from": from, "soul": soul,
-            "no_skills": !window.get_make_skills(), "share_auth": window.get_make_share(),
-        });
+        let params = order(
+            &id,
+            &name,
+            &about,
+            &own,
+            &window.get_make_from(),
+            window.get_make_skills(),
+            window.get_make_login(),
+        );
         window.set_make_busy(true);
         window.set_make_note("".into());
         let weak = window.as_weak();
@@ -139,5 +158,16 @@ mod tests {
         assert_eq!((slug("リン"), slug(&"x".repeat(90)).len()), (String::new(), 64));
         let words = soul("rin", "Rin", "Riset");
         assert!(words.starts_with("# Rin\n\n**Mission:** Riset\n\nYou are Rin,"), "{words}");
+    }
+
+    #[test]
+    fn a_copy_keeps_its_character() {
+        let copy = order("dua", "Dua", "", " ", "rin", false, 2);
+        assert_eq!((&copy["soul"], &copy["clone_from"]), (&Value::Null, &json!("rin")));
+        assert_eq!((&copy["no_skills"], &copy["mirror_credentials"]), (&json!(false), &json!(true)));
+        assert_eq!(order("dua", "Dua", "", "Baru", "rin", true, 0)["soul"], "Baru");
+        let blank = order("dua", "Dua", "", "", "", false, 2);
+        assert!(blank["soul"].as_str().unwrap().starts_with("# Dua") && blank["clone_from"].is_null());
+        assert_eq!((&blank["no_skills"], &blank["mirror_credentials"]), (&json!(true), &json!(false)));
     }
 }

@@ -16,7 +16,7 @@ mod system {
 
     pub fn show(title: &str, body: &str, link: &str, tag: &str) -> windows::core::Result<()> {
         let document = XmlDocument::new()?;
-        document.LoadXml(&HSTRING::from(super::layout(title, body, link)))?;
+        document.LoadXml(&HSTRING::from(super::layout(title, body, link, crate::sound::chimes())))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
         // A newer one about the same chat takes the place of the older.
         toast.SetTag(&HSTRING::from(tag))?;
@@ -26,7 +26,7 @@ mod system {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn layout(title: &str, body: &str, link: &str) -> String {
+fn layout(title: &str, body: &str, link: &str, quiet: bool) -> String {
     let escape = |text: &str| {
         // Control characters make the whole document invalid.
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -34,9 +34,11 @@ fn layout(title: &str, body: &str, link: &str) -> String {
     };
     let body = if body.is_empty() { String::new() } else { format!("<text>{}</text>", escape(body)) };
     format!(
-        r#"<toast launch="{}" activationType="protocol"><visual><binding template="ToastGeneric"><text>{}</text>{body}</binding></visual></toast>"#,
+        r#"<toast launch="{}" activationType="protocol"><visual><binding template="ToastGeneric"><text>{}</text>{body}</binding></visual>{}</toast>"#,
         escape(link),
-        escape(title)
+        escape(title),
+        // The app plays its own.
+        if quiet { r#"<audio silent="true"/>"# } else { "" }
     )
 }
 
@@ -74,6 +76,7 @@ pub fn update(window: &AppWindow, state: &mut State) {
         let open = item.session == state.view.active && item.profile == state.view.profile;
         if state.settings.toasts && !(looking && open) {
             let _ = show(&item.title, &item.body, &item.session, &item.profile);
+            crate::sound::chime();
             tray::call(window);
         }
     }
@@ -86,7 +89,7 @@ mod tests {
     #[test]
     fn any_text_fits_the_layout() {
         let link = Request::link("a&b", "rin");
-        let xml = layout("<b> \"x\" & y\u{7}", "", &link);
+        let xml = layout("<b> \"x\" & y\u{7}", "", &link, false);
         assert!(xml.contains("<text>&lt;b&gt; &quot;x&quot; &amp; y</text></binding>"), "{xml}");
         assert!(xml.contains("session=a%26b&amp;profile=rin"), "{xml}");
     }

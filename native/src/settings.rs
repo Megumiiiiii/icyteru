@@ -69,6 +69,7 @@ pub struct Settings {
     pub thoughts_of: HashMap<String, bool>,
     /// Say what Hermes learned after a turn.
     pub reviews: bool,
+    pub sounds: crate::sound::Sounds,
     /// Replies sit in bubbles too.
     pub bubbles: bool,
     /// Replies without any formatting.
@@ -132,6 +133,7 @@ impl Default for Settings {
             thoughts: true,
             thoughts_of: HashMap::new(),
             reviews: true,
+            sounds: Default::default(),
             bubbles: false,
             plain: false,
             reactions: HashMap::new(),

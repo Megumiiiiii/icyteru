@@ -39,6 +39,7 @@ pub mod scene;
 pub mod select;
 pub mod sessions;
 pub mod settings;
+pub mod sound;
 pub mod theme;
 pub mod threads;
 pub mod toast;

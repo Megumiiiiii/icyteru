@@ -268,7 +268,7 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
         },
     };
     let weak = window.as_weak();
-    let mut control = false;
+    let (mut control, mut shift, mut command) = (false, false, false);
     let mut pointer = slint::LogicalPosition::default();
     let shared = state.clone();
     let mut fresh = true;
@@ -296,9 +296,20 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
             pointer = slint::LogicalPosition::new(at.x, at.y);
             selection.moved(pointer);
         }
+        if let (WindowEvent::KeyboardInput { event: key, .. }, Some(window)) = (event, weak.upgrade())
+            && key.state.is_pressed()
+            && !command
+        {
+            crate::sound::typed(&window, key, shift);
+        }
         if let Some(window) = weak.upgrade() {
             match event {
-                WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
+                WindowEvent::ModifiersChanged(keys) => {
+                    let keys = keys.state();
+                    control = keys.control_key();
+                    shift = keys.shift_key();
+                    command = control || keys.alt_key() || keys.super_key();
+                }
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                     // Pages have texts of their own, over the chat.
                     ElementState::Pressed if !window.get_page().is_empty() || window.get_pet_hovered() => {}
@@ -490,6 +501,7 @@ fn wire(
     insights::wire(window, state);
     diary::wire(window, state);
     newagent::wire(window, state);
+    crate::sound::wire(window, state);
     comment::wire(window, state, selection);
     find::wire(window, state, selection);
     alerts::wire(window, state);

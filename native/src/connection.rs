@@ -1,7 +1,10 @@
 //! The connections card. The gateway streams complete snapshots of an open
 //! operation, so the card only ever swaps one snapshot for a newer one.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use serde_json::{Map, Value};
 use slint::{ComponentHandle, VecModel};
@@ -96,7 +99,8 @@ impl Card {
 #[derive(Default)]
 pub struct Progress {
     id: String,
-    opened: bool,
+    /// Names of those whose page was opened.
+    opened: HashSet<String>,
     confirming: bool,
     values: HashMap<(String, String), String>,
 }
@@ -125,6 +129,7 @@ pub fn paint(window: &AppWindow, progress: &mut Progress, card: Option<&Card>) {
             secret: field.secret,
         });
         let open = target.waiting() && !card.settled;
+        let opened = progress.opened.contains(&target.name);
         let name = [target.name.as_str(), &target.alias];
         ConnectionRow {
             name: target.name.as_str().into(),
@@ -136,6 +141,7 @@ pub fn paint(window: &AppWindow, progress: &mut Progress, card: Option<&Card>) {
                 "expired" => "Expired",
                 "not_connected" => "Not connected",
                 "initiated" => "Waiting for your browser",
+                _ if opened => "Waiting for your browser",
                 _ => "Waiting for you",
             }
             .into(),
@@ -149,6 +155,7 @@ pub fn paint(window: &AppWindow, progress: &mut Progress, card: Option<&Card>) {
                 .into(),
             url: if open { target.url.as_str().into() } else { "".into() },
             open_label: match target.action.as_str() {
+                _ if opened => "Open again",
                 "install" => "Install",
                 "enable" => "Enable",
                 _ => "Open",
@@ -166,12 +173,12 @@ pub fn paint(window: &AppWindow, progress: &mut Progress, card: Option<&Card>) {
 fn paint_footer(window: &AppWindow, progress: &Progress, card: &Card) {
     let waiting = card.waiting();
     window.set_connection_settled(card.settled);
-    window.set_connection_ready(progress.opened || waiting == 0);
+    window.set_connection_ready(!progress.opened.is_empty() || waiting == 0);
     let note = match waiting {
         _ if card.settled => "This request is finished.",
         0 => "Everything is done.",
         _ if progress.confirming => "Not everything is connected. Press Continue again to go on without it.",
-        _ if progress.opened => "Finish in your browser, then press Continue.",
+        _ if !progress.opened.is_empty() => "Finish in your browser, then press Continue.",
         _ => "Open or skip each one, then continue.",
     };
     window.set_connection_note(note.into());
@@ -181,9 +188,10 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_connection_open(move |url| {
         let mut state = shared.borrow_mut();
-        state.connection.opened = true;
         if let Some(card) = state.view.connection.clone() {
-            paint_footer(&weak.unwrap(), &state.connection, &card);
+            let opened = card.targets.iter().filter(|target| target.url == url.as_str());
+            state.connection.opened.extend(opened.map(|target| target.name.clone()));
+            paint(&weak.unwrap(), &mut state.connection, Some(&card));
         }
         weak.unwrap().invoke_open_link(url);
     });

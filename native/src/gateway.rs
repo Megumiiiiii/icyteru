@@ -315,7 +315,12 @@ impl Conn {
             if response.status() != StatusCode::NOT_FOUND {
                 note_answer(&Method::GET, path, response.status(), "");
             }
-            return Err(format!("Hermes returned {}.", response.status().as_u16()));
+            let status = response.status().as_u16();
+            let answer: Value = response.json().await.unwrap_or(Value::Null);
+            // Without a route the server only says "Not Found", which tells nothing.
+            let detail =
+                answer["detail"].as_str().filter(|detail| !detail.is_empty() && *detail != "Not Found");
+            return Err(detail.map_or_else(|| format!("Hermes returned {status}."), str::to_string));
         }
         Ok(response)
     }

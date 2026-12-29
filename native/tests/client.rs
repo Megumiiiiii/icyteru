@@ -1064,7 +1064,7 @@ async fn notes_are_kept_and_an_agent_is_made() {
     assert_eq!(rx.recv().await.unwrap(), Ok(vec![one]));
 
     let params = serde_json::json!({ "name": "rin-kecil", "description": "", "clone_from": null,
-        "soul": "# Rin Kecil", "no_skills": false, "share_auth": true });
+        "soul": "# Rin Kecil", "no_skills": false, "share_auth": true, "mirror_credentials": true });
     let (tx, rx) = tokio::sync::oneshot::channel();
     let done = Box::new(move |made| drop(tx.send(made)));
     app.send(Command::MakeAgent { params, title: "Rin Kecil".into(), done });
