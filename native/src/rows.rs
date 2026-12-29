@@ -192,11 +192,6 @@ pub fn own(text: &str, time: SharedString) -> impl Iterator<Item = Row> {
     [words, Row { label: time, ..row(RowKind::Time) }].into_iter()
 }
 
-/// A source on its own, coloured.
-pub fn code(source: &str, lang: &str) -> Vec<Row> {
-    vec![block_row(Block::Code { lang: lang.into(), text: source.into() })]
-}
-
 /// A text on its own, outside of the chat.
 pub fn document(source: &str) -> Vec<Row> {
     markdown::parse(source).into_iter().map(block_row).collect()

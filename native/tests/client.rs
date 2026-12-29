@@ -7,7 +7,7 @@ use std::{
 };
 
 use icyteru_native::{
-    client::{self, Command, Phase, View},
+    client::{self, Change, Command, Phase, View},
     gateway::Credentials,
     ops::{Attachment, Draft, SessionRef},
     transcript::Role,
@@ -994,4 +994,30 @@ async fn folders_and_changes_are_looked_up() {
     assert_eq!(list["entries"][0]["name"], "src");
     let changes = read(&app, "/api/git/review/list?path=/home/u/repo-lepas&scope=uncommitted").await.unwrap();
     assert_eq!(changes.unwrap()["files"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_stop_at_a_question_or_a_mistake() {
+    let Some((_mock, mut app, creds)) = start().await else { return };
+    app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
+    app.until("ready", |v| v.phase == Phase::Ready).await;
+    let write = |app: &Harness, changes: Vec<Change>| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.send(Command::Write(changes, Box::new(move |answer| drop(tx.send(answer)))));
+        rx
+    };
+    let set = |scope: &str, task: &str, sure: bool| {
+        let body = serde_json::json!({ "scope": scope, "task": task, "provider": "opencode-go", "model": "glm-5",
+            "confirm_expensive_model": sure });
+        Change::Post("/api/model/set".into(), body)
+    };
+    let fallbacks = serde_json::json!({ "config": { "fallback_providers": [] }, "profile": "default" });
+    let config = Change::Put("/api/config".into(), fallbacks);
+
+    let asked = write(&app, vec![set("main", "", false), config.clone()]).await.unwrap().unwrap();
+    assert_eq!((asked.len(), &asked[0]["confirm_required"]), (1, &serde_json::json!(true)));
+    let done = write(&app, vec![set("main", "", true), config, set("auxiliary", "mcp", true)]).await.unwrap();
+    assert_eq!(done.unwrap().len(), 3);
+    let error = write(&app, vec![set("auxiliary", "nope", true)]).await.unwrap().unwrap_err();
+    assert!(error.contains("unknown"), "{error}");
 }

@@ -48,8 +48,14 @@ pub fn wire(
 
     pointer.on_before_copy(platform::catch_copy);
     let shared = ask.clone();
+    let rows = state.clone();
     pointer.on_selected(move |id| {
-        let text = code::unspaced(platform::caught().trim());
+        let text = platform::caught();
+        if id == "panel" {
+            rows.borrow_mut().marked = Some(code::unspaced(&text));
+            return;
+        }
+        let text = code::unspaced(text.trim());
         shared.borrow_mut().selection = (!text.is_empty()).then(|| (id.into(), text));
     });
     let shared = ask.clone();

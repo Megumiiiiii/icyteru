@@ -23,7 +23,7 @@ use crate::{
     markdown::{self, Block},
     media, rows,
     transcript::{Message, Role},
-    ui::{AppWindow, Row, Theme},
+    ui::{AppWindow, Row, SideLine, Theme},
 };
 
 /// Makes a start of the app draw one diagram and end.
@@ -157,7 +157,9 @@ fn find(items: &[Item], source: &str) -> Option<(usize, usize)> {
 pub struct Side {
     items: Vec<Item>,
     shown: (usize, usize),
-    rows: Rc<VecModel<Row>>,
+    pub rows: Rc<VecModel<Row>>,
+    /// Its source, while that is on show.
+    pub lines: Rc<VecModel<SideLine>>,
     program: Option<Program>,
     /// Numbers what is drawn, so a late drawing of something else is dropped.
     drawn: i32,
@@ -280,6 +282,7 @@ fn clear(window: &AppWindow, side: &mut Side) {
     side.drawn += 1;
     side.program = None;
     side.rows.set_vec(vec![]);
+    side.lines.set_vec(vec![]);
     window.set_side_key(side.drawn);
     window.set_side_live(false);
     window.set_side_trouble(false);
@@ -329,8 +332,11 @@ fn show(window: &AppWindow, state: &mut State) {
     let side = &mut state.side;
     let code = window.get_side_code();
     window.set_side_page(item.kind == Kind::Page);
+    if code {
+        side.lines.set_vec(browse::text_lines(source, item.kind.lang()));
+    }
     side.rows.set_vec(match item.kind {
-        _ if code => rows::code(source, item.kind.lang()),
+        _ if code => vec![],
         Kind::Document => rows::document(source),
         _ => vec![],
     });
@@ -427,6 +433,7 @@ pub fn update(window: &AppWindow, state: &mut State, previous: &View) {
     };
     state.side.shown = shown;
     if other {
+        window.set_mark_stage(0);
         if window.get_side_open() {
             clear(window, &mut state.side);
             window.set_side_open(false);
@@ -458,6 +465,7 @@ fn file_name(item: &Item) -> String {
 
 pub fn wire(window: &AppWindow, state: &Shared) {
     window.set_side_rows(state.borrow().side.rows.clone().into());
+    window.set_side_lines(state.borrow().side.lines.clone().into());
     window.set_side_width(state.borrow().settings.side);
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_open_artifact(move |lang, source| {

@@ -308,6 +308,10 @@ impl Conn {
         self.send_json(Method::POST, path, body).await
     }
 
+    pub async fn put_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.send_json(Method::PUT, path, body).await
+    }
+
     pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value, String> {
         self.send_json(Method::PATCH, path, body).await
     }

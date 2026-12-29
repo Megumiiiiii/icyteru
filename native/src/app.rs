@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use crate::{
     agents, alerts, artifact, browse,
     client::{self, Command, Phase, Prompt, PromptKind, View},
+    comment,
     composer::{self, Composer},
     connection, context,
     gateway::Credentials,
@@ -26,7 +27,7 @@ use crate::{
     settings::{self, Settings},
     theme, toast,
     transcript::{self, tool_family},
-    tray,
+    tray, tune,
     ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
     update, usage, wiki,
 };
@@ -41,6 +42,11 @@ pub struct State {
     pub pet: pet::Keeper,
     pub side: artifact::Side,
     pub browser: browse::Browser,
+    pub tuner: tune::Tuner,
+    /// Selected inside one text of the panel, as last asked.
+    pub marked: Option<String>,
+    /// The comment that is being written.
+    pub comment: comment::Comment,
     pub connection: connection::Progress,
     pub preview: Option<media::Preview>,
     pub player: Option<crate::player::Player>,
@@ -102,6 +108,9 @@ pub fn run() -> Result<(), String> {
         pet: pet::Keeper::default(),
         side: artifact::Side::default(),
         browser: browse::Browser::default(),
+        tuner: tune::Tuner::default(),
+        marked: None,
+        comment: comment::Comment::default(),
         connection: Default::default(),
         preview: None,
         player: None,
@@ -263,16 +272,21 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                 WindowEvent::ModifiersChanged(keys) => control = keys.state().control_key(),
                 WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                     // Pages have texts of their own, over the chat.
-                    ElementState::Pressed
-                        if window.get_page().is_empty()
-                            && !window.get_pet_hovered()
-                            && pointer.x < window.get_chat_end() =>
-                    {
-                        selection.press(pointer);
+                    ElementState::Pressed if !window.get_page().is_empty() || window.get_pet_hovered() => {}
+                    ElementState::Pressed if comment::holds(&window, pointer) => {}
+                    ElementState::Pressed => {
+                        window.set_mark_stage(0);
+                        // Between them is the edge that is dragged.
+                        let end = window.get_chat_end();
+                        if pointer.x < end || pointer.x > end + 10.0 {
+                            selection.press(pointer);
+                        }
                     }
-                    ElementState::Pressed => {}
                     ElementState::Released => {
                         selection.release();
+                        if pointer.x > window.get_chat_end() && window.get_mark_stage() == 0 {
+                            comment::offer(&window, &shared, &selection, pointer);
+                        }
                         // A dragged chat whose row was scrolled away never hears of this.
                         let weak = weak.clone();
                         slint::Timer::single_shot(Duration::from_millis(50), move || {
@@ -435,6 +449,8 @@ fn wire(
     pet::wire(window, state, commands);
     artifact::wire(window, state);
     browse::wire(window, state, commands);
+    tune::wire(window, state);
+    comment::wire(window, state, selection);
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 

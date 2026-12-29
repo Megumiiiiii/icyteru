@@ -8,11 +8,12 @@ use tokio::sync::mpsc;
 use crate::{
     app::State,
     client::{self, Command, QueueState, View},
+    comment::Comment,
     groups, listing, media,
     ops::{self, Attachment, Draft, ModelChoice, ReplyTo, SessionRef},
     rows, sessions,
     transcript::Role,
-    ui::{AppWindow, FileChip, ModelRow, ProjectItem, QueueItem, SlashItem},
+    ui::{AppWindow, CommentChip, FileChip, ModelRow, ProjectItem, QueueItem, SlashItem},
 };
 
 const COMMANDS: [(&str, &str); 8] = [
@@ -31,6 +32,7 @@ pub struct Composer {
     pub files: Vec<Attachment>,
     pub reply: Option<ReplyTo>,
     pub refs: Vec<SessionRef>,
+    pub comments: Vec<Comment>,
     /// Position in the prompt history, and the draft it was entered from.
     recalled: Option<usize>,
     stash: String,
@@ -73,6 +75,17 @@ fn paint_reply(window: &AppWindow, reply: &Option<ReplyTo>) {
 
 fn paint_refs(window: &AppWindow, refs: &[SessionRef]) {
     window.set_refs(model(refs.iter().map(|r| r.title.as_str().into()).collect()));
+}
+
+fn paint_comments(window: &AppWindow, comments: &[Comment]) {
+    let chip = |c: &Comment| CommentChip { words: c.words.as_str().into(), about: c.short().into() };
+    window.set_comments(model(comments.iter().map(chip).collect()));
+}
+
+/// Keep a comment for the next message.
+pub fn comment(window: &AppWindow, state: &mut State, comment: Comment) {
+    state.composer.comments.push(comment);
+    paint_comments(window, &state.composer.comments);
 }
 
 /// Attach another chat to the draft, for Hermes to read.
@@ -209,6 +222,7 @@ fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
         files: std::mem::take(&mut state.composer.files),
         reply: state.composer.reply.take(),
         refs: std::mem::take(&mut state.composer.refs),
+        comments: std::mem::take(&mut state.composer.comments),
     };
     state.composer.recalled = None;
     state.settings.remember_prompt(text);
@@ -218,6 +232,7 @@ fn take(window: &AppWindow, state: &Shared, text: &str) -> Draft {
     paint_files(window, &[]);
     paint_reply(window, &None);
     paint_refs(window, &[]);
+    paint_comments(window, &[]);
     draft
 }
 
@@ -228,6 +243,7 @@ fn typed(window: &AppWindow, composer: &mut Composer) -> Draft {
         files: std::mem::take(&mut composer.files),
         reply: composer.reply.take(),
         refs: std::mem::take(&mut composer.refs),
+        comments: std::mem::take(&mut composer.comments),
     }
 }
 
@@ -241,6 +257,8 @@ fn show(window: &AppWindow, composer: &mut Composer, draft: Draft) {
     paint_files(window, &composer.files);
     paint_reply(window, &composer.reply);
     paint_refs(window, &composer.refs);
+    composer.comments = draft.comments;
+    paint_comments(window, &composer.comments);
     paint_slash(window);
 }
 
@@ -252,6 +270,7 @@ fn merge(returned: &Draft, typed: Draft) -> Draft {
     }
     out.files.extend(typed.files);
     out.reply = typed.reply.or(out.reply);
+    out.comments.extend(typed.comments);
     out.refs.extend(typed.refs.into_iter().filter(|r| !returned.refs.contains(r)));
     out
 }
@@ -503,6 +522,14 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
             state.composer.refs.remove(index as usize);
         }
         paint_refs(&weak.unwrap(), &state.composer.refs);
+    });
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_remove_comment(move |index| {
+        let mut state = shared.borrow_mut();
+        if (index as usize) < state.composer.comments.len() {
+            state.composer.comments.remove(index as usize);
+        }
+        paint_comments(&weak.unwrap(), &state.composer.comments);
     });
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_open_file(move |index| {

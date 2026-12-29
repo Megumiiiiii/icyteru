@@ -23,7 +23,7 @@ const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 /// The tabs, as the window names them.
 pub const MADE: &str = "made";
 const FILES: &str = "files";
-const CHANGES: &str = "changes";
+pub const CHANGES: &str = "changes";
 
 const FOLDER: i32 = 0;
 const FILE: i32 = 1;
@@ -45,7 +45,7 @@ pub struct Browser {
     text: String,
     /// All changes since the branch began, not only those without a commit.
     branch: bool,
-    lines: Rc<VecModel<SideLine>>,
+    pub lines: Rc<VecModel<SideLine>>,
     /// Numbers what is asked, so only the newest answer counts.
     turn: u64,
 }
@@ -169,6 +169,23 @@ fn put(window: &AppWindow, state: &mut State, lines: Vec<SideLine>, summary: Str
     state.browser.lines.set_vec(lines);
     window.set_browse_note("".into());
     window.set_browse_summary(summary.into());
+}
+
+pub fn is_text(line: &SideLine) -> bool {
+    matches!(line.kind, PLAIN | ADDED | REMOVED)
+}
+
+pub fn is_removed(line: &SideLine) -> bool {
+    line.kind == REMOVED
+}
+
+/// The open file, for the agent to find.
+pub fn open_name(state: &State, change: bool) -> String {
+    let browser = &state.browser;
+    match change {
+        true => format!("the change of {}", join(&browser.root, &browser.open)),
+        false => browser.open.clone(),
+    }
 }
 
 fn count(number: usize, one: &str) -> String {
@@ -305,11 +322,12 @@ fn changes(body: &Value) -> Vec<SideLine> {
     .collect()
 }
 
-fn text_lines(text: &str, lang: &str) -> Vec<SideLine> {
+pub fn text_lines(text: &str, lang: &str) -> Vec<SideLine> {
     let shown = text.lines().take(LINES).collect::<Vec<_>>().join("\n");
-    let numbered = code::lines(&shown, lang).into_iter().enumerate();
-    let line = |(index, styled): (usize, _)| SideLine {
+    let numbered = code::lines(&shown, lang).into_iter().zip(text.lines()).enumerate();
+    let line = |(index, (styled, text)): (usize, (_, &str))| SideLine {
         kind: PLAIN,
+        text: text.into(),
         styled,
         number: (index + 1).to_string().into(),
         ..Default::default()
@@ -356,7 +374,7 @@ fn diff_lines(diff: &str, lang: &str) -> Vec<SideLine> {
     let line = |((kind, number, text), styled): ((i32, String, &str), _)| SideLine {
         kind,
         styled,
-        text: if kind == HUNK { text.into() } else { Default::default() },
+        text: text.into(),
         number: number.into(),
         ..Default::default()
     };

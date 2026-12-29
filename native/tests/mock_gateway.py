@@ -1134,7 +1134,48 @@ async def file_diff(request):
     return web.json_response({"diff": DIFF if request.query["file"] == "main.py" else ""})
 
 
+TUNED = {
+    "main": {"provider": "opencode-go", "model": "deepseek-v4.1-flash"},
+    "fallbacks": [{"provider": "custom:subq", "model": "subq-savant-1.5", "base_url": "http://subq"},
+                  {"provider": "opencode-go", "model": "glm-5"}],
+    "aux": {"vision": {"provider": "opencode-go", "model": "glm-5"}, "compression": {}, "approval": {}, "mcp": {},
+            "title_generation": {}, "review": {}, "voice_chat": {}, "curator": {}},
+}
+
+
+async def config_get(_):
+    return web.json_response({"model": TUNED["main"]["model"], "fallback_providers": TUNED["fallbacks"]})
+
+
+async def config_put(request):
+    TUNED["fallbacks"] = (await request.json())["config"]["fallback_providers"]
+    return web.json_response({"ok": True})
+
+
+async def auxiliary(_):
+    tasks = [{"task": k, "provider": v.get("provider", "auto"), "model": v.get("model", "")} for k, v in TUNED["aux"].items()]
+    return web.json_response({"tasks": tasks, "main": TUNED["main"]})
+
+
+async def model_set(request):
+    body = await request.json()
+    if body["model"] == "glm-5" and body["scope"] == "main" and not body["confirm_expensive_model"]:
+        return web.json_response({"ok": False, "confirm_required": True, "confirm_message": "glm-5 costs more than usual."})
+    route = {"provider": body["provider"], "model": body["model"]}
+    if body["scope"] == "main":
+        TUNED["main"] = route
+    elif body["task"] in TUNED["aux"]:
+        TUNED["aux"][body["task"]] = route
+    else:
+        return web.json_response({"detail": "unknown auxiliary task"}, status=400)
+    return web.json_response({"ok": True})
+
+
 app = web.Application()
+app.router.add_get("/api/config", config_get)
+app.router.add_put("/api/config", config_put)
+app.router.add_get("/api/model/auxiliary", auxiliary)
+app.router.add_post("/api/model/set", model_set)
 app.router.add_get("/api/fs/list", folder)
 app.router.add_get("/api/fs/read-text", file_text)
 app.router.add_get("/api/fs/git-root", git_root)

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
-use crate::gateway::Conn;
+use crate::{comment::Comment, gateway::Conn};
 
 #[derive(Clone, PartialEq)]
 pub struct Attachment {
@@ -43,6 +43,7 @@ pub struct Draft {
     pub files: Vec<Attachment>,
     pub reply: Option<ReplyTo>,
     pub refs: Vec<SessionRef>,
+    pub comments: Vec<Comment>,
 }
 
 impl From<&str> for Draft {
@@ -53,15 +54,19 @@ impl From<&str> for Draft {
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.files.is_empty() && self.refs.is_empty()
+        self.text.trim().is_empty()
+            && self.files.is_empty()
+            && self.refs.is_empty()
+            && self.comments.is_empty()
     }
 
-    /// The text as it goes out, mentioned chats first.
+    /// The text as it goes out, mentioned chats and comments first.
     pub fn body(&self) -> String {
         let refs: Vec<String> =
             self.refs.iter().map(|r| format!("@session:{}/{}", r.profile, r.id)).collect();
-        let parts = [refs.join(" "), self.text.trim().to_string()];
-        parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+        let comments = self.comments.iter().map(Comment::body);
+        let parts = [refs.join(" ")].into_iter().chain(comments).chain([self.text.trim().to_string()]);
+        parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 }
 
@@ -430,7 +435,7 @@ pub async fn inventory(conn: &Conn, live: Option<&str>, profile: &str) -> Result
     Ok(inventory_from(&body))
 }
 
-fn inventory_from(body: &Value) -> Inventory {
+pub fn inventory_from(body: &Value) -> Inventory {
     let first = |value: &Value, keys: &[&str]| {
         keys.iter().map(|key| text(value, key)).find(|v| !v.is_empty()).unwrap_or_default()
     };

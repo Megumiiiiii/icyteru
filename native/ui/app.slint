@@ -106,6 +106,9 @@ export struct QueueItem { id: string, text: string, note: string, failed: bool, 
 
 export struct ModelRow { index: int, label: string, provider: string, current: bool, favorite: bool }
 
+// A model that does something: which, and for what.
+export struct TuneRow { title: string, model: string, provider: string }
+export struct CommentChip { words: string, about: string }
 export struct SlashItem { command: string, detail: string }
 
 // Finds what a right click or Ctrl+L is about: `asks` is bumped, then whatever
@@ -340,6 +343,7 @@ global Sign {
     out property <string> circle: "M12 4 A8 8 0 1 1 11.99 4 Z";
     out property <string> play: "M8 5 V19 L19 12 Z";
     out property <string> star: "M12 3.2 L14.7 8.9 L21 9.7 L16.4 14 L17.6 20.2 L12 17.1 L6.4 20.2 L7.6 14 L3 9.7 L9.3 8.9 Z";
+    out property <string> gear: "M19.4 15 A1.65 1.65 0 0 0 19.73 16.82 L19.79 16.88 A2 2 0 1 1 16.96 19.71 L16.9 19.65 A1.65 1.65 0 0 0 14.08 20.83 V21 A2 2 0 0 1 10.08 21 V20.91 A1.65 1.65 0 0 0 7.18 19.73 L7.12 19.79 A2 2 0 1 1 4.29 16.96 L4.35 16.9 A1.65 1.65 0 0 0 3.17 14.08 H3 A2 2 0 0 1 3 10.08 H3.09 A1.65 1.65 0 0 0 4.27 7.18 L4.21 7.12 A2 2 0 1 1 7.04 4.29 L7.1 4.35 A1.65 1.65 0 0 0 9.92 3.17 V3 A2 2 0 0 1 13.92 3 V3.09 A1.65 1.65 0 0 0 16.82 4.27 L16.88 4.21 A2 2 0 1 1 19.71 7.04 L19.65 7.1 A1.65 1.65 0 0 0 20.83 9.92 H21 A2 2 0 0 1 21 13.92 H20.91 A1.65 1.65 0 0 0 19.4 15 Z M12 9 A3 3 0 1 1 11.99 9 Z";
     out property <string> pencil: "M4 20 L5 15.5 L16.2 4.3 A1.8 1.8 0 0 1 18.8 4.3 L19.7 5.2 A1.8 1.8 0 0 1 19.7 7.8 L8.5 19 Z M14.5 6 L18 9.5";
     out property <string> up: "M12 20 V4.5 M5 11.5 L12 4.5 L19 11.5";
     out property <string> reply: "M6 4 V12 A3 3 0 0 0 9 15 H20 M15.5 10.5 L20 15 L15.5 19.5";
@@ -1098,6 +1102,7 @@ component MessageRow inherits TouchArea {
     in property <Row> entry;
     in property <string> assistant: "Hermes";
     in property <int> index;
+    private property <string> owner: root.index >= 1000000 ? "panel" : root.entry.id;
     private property <int> probes: Span.probes;
     changed probes => { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); }
     private property <int> asks: Pointer.asks;
@@ -1166,7 +1171,7 @@ component MessageRow inherits TouchArea {
                         }
                     }
                     bubble-text := Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index; link-color: Theme.ink; default-color: Theme.ink.with-alpha(root.entry.depth == 1 ? 0.6 : 1); text: root.entry.styled; link-clicked(link) => { root.open-link(link); } }
                 }
             }
@@ -1315,13 +1320,13 @@ component MessageRow inherits TouchArea {
             }
         }
         if root.entry.kind == RowKind.text: Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index;
             text: root.entry.styled;
             link-clicked(link) => { root.open-link(link); }
         }
         if root.entry.kind == RowKind.heading: Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index;
             text: root.entry.styled;
             default-font-size: root.entry.depth == 1 ? 21px : root.entry.depth == 2 ? 18px : 16px;
@@ -1345,7 +1350,7 @@ component MessageRow inherits TouchArea {
                 vertical-alignment: top;
             }
             Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
@@ -1356,7 +1361,7 @@ component MessageRow inherits TouchArea {
             spacing: 12px;
             Rectangle { width: 3px; border-radius: 1.5px; background: Theme.accent; }
             Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index;
                 horizontal-stretch: 1;
                 text: root.entry.styled;
@@ -1408,7 +1413,7 @@ component MessageRow inherits TouchArea {
                         padding-top: 9px;
                         padding-bottom: 10px;
                         Rich {
-                            owner: root.entry.id;
+                            owner: root.owner;
                             line: root.index;
                             text: root.entry.styled;
                             default-font-family: Theme.mono;
@@ -1469,7 +1474,7 @@ component MessageRow inherits TouchArea {
                         padding: 6px;
                         padding-right: 12px;
                         Rich {
- owner: root.entry.id;
+ owner: root.owner;
  line: root.index;
                             cell: true;
                             text: cell.text;
@@ -1896,12 +1901,16 @@ component Avatar inherits Rectangle {
 }
 
 // A round button of the chat list's head, with a count when there is news.
-component SideRow inherits Rectangle {
+component SideRow inherits TouchArea {
     in property <SideLine> line;
-    callback clicked;
+    // In the whole of what can be selected, or below zero.
+    in property <int> index: -1;
+    private property <int> probes: Span.probes;
+    changed probes => { if root.index >= 0 && !root.entry { Span.block(root.index, self.absolute-position.y, self.height, self.has-hover); } }
+    mouse-cursor: entry ? pointer : default;
     private property <bool> entry: line.kind < 3;
     height: entry ? (line.kind == 2 ? 46px : 34px) : line.kind == 6 ? 30px : max(20px, words.preferred-height + 2px);
-    background: line.kind == 4 ? Theme.added.with-alpha(0.13) : line.kind == 5 ? Theme.danger.with-alpha(0.13) : line.kind == 6 ? Theme.accent.with-alpha(0.09) : entry && touch.has-hover ? Theme.line : transparent;
+    Rectangle { background: root.line.kind == 4 ? Theme.added.with-alpha(0.13) : root.line.kind == 5 ? Theme.danger.with-alpha(0.13) : root.line.kind == 6 ? Theme.accent.with-alpha(0.09) : root.entry && root.has-hover ? Theme.line : transparent; }
     if root.entry: HorizontalLayout {
         accessible-role: button;
         accessible-label: root.line.text;
@@ -1930,7 +1939,9 @@ component SideRow inherits Rectangle {
     }
     if root.line.kind == 6: Text { x: 16px; width: root.width - 32px; text: "Line " + root.line.number + (root.line.text != "" ? "  ·  " + root.line.text : ""); color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
     if !root.entry && root.line.kind != 6: Text { x: 0px; y: 1px; width: 42px; text: root.line.number; color: Theme.muted.with-alpha(0.7); font-family: Theme.mono; font-size: 11px; horizontal-alignment: right; height: 18px; vertical-alignment: center; }
-    words := StyledText {
+    words := Rich {
+        owner: "panel";
+        line: root.entry || root.line.kind == 6 ? -1 : root.index;
         visible: !root.entry && root.line.kind != 6;
         x: 54px;
         y: 1px;
@@ -1940,7 +1951,6 @@ component SideRow inherits Rectangle {
         default-font-family: Theme.mono;
         default-font-size: 12.5px;
     }
-    touch := TouchArea { enabled: root.entry; mouse-cursor: root.entry ? pointer : default; clicked => { root.clicked(); } }
 }
 
 component HeadButton inherits Rectangle {
@@ -2011,7 +2021,8 @@ component AgentCard inherits Rectangle {
     callback pin;
     callback hide;
     callback edit;
-    private property <bool> hovered: touch.has-hover || edit-button.hovered || pin-button.hovered || hide-button.hovered;
+    callback tune;
+    private property <bool> hovered: touch.has-hover || tune-button.hovered || edit-button.hovered || pin-button.hovered || hide-button.hovered;
     height: 74px;
     border-radius: 14px;
     border-width: 1px;
@@ -2045,6 +2056,15 @@ component AgentCard inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
+                tune-button := GlyphButton {
+                    label: "Models of " + root.item.label;
+                    opacity: root.hovered ? 1 : 0;
+                    commands: Sign.gear;
+                    clicked => { root.tune(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
                 pin-button := GlyphButton {
                     label: root.item.pinned ? "Unpin" : "Pin to the top";
                     active: root.item.pinned;
@@ -2066,12 +2086,40 @@ component AgentCard inherits Rectangle {
     }
 }
 
+// A model in the dialog of an agent; a click changes it.
+component TuneLine inherits Rectangle {
+    in property <TuneRow> entry;
+    callback clicked;
+    horizontal-stretch: 1;
+    height: 46px;
+    border-radius: 10px;
+    background: touch.has-hover ? Theme.line : transparent;
+    accessible-role: button;
+    accessible-label: (entry.title != "" ? entry.title + ", " : "") + entry.model;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        if root.entry.title != "": Text { width: 45%; text: root.entry.title; color: Theme.ink; font-size: 13.5px; vertical-alignment: center; overflow: elide; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { min-width: 0px; text: root.entry.model; color: root.entry.provider == "" ? Theme.muted : Theme.ink; font-size: 13.5px; overflow: elide; }
+            if root.entry.provider != "": Text { min-width: 0px; text: root.entry.provider; color: Theme.muted; font-size: 11.5px; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Caret { ink: Theme.muted; } }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component AgentGrid inherits VerticalLayout {
     in property <[[ProfileItem]]> pairs;
     callback open(string);
     callback pin(string, bool);
     callback hide(string, bool);
     callback edit(string);
+    callback tune(string);
     spacing: 10px;
     for pair in root.pairs: HorizontalLayout {
         spacing: 10px;
@@ -2083,6 +2131,7 @@ component AgentGrid inherits VerticalLayout {
             pin => { root.pin(agent.name, !agent.pinned); }
             hide => { root.hide(agent.name, !agent.hidden); }
             edit => { root.edit(agent.name); }
+            tune => { root.tune(agent.name); }
         }
         // Keeps a lone card in its column.
         if pair.length == 1: Rectangle { horizontal-stretch: 1; preferred-width: 200px; }
@@ -2597,6 +2646,26 @@ export component AppWindow inherits Window {
     in property <bool> browse-open;
     in property <bool> browse-branch;
     in property <[SideLine]> browse-lines;
+    in property <[SideLine]> side-lines;
+    // Scrolls the panel while a selection is dragged past its end.
+    in property <length> side-nudge;
+    in-out property <int> side-nudges;
+    out property <length> side-body-top: 98px;
+    // A comment on what is selected there: 0 none, 1 offered, 2 being written.
+    in-out property <int> mark-stage;
+    in property <length> mark-x;
+    in property <length> mark-y;
+    in property <string> mark-quote;
+    in property <string> mark-about;
+    out property <length> mark-width: root.mark-stage == 2 ? min(320px, root.side-taken - 24px) : 108px;
+    out property <length> mark-height: root.mark-stage == 2 ? 138px : 34px;
+    out property <length> mark-left: clamp(root.mark-x - 20px, root.width - root.side-taken + 12px, root.width - self.mark-width - 12px);
+    out property <length> mark-top: clamp(root.mark-y + 12px, root.side-body-top + 4px, root.height - self.mark-height - 56px);
+    callback mark-add(string);
+    callback mark-opened;
+    changed mark-stage => { if self.mark-stage == 2 { root.mark-opened(); } }
+    in property <[CommentChip]> comments;
+    callback remove-comment(int);
     in-out property <int> browse-key;
     callback browse-again;
     callback browse-back;
@@ -2805,6 +2874,35 @@ export component AppWindow inherits Window {
     callback identity-closed;
     private property <bool> identity-shown: root.identity-name != "" && root.page == "bots" && root.signed-in;
     changed identity-shown => { if !self.identity-shown { root.identity-name = ""; root.identity-closed(); } }
+    // The models of an agent, see src/tune.rs.
+    in-out property <string> tune-name;
+    in property <string> tune-label;
+    in property <string> tune-note;
+    in property <string> tune-confirm;
+    in property <bool> tune-busy;
+    in property <bool> tune-ready;
+    in property <bool> tune-changed;
+    in property <bool> tune-done;
+    in property <TuneRow> tune-main;
+    in property <[TuneRow]> tune-fallbacks;
+    in property <[TuneRow]> tune-jobs;
+    in-out property <bool> tune-picking;
+    in-out property <string> tune-search;
+    in property <[ModelRow]> tune-choices;
+    in property <bool> tune-auto;
+    in property <bool> tune-auto-now;
+    callback tune-open(string);
+    callback tune-closed;
+    // 0 main, 1 a fallback, 2 a side job; and its place in the list.
+    callback tune-pick(int, int);
+    callback tune-searched;
+    // Below zero: automatic.
+    callback tune-choose(int);
+    callback tune-move(int, int);
+    callback tune-remove(int);
+    callback tune-save(bool);
+    private property <bool> tune-shown: root.tune-name != "" && root.page == "bots" && root.signed-in;
+    changed tune-shown => { if !self.tune-shown { root.tune-name = ""; root.tune-closed(); } }
     callback sidebar-resized;
     // Whether the dragged chat was let go over the composer.
     callback session-dropped(bool);
@@ -2914,7 +3012,7 @@ export component AppWindow inherits Window {
     in property <string> project-error;
     callback suggest-folder(string) -> string;
     callback make-project(string, string);
-    private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0;
+    private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0 || root.comments.length > 0;
 
     in-out property <bool> software-renderer;
     in property <string> renderer;
@@ -3255,7 +3353,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding: 10px;
                     spacing: 8px;
-                    HeadButton { label: "Settings"; current: root.settings-open; commands: "M19.4 15 A1.65 1.65 0 0 0 19.73 16.82 L19.79 16.88 A2 2 0 1 1 16.96 19.71 L16.9 19.65 A1.65 1.65 0 0 0 14.08 20.83 V21 A2 2 0 0 1 10.08 21 V20.91 A1.65 1.65 0 0 0 7.18 19.73 L7.12 19.79 A2 2 0 1 1 4.29 16.96 L4.35 16.9 A1.65 1.65 0 0 0 3.17 14.08 H3 A2 2 0 0 1 3 10.08 H3.09 A1.65 1.65 0 0 0 4.27 7.18 L4.21 7.12 A2 2 0 1 1 7.04 4.29 L7.1 4.35 A1.65 1.65 0 0 0 9.92 3.17 V3 A2 2 0 0 1 13.92 3 V3.09 A1.65 1.65 0 0 0 16.82 4.27 L16.88 4.21 A2 2 0 1 1 19.71 7.04 L19.65 7.1 A1.65 1.65 0 0 0 20.83 9.92 H21 A2 2 0 0 1 21 13.92 H20.91 A1.65 1.65 0 0 0 19.4 15 Z M12 9 A3 3 0 1 1 11.99 9 Z"; clicked => { root.settings-open = true; } }
+                    HeadButton { label: "Settings"; current: root.settings-open; commands: Sign.gear; clicked => { root.settings-open = true; } }
                     HeadButton {
                         label: "Hermes hands, " + root.hands-state;
                         current: root.menu == "hands";
@@ -3699,7 +3797,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.files.length > 0 || root.refs.length > 0 || root.reply-label != "": VerticalLayout {
+                if root.files.length > 0 || root.refs.length > 0 || root.comments.length > 0 || root.reply-label != "": VerticalLayout {
                     padding-left: root.gutter;
                     padding-right: root.gutter;
                     padding-top: 10px;
@@ -3711,12 +3809,28 @@ export component AppWindow inherits Window {
                         Text { horizontal-stretch: 1; min-width: 0px; text: root.reply-label; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; }
                         IconButton { text: "×"; label: "Clear quoted reply"; clicked => { root.clear-reply(); } }
                     }
-                    if root.files.length > 0 || root.refs.length > 0: files-strip := Flickable {
+                    if root.files.length > 0 || root.refs.length > 0 || root.comments.length > 0: files-strip := Flickable {
                         height: 64px;
                         content-width: max(self.width, files-row.preferred-width);
                         files-row := HorizontalLayout {
                             alignment: start;
                             spacing: 8px;
+                            for note[index] in root.comments: Rectangle {
+                                background: Theme.card;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.accent.with-alpha(0.45);
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    padding-right: 32px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { max-width: 220px; text: note.about; color: Theme.accent; font-size: 11.5px; overflow: elide; }
+                                        Text { max-width: 220px; text: note.words; color: Theme.ink; font-size: 13px; overflow: elide; }
+                                    }
+                                }
+                                RemoveButton { x: parent.width - 24px; y: 4px; name: "comment"; clicked => { root.remove-comment(index); } }
+                            }
                             for title[index] in root.refs: Rectangle {
                                 background: Theme.card;
                                 border-radius: 14px;
@@ -4757,10 +4871,17 @@ export component AppWindow inherits Window {
         property <bool> listing;
         property <bool> made: root.side-place == "made";
         property <int> asked: root.browse-key;
-        changed asked => { self.listing = false; browse-list.content-y = 0px; }
+        changed asked => { self.listing = false; browse-list.content-y = 0px; self.unmark(); }
+        function unmark() { if root.mark-stage == 1 { root.mark-stage = 0; } }
+        property <int> nudges: root.side-nudges;
+        changed nudges => {
+            if !side.made { browse-list.content-y = min(0px, max(browse-list.visible-height - browse-list.content-height, browse-list.content-y - root.side-nudge)); }
+            else if root.side-code { code-list.content-y = min(0px, max(code-list.visible-height - code-list.content-height, code-list.content-y - root.side-nudge)); }
+            else { side-list.content-y = min(0px, max(side-list.visible-height - side-list.content-height, side-list.content-y - root.side-nudge)); }
+        }
         property <float> zoom: 1;
         property <int> key: root.side-key;
-        changed key => { self.zoom = 1; self.listing = false; side-list.content-y = 0px; }
+        changed key => { self.zoom = 1; self.listing = false; side-list.content-y = 0px; code-list.content-y = 0px; self.unmark(); }
         x: root.width - self.width;
         width: root.side-taken;
         background: Theme.panel;
@@ -4826,14 +4947,22 @@ export component AppWindow inherits Window {
                     visible: side.made;
                     width: 100%;
                     height: 100%;
-                    for row in root.side-rows: MessageRow {
+                    scrolled => { side.unmark(); }
+                    for row[index] in root.side-rows: MessageRow {
                         entry: row;
-                        // No part of the chat's selection.
-                        index: -1;
+                        // As in src/select.rs.
+                        index: side.made ? 1000000 + index : -1;
                         copy(text) => { root.copy(text); }
                         open-link(link) => { root.open-link(link); }
                         open-artifact(lang, text) => { root.open-artifact(lang, text); }
                     }
+                }
+                code-list := ListView {
+                    visible: side.made && root.side-code;
+                    width: 100%;
+                    height: 100%;
+                    scrolled => { side.unmark(); }
+                    for line[index] in root.side-lines: SideRow { line: line; index: side.made ? 1000000 + index : -1; }
                 }
                 if side.made && root.side-picture.width > 0: picture-view := Flickable {
                     property <length> fit: min(self.width - 32px, root.side-picture.width * 1.6px) * side.zoom;
@@ -4882,7 +5011,8 @@ export component AppWindow inherits Window {
                     visible: !side.made;
                     width: 100%;
                     height: 100%;
-                    for line[index] in root.browse-lines: SideRow { line: line; clicked => { root.browse-pick(index); } }
+                    scrolled => { side.unmark(); }
+                    for line[index] in root.browse-lines: SideRow { line: line; index: side.made ? -1 : 1000000 + index; clicked => { root.browse-pick(index); } }
                 }
                 if !side.made && root.browse-note != "": Text { width: parent.width - 40px; text: root.browse-note; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
                 if side.made && root.side-count == 0: Text { width: parent.width - 40px; text: "Pages, drawings, diagrams, documents and small apps that a reply makes show up here."; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
@@ -4950,6 +5080,50 @@ export component AppWindow inherits Window {
             }
             pointer-event(event) => { if event.kind == PointerEventKind.up { root.side-resized(); } }
             Rectangle { x: 3px; width: 2px; background: parent.has-hover || parent.pressed ? Theme.accent.with-alpha(0.6) : transparent; }
+        }
+    }
+
+    if root.side-shown && root.mark-stage > 0: Rectangle {
+        x: root.mark-left;
+        y: root.mark-top;
+        width: root.mark-width;
+        height: root.mark-height;
+        background: Theme.solid;
+        border-radius: root.mark-stage == 2 ? 14px : 17px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.5);
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000066;
+        offer-touch := TouchArea { mouse-cursor: root.mark-stage == 1 ? pointer : default; clicked => { if root.mark-stage == 1 { root.mark-stage = 2; } } }
+        if root.mark-stage == 1: HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Drawn { width: 15px; height: 15px; stroke: Theme.accent; commands: "M5 5 H19 A2 2 0 0 1 21 7 V15 A2 2 0 0 1 19 17 H11 L6 21 V17 H5 A2 2 0 0 1 3 15 V7 A2 2 0 0 1 5 5 Z"; } }
+            Text { text: "Comment"; color: Theme.ink; font-size: 13px; vertical-alignment: center; accessible-role: button; accessible-label: "Comment on the selection"; accessible-action-default => { root.mark-stage = 2; } }
+        }
+        if root.mark-stage == 2: FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.mark-stage = 0; return accept; }
+                return reject;
+            }
+            VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text { min-width: 0px; text: root.mark-about; color: Theme.accent; font-size: 11.5px; overflow: elide; }
+            Text { min-width: 0px; height: 16px; text: root.mark-quote; color: Theme.muted; font-size: 12px; overflow: elide; wrap: no-wrap; }
+            remark := Field {
+                placeholder: "Your comment";
+                escape-clears: false;
+                init => { self.focus(); }
+                accepted => { root.mark-add(self.text); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Chip { text: "Cancel"; height: 28px; quiet: true; clicked => { root.mark-stage = 0; } }
+                Chip { text: "Add"; height: 28px; primary: true; clicked => { root.mark-add(remark.text); } }
+            }
+            }
         }
     }
 
@@ -5643,6 +5817,7 @@ export component AppWindow inherits Window {
                         pin(name, pinned) => { root.pin-agent(name, pinned); }
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
                         edit(name) => { root.identity-open(name); }
+                        tune(name) => { root.tune-open(name); }
                     }
                     if root.hidden-agents > 0: HorizontalLayout {
                         alignment: start;
@@ -5657,6 +5832,97 @@ export component AppWindow inherits Window {
                         pin(name, pinned) => { root.pin-agent(name, pinned); }
                         hide(name, hidden) => { root.hide-agent(name, hidden); }
                         edit(name) => { root.identity-open(name); }
+                        tune(name) => { root.tune-open(name); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.tune-shown: Rectangle {
+        background: #00000080;
+        TouchArea { }
+        FocusScope {
+            init => { self.focus(); }
+            // The search field takes the focus with it when it goes.
+            property <bool> picking: root.tune-picking;
+            changed picking => { if !self.picking { self.focus(); } }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    if root.tune-picking { root.tune-picking = false; } else { root.tune-name = ""; }
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(480px, parent.width - 32px);
+                height: min(640px, parent.height - 32px);
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.solid;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 8px;
+                        if root.tune-picking: GlyphButton { height: 28px; label: "Back"; commands: "M15 6 L9 12 L15 18"; clicked => { root.tune-picking = false; } }
+                        Text { horizontal-stretch: 1; min-width: 0px; text: root.tune-picking ? "Choose a model" : "Models of " + root.tune-label; color: Theme.ink; font-size: 15px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                    }
+                    if root.tune-picking: Field {
+                        placeholder: "Search models";
+                        escape-clears: false;
+                        text <=> root.tune-search;
+                        edited => { root.tune-searched(); }
+                        init => { self.focus(); }
+                    }
+                    if root.tune-picking && root.tune-auto: MenuRow { text: "Automatic"; detail: "Hermes picks, as a rule the main model"; current: root.tune-auto-now; clicked => { root.tune-choose(-1); } }
+                    if root.tune-picking: ListView {
+                        vertical-stretch: 1;
+                        for entry in root.tune-choices: MenuRow { text: entry.label; detail: entry.provider; current: entry.current; clicked => { root.tune-choose(entry.index); } }
+                    }
+                    if !root.tune-picking && !root.tune-ready: Text { vertical-stretch: 1; text: root.tune-busy ? "Loading…" : ""; color: Theme.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    if !root.tune-picking && root.tune-ready: Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: tune-column.preferred-height;
+                        tune-column := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            spacing: 4px;
+                            Text { text: "Main model"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                            TuneLine { entry: root.tune-main; clicked => { root.tune-pick(0, 0); } }
+                            Rectangle { height: 8px; }
+                            Text { text: "Fallbacks"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                            Text { text: "Tried from the top when the main model fails."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                            for entry[index] in root.tune-fallbacks: HorizontalLayout {
+                                Text { width: 20px; text: index + 1; color: Theme.muted; font-size: 12.5px; horizontal-alignment: center; vertical-alignment: center; }
+                                TuneLine { entry: entry; clicked => { root.tune-pick(1, index); } }
+                                VerticalLayout { alignment: center; GlyphButton { label: "Move up"; opacity: index > 0 ? 1 : 0.3; commands: "M12 19 V5 M6 11 L12 5 L18 11"; clicked => { root.tune-move(index, -1); } } }
+                                VerticalLayout { alignment: center; GlyphButton { label: "Move down"; opacity: index < root.tune-fallbacks.length - 1 ? 1 : 0.3; commands: "M12 5 V19 M6 13 L12 19 L18 13"; clicked => { root.tune-move(index, 1); } } }
+                                VerticalLayout { alignment: center; GlyphButton { label: "Remove this fallback"; commands: Sign.cross; clicked => { root.tune-remove(index); } } }
+                            }
+                            HorizontalLayout { alignment: start; Chip { text: "Add fallback"; height: 28px; clicked => { root.tune-pick(1, root.tune-fallbacks.length); } } }
+                            Rectangle { height: 8px; }
+                            Text { text: "Side jobs"; color: Theme.accent; font-size: 12.5px; font-weight: 600; }
+                            for entry[index] in root.tune-jobs: TuneLine { entry: entry; clicked => { root.tune-pick(2, index); } }
+                        }
+                    }
+                    if root.tune-note != "": Text { text: root.tune-note; color: Theme.danger; font-size: 12.5px; wrap: word-wrap; }
+                    if root.tune-confirm != "": Text { text: root.tune-confirm; color: Theme.ink; font-size: 13px; wrap: word-wrap; }
+                    if !root.tune-picking: HorizontalLayout {
+                        spacing: 8px;
+                        Text { horizontal-stretch: 1; min-width: 0px; text: root.tune-done ? "Saved. New chats use them." : "Used by new chats"; color: root.tune-done ? Theme.accent : Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        Chip { text: root.tune-changed ? "Cancel" : "Close"; clicked => { root.tune-name = ""; } }
+                        Chip {
+                            text: root.tune-busy && root.tune-ready ? "Saving…" : root.tune-confirm != "" ? "Save anyway" : "Save";
+                            primary: true;
+                            enabled: root.tune-changed && !root.tune-busy && root.online;
+                            clicked => { root.tune-save(root.tune-confirm != ""); }
+                        }
                     }
                 }
             }

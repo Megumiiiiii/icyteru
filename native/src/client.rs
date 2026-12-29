@@ -461,7 +461,19 @@ pub type FetchedRows = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
 /// Receives an answer of the gateway, off the UI thread.
 pub type Answered = Box<dyn FnOnce(Result<Value, String>) + Send>;
 
+/// Something to write, as path and body.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Post(String, Value),
+    Put(String, Value),
+}
+
+/// Receives the answers to a list of writes, off the UI thread.
+pub type Written = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
+
 pub enum Command {
+    /// One after the other, up to the first that fails or asks something.
+    Write(Vec<Change>, Written),
     Fetch(String, Fetched),
     /// Look something up that only its asker cares about.
     Read(String, Answered),
@@ -479,6 +491,8 @@ pub enum Command {
     HideProfile(String, bool),
     /// Only the shown name; the profile itself keeps its own.
     RenameProfile(String, String),
+    /// Show another main model of an agent, which was just saved.
+    ProfileModel(String, String),
     /// Without a picture the stored one is removed.
     SetAvatar(String, Option<image::RgbaImage>),
     /// Pixels per unit of length, for how large the pet has to be.
@@ -1518,6 +1532,27 @@ impl Client {
                 tokio::spawn(async move { done(conn.get_json(&path).await) });
                 return;
             }
+            Command::Write(changes, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                tokio::spawn(async move {
+                    let mut answers = Vec::new();
+                    for change in &changes {
+                        let answer = match change {
+                            Change::Post(path, body) => conn.post_json(path, body).await,
+                            Change::Put(path, body) => conn.put_json(path, body).await,
+                        };
+                        match answer {
+                            Ok(answer) => answers.push(answer),
+                            Err(error) => return done(Err(error)),
+                        }
+                        if answers.last().is_some_and(|answer| answer["confirm_required"] == true) {
+                            break;
+                        }
+                    }
+                    done(Ok(answers));
+                });
+                return;
+            }
             Command::Fetch(path, done) => {
                 let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
                 tokio::spawn(async move { done(conn.media(&path).await) });
@@ -1561,6 +1596,13 @@ impl Client {
                     return self.offline();
                 }
                 self.change_profile(name, "title", label.clone(), |profile| profile.label = label.clone());
+            }
+            Command::ProfileModel(name, model) => {
+                if let Some(profile) =
+                    Arc::make_mut(&mut self.view.profiles).iter_mut().find(|p| p.name == name)
+                {
+                    profile.model = model;
+                }
             }
             Command::SetAvatar(name, picture) => {
                 let Some(conn) = self.conn.clone() else { return self.offline() };

@@ -14,10 +14,12 @@ use slint::{
 
 use crate::{
     app::Shared,
-    code, platform,
+    browse, code, comment, platform,
     ui::{AppWindow, Row, RowKind, Span},
 };
 
+/// Rows of the panel beside the chat count from here.
+pub const PANEL: i32 = 1_000_000;
 const ALL: i32 = i32::MAX / 2;
 /// Long enough for every element to answer a probe.
 const SETTLE: Duration = Duration::from_millis(5);
@@ -58,6 +60,8 @@ struct End {
 struct Drag {
     /// Set while the left button is down on a text.
     held: bool,
+    /// Set by a press on a text, until the next one.
+    pressed: bool,
     /// Where in its text area the press was.
     press: (f32, f32),
     anchor: End,
@@ -124,11 +128,16 @@ impl Selection {
         let span = Span::get(window);
         let drag = this.drag.clone();
         span.on_block(move |row, y, height, hovered| {
-            drag.borrow_mut().blocks.push(Block { row, y, height, hovered });
+            // Below zero: a text that only selects by itself.
+            if row >= 0 {
+                drag.borrow_mut().blocks.push(Block { row, y, height, hovered });
+            }
         });
         let drag = this.drag.clone();
         span.on_area(move |row, cell, x, y, width, height| {
-            drag.borrow_mut().areas.push(TextArea { row, cell, x, y, width, height });
+            if row >= 0 {
+                drag.borrow_mut().areas.push(TextArea { row, cell, x, y, width, height });
+            }
         });
         span.on_catch(platform::catch_copy);
         let drag = this.drag.clone();
@@ -186,8 +195,21 @@ impl Selection {
         let down = drag.focus.row > drag.anchor.row;
         let (first, last) = if down { (&drag.anchor, &drag.focus) } else { (&drag.focus, &drag.anchor) };
         let state = self.state.borrow();
+        let lines = comment::lines(&self.window.unwrap(), &state);
         let parts = (first.row..=last.row).filter_map(|index| {
-            let row = state.rows.model.row_data(index as usize)?;
+            let (kind, all) = if index >= PANEL {
+                let index = (index - PANEL) as usize;
+                match &lines {
+                    Some(lines) => {
+                        // Where a part of a change starts is not in the file.
+                        let line = lines.row_data(index).filter(browse::is_text)?;
+                        (RowKind::Table, Some(line.text.to_string()))
+                    }
+                    None => state.side.rows.row_data(index).map(|row| (row.kind, whole(&row)))?,
+                }
+            } else {
+                state.rows.model.row_data(index as usize).map(|row| (row.kind, whole(&row)))?
+            };
             let text = match (&first.text, &last.text) {
                 (Some(text), _) if index == first.row && first.offset > 0 => {
                     text.get(first.offset..)?.to_string()
@@ -195,11 +217,32 @@ impl Selection {
                 (_, Some(text)) if index == last.row && last.offset < text.len() => {
                     text.get(..last.offset)?.to_string()
                 }
-                _ => whole(&row)?,
+                _ => all?,
             };
-            Some((row.kind, text))
+            Some((kind, text))
         });
-        Some((first.row, code::unspaced(&join(parts.collect())))).filter(|(_, text)| !text.is_empty())
+        let text = match lines.is_some() && first.row >= PANEL {
+            // Source: empty lines and the space at the start of a line count.
+            true => parts.map(|(_, text)| text).collect::<Vec<_>>().join("\n"),
+            false => join(parts.collect()),
+        };
+        Some((first.row, code::unspaced(&text))).filter(|(_, text)| !text.is_empty())
+    }
+
+    /// First and last row of the last press or drag that was on a text.
+    pub fn place(&self) -> Option<(i32, i32)> {
+        let drag = self.drag.borrow();
+        let last = if drag.spanning { drag.focus.row } else { drag.anchor.row };
+        drag.pressed.then(|| (drag.anchor.row.min(last), drag.anchor.row.max(last)))
+    }
+
+    /// Top and bottom of the list the drag is in.
+    fn edges(&self, window: &AppWindow) -> (f32, f32) {
+        if self.drag.borrow().anchor.row >= PANEL {
+            let top = window.get_side_body_top();
+            return (top, top + window.get_side_body_height());
+        }
+        (window.get_chat_top(), window.get_chat_bottom())
     }
 
     /// Whether a link under the pointer must not be followed.
@@ -216,6 +259,7 @@ impl Selection {
                 return;
             };
             drag.held = true;
+            drag.pressed = true;
             drag.press = (at.x - area.x, at.y - area.y);
             drag.anchor = End { row: area.row, ..End::default() };
             drag.anchored = area.cell;
@@ -239,10 +283,21 @@ impl Selection {
     /// Scroll while the pointer is held at the top or bottom of the chat.
     fn scroll(&self) {
         let window = self.window.unwrap();
-        let (top, bottom) = (window.get_chat_top(), window.get_chat_bottom());
+        let (top, bottom) = self.edges(&window);
         let Some(at) = self.drag.borrow().pointer else { return };
         let over = if at.y < top + 20.0 { at.y - top - 20.0 } else { (at.y - bottom + 20.0).max(0.0) };
-        if over != 0.0 && window.invoke_scroll_chat(over.clamp(-60.0, 60.0) * 0.6) {
+        if over == 0.0 {
+            return;
+        }
+        let by = over.clamp(-60.0, 60.0) * 0.6;
+        let moved = if self.drag.borrow().anchor.row >= PANEL {
+            window.set_side_nudge(by);
+            window.set_side_nudges(window.get_side_nudges().wrapping_add(1));
+            true
+        } else {
+            window.invoke_scroll_chat(by)
+        };
+        if moved {
             let _ = window.window().dispatch_event_with_result(WindowEvent::PointerMoved { position: at });
             self.moved(at);
         }
@@ -255,10 +310,12 @@ impl Selection {
     /// Hand the drag on when the pointer reached another row.
     fn follow(&self) {
         let window = self.window.unwrap();
-        let (top, bottom) = (window.get_chat_top(), window.get_chat_bottom());
+        let (top, bottom) = self.edges(&window);
         let mut drag = self.drag.borrow_mut();
         let Some(at) = drag.pointer.filter(|_| drag.held) else { return drag.working = false };
         let y = at.y.clamp(top + 1.0, bottom - 1.0);
+        let panel = drag.anchor.row >= PANEL;
+        drag.blocks.retain(|b| (b.row >= PANEL) == panel);
         let under = drag.blocks.iter().find(|b| (b.y..b.y + b.height).contains(&y)).map(|b| b.row);
         // Below the last row there is nothing more to reach.
         let last = drag.blocks.iter().max_by_key(|b| b.row).filter(|b| y >= b.y).map(|b| b.row);
