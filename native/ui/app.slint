@@ -131,6 +131,14 @@ export global Pointer {
     callback target(string, string);
 }
 
+// A finger resting on something, which asks for its menu.
+export global Touch {
+    in property <bool> on;
+    in-out property <bool> resting;
+    in-out property <length> x;
+    in-out property <length> y;
+}
+
 // A chat being dragged, and the pinned one it is held next to.
 export global Drag {
     in-out property <string> id;
@@ -1164,6 +1172,13 @@ component MessageRow inherits TouchArea {
     changed asks => {
         if self.has-hover && root.entry.id != "" {
             if root.entry.kind == RowKind.media { Pointer.target("media", root.entry.text); } else { Pointer.target("message", root.entry.id); }
+        }
+    }
+    changed has-hover => {
+        if Touch.on && root.entry.id != "" {
+            Touch.x = self.absolute-position.x + self.mouse-x;
+            Touch.y = self.absolute-position.y + self.mouse-y;
+            Touch.resting = self.has-hover;
         }
     }
     callback copy(string);
@@ -2826,7 +2841,11 @@ export component AppWindow inherits Window {
 
     in property <bool> signed-in;
     in property <bool> on-windows;
-    in property <bool> on-android;
+    in property <bool> on-android <=> Touch.on;
+    // The words of a message on a page of their own; empty while it is closed.
+    in-out property <string> select-text;
+    // Its purpose, and where it is.
+    callback picture-picked(string, string);
     in property <length> safe-top: 0px;
     in property <length> safe-bottom: 0px;
     private property <length> inset-top: max(root.safe-top, root.safe-area-insets.top);
@@ -2878,6 +2897,8 @@ export component AppWindow inherits Window {
     in-out property <int> wiki-chapter;
     in-out property <string> wiki-search;
     in-out property <string> wiki-picked;
+    // On a narrow window the list and the page take turns.
+    private property <bool> wiki-reading;
     in property <string> wiki-shown;
     in property <string> wiki-note;
     in property <string> wiki-made;
@@ -3305,8 +3326,8 @@ export component AppWindow inherits Window {
     in property <string> player-note;
 
     // Where the right click was, and the menu it opened.
-    in property <length> context-x;
-    in property <length> context-y;
+    in-out property <length> context-x;
+    in-out property <length> context-y;
     in-out property <[MenuItem]> context-items;
     out property <bool> over-composer: root.signed-in && !root.settings-open && !root.report-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
         && root.context-y > composer-area.absolute-position.y && root.context-x > root.nav-width && root.context-x < root.width - root.side-space;
@@ -3716,6 +3737,7 @@ export component AppWindow inherits Window {
                             }
                         }
                         changed content-y => {
+                            root.transcript-y = self.content-y;
                             if settle.running && root.arriving { root.resume(); }
                         }
                         changed content-height => { if root.follow { root.pin(); } }
@@ -5770,6 +5792,7 @@ export component AppWindow inherits Window {
     }
 
     if root.wiki-open: Rectangle {
+        init => { root.wiki-reading = false; }
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;
@@ -5788,6 +5811,7 @@ export component AppWindow inherits Window {
                     padding-left: root.compact ? 12px : 24px;
                     padding-right: root.compact ? 12px : 20px;
                     spacing: 12px;
+                    if root.compact && root.wiki-reading: Chip { text: "List"; height: 28px; clicked => { root.wiki-reading = false; } }
                     Text { text: "Memory Wiki"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
                     Text { horizontal-stretch: 1; min-width: 0px; text: root.wiki-made; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
                     Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
@@ -5813,6 +5837,7 @@ export component AppWindow inherits Window {
                                 root.wiki-search = "";
                                 root.wiki-picked = "";
                                 index-list.content-y = 0;
+                                root.wiki-reading = false;
                                 root.wiki-changed();
                             }
                         }
@@ -5821,7 +5846,8 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     vertical-stretch: 1;
                     VerticalLayout {
-                        width: clamp((root.width - root.nav-width) * 0.36, 170px, 310px);
+                        visible: !root.compact || !root.wiki-reading;
+                        width: !root.compact ? clamp((root.width - root.nav-width) * 0.36, 170px, 310px) : root.wiki-reading ? 0px : root.width;
                         spacing: 8px;
                         HorizontalLayout {
                             padding-left: 22px;
@@ -5842,14 +5868,15 @@ export component AppWindow inherits Window {
                                 for topic in root.wiki-topics: WikiTopicRow {
                                     topic: topic;
                                     current: topic.name == root.wiki-shown;
-                                    clicked => { root.wiki-picked = topic.name; root.wiki-changed(); }
+                                    clicked => { root.wiki-picked = topic.name; root.wiki-reading = true; root.wiki-changed(); }
                                 }
                             }
                             if root.wiki-note != "": Text { x: 24px; y: 10px; width: parent.width - 36px; text: root.wiki-note; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
                         }
                     }
-                    Rectangle { width: 1px; background: Theme.line; }
+                    if !root.compact: Rectangle { width: 1px; background: Theme.line; }
                     Rectangle {
+                        visible: !root.compact || root.wiki-reading;
                         horizontal-stretch: 1;
                         private property <string> shown: root.wiki-shown;
                         changed shown => { page-list.content-y = 0; }
@@ -6036,8 +6063,11 @@ export component AppWindow inherits Window {
             root.group-manage = manage;
         }
         property <string> seat-filter;
-        property <length> list-width: clamp((root.width - root.sidebar-width) * 0.3, 170px, 250px);
-        property <length> room-width: root.width - root.nav-width - list-width - 1px;
+        // On a narrow window the list and the group take turns.
+        property <bool> inside;
+        property <bool> listed: !root.compact || !(inside || form);
+        property <length> list-width: !root.compact ? clamp((root.width - root.sidebar-width) * 0.3, 170px, 250px) : listed ? root.width : 0px;
+        property <length> room-width: root.width - root.nav-width - (root.compact ? 0px : list-width + 1px);
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;
@@ -6056,18 +6086,20 @@ export component AppWindow inherits Window {
         VerticalLayout {
             HorizontalLayout {
                 padding: 12px;
-                padding-left: 24px;
-                padding-right: 20px;
-                spacing: 12px;
-                Text { text: "Groups"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
-                Text { horizontal-stretch: 1; min-width: 0px; text: root.group-new ? "New group" : root.group-manage ? "Group settings" : root.group-name; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                if root.group-id != "" && !form: Chip { text: "Group settings"; quiet: true; height: 28px; clicked => { open-form(true); } }
+                padding-left: root.compact ? 12px : 24px;
+                padding-right: root.compact ? 12px : 20px;
+                spacing: root.compact ? 8px : 12px;
+                if root.compact && inside && !form: Chip { text: "List"; height: 28px; clicked => { inside = false; } }
+                if !root.compact || listed: Text { text: "Groups"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.group-new ? "New group" : root.group-manage ? "Group settings" : root.compact && listed ? "" : root.group-name; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                if root.group-id != "" && !form && (!root.compact || inside): Chip { text: root.compact ? "Settings" : "Group settings"; quiet: true; height: 28px; clicked => { open-form(true); } }
                 Chip { text: "Back to chat"; height: 28px; clicked => { root.page = ""; } }
             }
             Rectangle { height: 1px; background: Theme.line; }
             HorizontalLayout {
                 vertical-stretch: 1;
                 VerticalLayout {
+                    visible: listed;
                     width: list-width;
                     padding: 10px;
                     spacing: 8px;
@@ -6080,7 +6112,7 @@ export component AppWindow inherits Window {
                             for item in root.groups: GroupRow {
                                 item: item;
                                 current: item.id == root.group-id && !root.group-new;
-                                clicked => { root.group-new = false; root.group-manage = false; root.open-group(item.id); }
+                                clicked => { root.group-new = false; root.group-manage = false; inside = true; root.open-group(item.id); }
                             }
                         }
                         if root.groups-note != "" && (root.groups.length == 0 || !root.group-new): Text {
@@ -6094,7 +6126,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                Rectangle { width: 1px; background: Theme.line; }
+                if !root.compact: Rectangle { width: 1px; background: Theme.line; }
                 if form: Rectangle {
                     property <length> column: min(420px, room-width - 36px);
                     horizontal-stretch: 1;
@@ -6203,7 +6235,7 @@ export component AppWindow inherits Window {
                             }
                             Rectangle { horizontal-stretch: 1; }
                             Chip { text: "Cancel"; quiet: true; clicked => { root.group-new = false; root.group-manage = false; } }
-                            if root.group-new: Chip { text: "Create"; primary: true; enabled: root.group-chosen >= 2; clicked => { root.make-group(); } }
+                            if root.group-new: Chip { text: "Create"; primary: true; enabled: root.group-chosen >= 2; clicked => { inside = true; root.make-group(); } }
                             if root.group-manage: Chip {
                                 text: "Save";
                                 primary: true;
@@ -6213,7 +6245,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                if !form: VerticalLayout {
+                if !form && (!root.compact || inside): VerticalLayout {
                     horizontal-stretch: 1;
                     Rectangle {
                         vertical-stretch: 1;
@@ -7171,6 +7203,65 @@ export component AppWindow inherits Window {
             padding-left: 12px;
             padding-right: 12px;
             Text { min-width: 0px; text: drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+        }
+    }
+    private property <length> rested-y;
+    private property <length> transcript-y;
+    private property <bool> resting: Touch.resting;
+    changed resting => { root.rested-y = transcript-y; }
+    Timer {
+        interval: 450ms;
+        running: Touch.resting;
+        triggered => {
+            Touch.resting = false;
+            // It was scrolling after all.
+            if abs((root.transcript-y - root.rested-y) / 1px) < 6 && root.context-items.length == 0 {
+                root.context-x = Touch.x;
+                root.context-y = Touch.y;
+                root.ask(false);
+            }
+        }
+    }
+    if root.select-text != "": Rectangle {
+        background: Theme.bg;
+        TouchArea { }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape || event.text == Key.Back { root.select-text = ""; return accept; }
+                return reject;
+            }
+            VerticalLayout {
+                padding-top: root.inset-top;
+                padding-bottom: root.inset-bottom;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Text { horizontal-stretch: 1; min-width: 0px; text: "Select text"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                    Chip { text: "Copy all"; height: 32px; clicked => { root.copy(root.select-text); root.select-text = ""; } }
+                    Chip { text: "Close"; height: 32px; clicked => { root.select-text = ""; } }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                select-view := Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: select-words.height + 32px;
+                    select-words := TextInput {
+                        init => { self.focus(); }
+                        x: 16px;
+                        y: 16px;
+                        width: select-view.width - 32px;
+                        height: self.preferred-height;
+                        text: root.select-text;
+                        read-only: true;
+                        single-line: false;
+                        wrap: word-wrap;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.accent-ink;
+                    }
+                }
+            }
         }
     }
     if root.context-items.length > 0: TouchArea {

@@ -97,7 +97,8 @@ mod desktop {
             let area = (at.x, at.y, size.width as i32, size.height as i32);
             if let Some((x, y, width, height)) = rescued(area, &screens).filter(|_| !native.is_maximized()) {
                 // The size is set without the frame around it.
-                let frame = (size.width.saturating_sub(inner.width), size.height.saturating_sub(inner.height));
+                let frame =
+                    (size.width.saturating_sub(inner.width), size.height.saturating_sub(inner.height));
                 let (width, height) =
                     ((width as u32).saturating_sub(frame.0), (height as u32).saturating_sub(frame.1));
                 window.window().set_position(PhysicalPosition::new(x, y));

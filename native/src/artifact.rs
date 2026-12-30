@@ -254,41 +254,41 @@ fn draw(order: &Order) -> Result<String, String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-    let failed = |error: std::io::Error| error.to_string();
-    let mut process = Process::new(std::env::current_exe().map_err(failed)?);
-    process.arg(DRAW).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        process.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = process.spawn().map_err(failed)?;
-    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-    let order = serde_json::to_vec(order).map_err(|error| error.to_string())?;
-    let answer = std::thread::spawn(move || {
-        if let Some(mut stdin) = stdin {
-            let _ = stdin.write_all(&order);
+        let failed = |error: std::io::Error| error.to_string();
+        let mut process = Process::new(std::env::current_exe().map_err(failed)?);
+        process.arg(DRAW).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            process.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut answer = String::new();
-        stdout.map(|mut stdout| stdout.read_to_string(&mut answer));
-        answer
-    });
-    let start = Instant::now();
-    let ended = loop {
-        match child.try_wait().map_err(failed)? {
-            Some(status) => break status.success(),
-            None if start.elapsed() > PATIENCE => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("It took too long to draw.".into());
+        let mut child = process.spawn().map_err(failed)?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let order = serde_json::to_vec(order).map_err(|error| error.to_string())?;
+        let answer = std::thread::spawn(move || {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(&order);
             }
-            None => std::thread::sleep(Duration::from_millis(15)),
-        }
-    };
-    let answer: Option<Result<String, String>> =
-        answer.join().ok().filter(|_| ended).and_then(|answer| serde_json::from_str(&answer).ok());
-    answer.unwrap_or_else(|| Err("It could not be drawn.".into()))
+            let mut answer = String::new();
+            stdout.map(|mut stdout| stdout.read_to_string(&mut answer));
+            answer
+        });
+        let start = Instant::now();
+        let ended = loop {
+            match child.try_wait().map_err(failed)? {
+                Some(status) => break status.success(),
+                None if start.elapsed() > PATIENCE => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("It took too long to draw.".into());
+                }
+                None => std::thread::sleep(Duration::from_millis(15)),
+            }
+        };
+        let answer: Option<Result<String, String>> =
+            answer.join().ok().filter(|_| ended).and_then(|answer| serde_json::from_str(&answer).ok());
+        answer.unwrap_or_else(|| Err("It could not be drawn.".into()))
     }
 }
 

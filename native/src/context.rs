@@ -11,7 +11,7 @@ use crate::{
     app::Shared,
     client::Command,
     code, platform,
-    select::Selection,
+    select::{self, Selection},
     sessions,
     ui::{AppWindow, MenuItem, Pointer},
 };
@@ -91,6 +91,16 @@ pub fn wire(
                         &[("reply", "Reply"), ("quote", "Quote (Ctrl+L)"), ("copy", "Copy (Ctrl+C)")],
                     );
                 }
+                Some("message") if window.get_on_android() => {
+                    // Dragging a finger scrolls, so text is picked on a page of its own.
+                    let items = [
+                        ("reply", "Reply"),
+                        ("quote", "Quote message"),
+                        ("copy", "Copy message"),
+                        ("select", "Select text"),
+                    ];
+                    show(&window, &items);
+                }
                 Some("message") => {
                     let items = [("reply", "Reply"), ("quote", "Quote message"), ("copy", "Copy message")];
                     show(&window, &items);
@@ -131,6 +141,10 @@ pub fn wire(
             }
             ("session", action) => sessions::pick(&window, &state, &tx, action, id),
             (_, action) => {
+                if action == "select" {
+                    let text = select::message(&state.borrow(), &id);
+                    return window.set_select_text(text.into());
+                }
                 let whole = |id: &str| {
                     let state = state.borrow();
                     state.view.messages.iter().find(|m| m.id == id).map(|m| m.text.clone())

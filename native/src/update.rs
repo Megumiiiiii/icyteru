@@ -13,7 +13,10 @@ use crate::ui::AppWindow;
 
 /// Set by the build that makes the installer; others have nothing to update.
 pub const VERSION: Option<&str> = option_env!("ICYTERU_NATIVE_VERSION");
+#[cfg(not(target_os = "android"))]
 const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/native/native.json";
+#[cfg(target_os = "android")]
+const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/native/native-android.json";
 /// The same key signs the updates of the main app.
 const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3NzhDMTY3NTdDN0FCNzUKUldSMXE4ZFhaOEY0aDFKVEZmOXNGbm1rZnZ5YlY1eGFLMWw0aUNsYzZzRy80eUlmNHpOOFlPN1cK";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -33,6 +36,9 @@ fn newer(offered: &str, own: &str) -> bool {
 }
 
 fn file_name(version: &str) -> String {
+    if cfg!(target_os = "android") {
+        return format!("icyteru-native-{version}.apk");
+    }
     format!("icyteru-native-setup-{version}.exe")
 }
 
@@ -55,7 +61,8 @@ fn check(installer: &[u8], build: &Build, key: &str) -> Result<(), String> {
 
 fn client() -> Result<reqwest::Client, String> {
     let agent = concat!("IcyteruNative/", env!("CARGO_PKG_VERSION"));
-    let built = reqwest::Client::builder().user_agent(agent).connect_timeout(Duration::from_secs(15)).build();
+    let built =
+        crate::gateway::client_builder().user_agent(agent).connect_timeout(Duration::from_secs(15)).build();
     built.map_err(|error| error.to_string())
 }
 
@@ -82,9 +89,23 @@ async fn download(build: &Build, progress: impl Fn(f32)) -> Result<PathBuf, Stri
         }
     }
     check(&installer, build, KEY)?;
-    let path = std::env::temp_dir().join(file_name(&build.version));
+    let folder = std::env::temp_dir().join("icyteru-native");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(file_name(&build.version));
     std::fs::write(&path, installer).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+#[cfg(target_os = "android")]
+fn start(path: &std::path::Path) -> Result<(), String> {
+    crate::android::open_file(path, "application/vnd.android.package-archive")
+}
+
+#[cfg(not(target_os = "android"))]
+fn start(path: &std::path::Path) -> Result<(), String> {
+    let mut installer = std::process::Command::new(path);
+    installer.args(["/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1"]);
+    installer.spawn().map(drop).map_err(|error| error.to_string())
 }
 
 pub fn wire(window: &AppWindow, runtime: &tokio::runtime::Handle) {
@@ -123,14 +144,14 @@ pub fn wire(window: &AppWindow, runtime: &tokio::runtime::Handle) {
             if let (true, Some(build)) = (install, &found) {
                 show("Downloading…".into(), None, true);
                 let progress = |part: f32| show(format!("Downloading… {:.0}%", part * 100.0), None, true);
-                let started = download(build, progress).await.and_then(|path| {
-                    let mut installer = std::process::Command::new(path);
-                    installer.args(["/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1"]);
-                    installer.spawn().map_err(|error| error.to_string())
-                });
+                let started = download(build, progress).await.and_then(|path| start(&path));
                 match started {
+                    // Android asks first, and ends the app by itself.
+                    Ok(()) if cfg!(target_os = "android") => {
+                        show("Android asks whether to install it.".into(), None, false);
+                    }
                     // The installer needs the program file free.
-                    Ok(_) => {
+                    Ok(()) => {
                         crate::report::note("quit", "for an update");
                         let _ = slint::quit_event_loop();
                     }

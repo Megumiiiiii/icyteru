@@ -441,6 +441,24 @@ pub fn zoom(window: &AppWindow, state: &State) {
     }
 }
 
+fn picked(window: &AppWindow, state: &mut State, path: &std::path::Path) {
+    state.settings.background = path.to_string_lossy().into_owned();
+    // The same file may have other contents by now.
+    state.backdrop.file.clear();
+    paint(window, state);
+    let _ = state.settings.save();
+}
+
+/// A picture that Android handed over. It lies in the cache, which may be emptied any time.
+#[cfg(target_os = "android")]
+pub fn picked_copy(window: &AppWindow, state: &mut State, path: &std::path::Path) {
+    let Some(own) = crate::settings::home().map(|home| home.join("background")) else { return };
+    match std::fs::copy(path, &own) {
+        Ok(_) => picked(window, state, &own),
+        Err(error) => window.set_notice(format!("Could not keep that picture: {error}").into()),
+    }
+}
+
 pub fn wire(window: &AppWindow, state: &Shared) {
     let names = FONTS.map(|(label, _)| slint::SharedString::from(label));
     window.set_fonts(Rc::new(VecModel::from(names.to_vec())).into());
@@ -521,21 +539,16 @@ pub fn wire(window: &AppWindow, state: &Shared) {
     window.on_pick_background(move || {
         #[cfg(target_os = "android")]
         {
-            let _ = &shared;
-            weak.unwrap().set_notice("Picking custom backgrounds on Android is coming soon.".into());
-            return;
+            let _ = (&weak, &shared);
+            crate::android::pick_image("background");
         }
         #[cfg(not(target_os = "android"))]
         {
-        let picked = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file();
-        if let Some(path) = picked {
-            let mut state = shared.borrow_mut();
-            state.settings.background = path.to_string_lossy().into_owned();
-            // The same file may have other contents by now.
-            state.backdrop.file.clear();
-            paint(&weak.unwrap(), &mut state);
-            let _ = state.settings.save();
-        }
+            let chosen =
+                rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file();
+            if let Some(path) = chosen {
+                picked(&weak.unwrap(), &mut shared.borrow_mut(), &path);
+            }
         }
     });
 

@@ -11,17 +11,31 @@ android {
         applicationId = "dev.megumii.icyteru.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = System.getenv("ICYTERU_NATIVE_CODE")?.toInt() ?: 1
+        versionName = System.getenv("ICYTERU_NATIVE_VERSION") ?: "0.0.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
     }
 
+    // The key of the main app. Android only updates an app signed with the same one.
+    val keystore = System.getenv("ANDROID_KEYSTORE_PATH")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
         debug {
             isDebuggable = true
@@ -39,7 +53,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Unpacked, so that the host of interactive artifacts can be started (host.c).
+            useLegacyPackaging = true
         }
     }
 }

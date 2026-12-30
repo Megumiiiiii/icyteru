@@ -246,6 +246,42 @@ impl Settings {
     }
 }
 
+/// Secrets on Android: files encrypted with a key that never leaves the phone's keystore.
+#[cfg(target_os = "android")]
+mod sealed {
+    use super::{PathBuf, fs, home};
+
+    fn paths(name: &str) -> Option<(PathBuf, PathBuf)> {
+        let dir = home()?;
+        // The second is how the first builds kept it, readable for anyone with the files.
+        Some((dir.join(format!("{name}.sealed")), dir.join(format!("{name}.json"))))
+    }
+
+    pub fn read(name: &str) -> Option<String> {
+        let (path, plain) = paths(name)?;
+        if let Ok(raw) = fs::read_to_string(&path) {
+            return crate::android::unseal(&raw);
+        }
+        let raw = fs::read_to_string(&plain).ok()?;
+        let _ = write(name, &raw);
+        Some(raw)
+    }
+
+    pub fn write(name: &str, text: &str) -> Result<(), String> {
+        let (path, plain) = paths(name).ok_or("No app data folder.")?;
+        let raw = crate::android::seal(text)?;
+        fs::write(path, raw).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(plain);
+        Ok(())
+    }
+
+    pub fn remove(name: &str) {
+        if let Some((path, plain)) = paths(name) {
+            let _ = (fs::remove_file(path), fs::remove_file(plain));
+        }
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn vault(account: &str) -> Option<keyring::Entry> {
     if std::env::var_os(HOME).is_some() {
@@ -263,8 +299,7 @@ fn entry() -> Option<keyring::Entry> {
 pub fn load_relay() -> Relay {
     #[cfg(target_os = "android")]
     {
-        let raw = home().and_then(|dir| fs::read(dir.join("relay.json")).ok()).unwrap_or_default();
-        return serde_json::from_slice(&raw).unwrap_or_default();
+        return sealed::read(RELAY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -280,10 +315,7 @@ pub fn load_relay() -> Relay {
 pub fn save_relay(relay: &Relay) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        let dir = home().ok_or("No app data folder.")?;
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let raw = serde_json::to_vec(relay).map_err(|e| e.to_string())?;
-        return fs::write(dir.join("relay.json"), raw).map_err(|e| e.to_string());
+        return sealed::write(RELAY, &serde_json::to_string(relay).map_err(|e| e.to_string())?);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -296,8 +328,7 @@ pub fn save_relay(relay: &Relay) -> Result<(), String> {
 pub fn load_credentials() -> Option<Credentials> {
     #[cfg(target_os = "android")]
     {
-        let raw = fs::read(home()?.join("credentials.json")).ok()?;
-        return serde_json::from_slice(&raw).ok();
+        return serde_json::from_str(&sealed::read("credentials")?).ok();
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -312,10 +343,7 @@ pub fn load_credentials() -> Option<Credentials> {
 pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        let dir = home().ok_or("No app data folder.")?;
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let raw = serde_json::to_vec(creds).map_err(|e| e.to_string())?;
-        return fs::write(dir.join("credentials.json"), raw).map_err(|e| e.to_string());
+        return sealed::write("credentials", &serde_json::to_string(creds).map_err(|e| e.to_string())?);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -328,10 +356,7 @@ pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
 pub fn clear_credentials() {
     #[cfg(target_os = "android")]
     {
-        if let Some(dir) = home() {
-            let _ = fs::remove_file(dir.join("credentials.json"));
-        }
-        return;
+        return sealed::remove("credentials");
     }
     #[cfg(not(target_os = "android"))]
     if let Some(entry) = entry() {

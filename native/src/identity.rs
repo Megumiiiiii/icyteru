@@ -118,6 +118,19 @@ fn read(path: &Path) -> Result<DynamicImage, String> {
     read().map_err(|error| format!("Could not read that picture: {error}"))
 }
 
+/// Put a chosen picture into the open dialog.
+pub fn picked(window: &AppWindow, state: &mut State, path: &Path) {
+    match read(path) {
+        Ok(picture) => {
+            state.identity.frame = Some(Frame::new(picture));
+            state.identity.removed = false;
+            window.set_identity_note("".into());
+            paint(window, state);
+        }
+        Err(error) => window.set_identity_note(error.into()),
+    }
+}
+
 pub fn png(picture: RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let written = DynamicImage::from(picture).write_to(&mut bytes, image::ImageFormat::Png);
@@ -174,26 +187,16 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         #[cfg(target_os = "android")]
         {
             let _ = (&weak, &shared);
-            weak.unwrap().set_identity_note("Picking avatar images on Android is coming soon.".into());
-            return;
+            crate::android::pick_image("avatar");
         }
         #[cfg(not(target_os = "android"))]
         {
-        let dialog = rfd::FileDialog::new().set_title("Choose a picture");
-        let Some(path) = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file() else {
-            return;
-        };
-        let window = weak.unwrap();
-        match read(&path) {
-            Ok(picture) => {
-                let mut state = shared.borrow_mut();
-                state.identity.frame = Some(Frame::new(picture));
-                state.identity.removed = false;
-                window.set_identity_note("".into());
-                paint(&window, &state);
-            }
-            Err(error) => window.set_identity_note(error.into()),
-        }
+            let dialog = rfd::FileDialog::new().set_title("Choose a picture");
+            let Some(path) = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_file()
+            else {
+                return;
+            };
+            picked(&weak.unwrap(), &mut shared.borrow_mut(), &path);
         }
     });
     let (weak, shared) = (window.as_weak(), state.clone());

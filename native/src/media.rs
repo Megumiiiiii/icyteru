@@ -257,13 +257,21 @@ pub fn pick_target(name: &str) -> Option<std::path::PathBuf> {
     }
     #[cfg(target_os = "android")]
     {
-        let folder = crate::android::data_dir()?.join("downloads");
+        // On the way to the Downloads of the phone; see `saved_note`.
+        let folder = std::env::temp_dir().join("saving");
         let _ = std::fs::create_dir_all(&folder);
-        Some(folder.join(name))
+        Some(folder.join(name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_")))
     }
 }
 
+/// The last step of every save.
 pub fn saved_note(target: &Path, saved: Result<(), String>) -> String {
+    #[cfg(target_os = "android")]
+    return match saved.and_then(|()| crate::android::publish(target)) {
+        Ok(()) => format!("Saved to Downloads: {}", target.file_name().unwrap_or_default().to_string_lossy()),
+        Err(error) => format!("Could not save that file: {error}"),
+    };
+    #[cfg(not(target_os = "android"))]
     match saved {
         Ok(()) => format!("Saved to {}", target.display()),
         Err(error) => format!("Could not save that file: {error}"),
@@ -289,8 +297,7 @@ fn open_picture(bytes: &[u8]) -> Result<(), String> {
     }
     #[cfg(target_os = "android")]
     {
-        let _ = path;
-        Err("Opening external viewers is not supported on Android yet.".into())
+        crate::android::open_file(&path, format.to_mime_type())
     }
 }
 

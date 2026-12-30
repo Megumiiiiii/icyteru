@@ -185,40 +185,40 @@ fn paste(window: &AppWindow, state: &Shared) -> bool {
     }
     #[cfg(not(target_os = "android"))]
     {
-    let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
-    if let Ok(paths) = clipboard.get().file_list()
-        && !paths.is_empty()
-    {
-        add_paths(window, paths);
-        return true;
-    }
-    // Programs often offer text together with a rendering of it; prefer the text.
-    if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
-        return false;
-    }
-    let Ok(picture) = clipboard.get_image() else { return false };
-    let (width, height) = (picture.width as u32, picture.height as u32);
-    let Some(picture) = image::RgbaImage::from_raw(width, height, picture.bytes.into_owned()) else {
-        return false;
-    };
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    if picture.write_to(&mut bytes, image::ImageFormat::Png).is_err() {
-        return false;
-    }
-    let count = state.borrow().composer.files.len() + 1;
-    let file = Attachment {
-        name: format!("pasted-{count}.png"),
-        mime: "image/png".into(),
-        bytes: Arc::new(bytes.into_inner()),
-    };
-    let mut state = state.borrow_mut();
-    if window.get_page() == "groups" {
-        groups::add_files(window, &mut state, vec![ops::compress_image(file)]);
-        return true;
-    }
-    state.composer.files.push(ops::compress_image(file));
-    paint_files(window, &state.composer.files);
-    true
+        let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
+        if let Ok(paths) = clipboard.get().file_list()
+            && !paths.is_empty()
+        {
+            add_paths(window, paths);
+            return true;
+        }
+        // Programs often offer text together with a rendering of it; prefer the text.
+        if clipboard.get_text().is_ok_and(|text| !text.is_empty()) {
+            return false;
+        }
+        let Ok(picture) = clipboard.get_image() else { return false };
+        let (width, height) = (picture.width as u32, picture.height as u32);
+        let Some(picture) = image::RgbaImage::from_raw(width, height, picture.bytes.into_owned()) else {
+            return false;
+        };
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        if picture.write_to(&mut bytes, image::ImageFormat::Png).is_err() {
+            return false;
+        }
+        let count = state.borrow().composer.files.len() + 1;
+        let file = Attachment {
+            name: format!("pasted-{count}.png"),
+            mime: "image/png".into(),
+            bytes: Arc::new(bytes.into_inner()),
+        };
+        let mut state = state.borrow_mut();
+        if window.get_page() == "groups" {
+            groups::add_files(window, &mut state, vec![ops::compress_image(file)]);
+            return true;
+        }
+        state.composer.files.push(ops::compress_image(file));
+        paint_files(window, &state.composer.files);
+        true
     }
 }
 

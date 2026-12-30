@@ -2,7 +2,7 @@
 //! file picking, clipboard, URL opening, and callbacks from `IcyteruNativeActivity`.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -49,11 +49,8 @@ pub fn log_error(msg: &str) {
 /// LLVM 20 / NDK r29). Exporting it here satisfies the dynamic linker on NDK r27/r28.
 #[unsafe(export_name = "_ZNSt6__ndk113__hash_memoryEPKvm")]
 pub unsafe extern "C" fn cxx_hash_memory(data: *const u8, len: usize) -> usize {
-    let bytes = if data.is_null() || len == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(data, len) }
-    };
+    let bytes =
+        if data.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         h ^= b as u64;
@@ -70,6 +67,11 @@ pub fn android_main(app: slint::android::AndroidApp) {
     }));
     log_info("android_main entered");
     if let Some(dir) = app.internal_data_path() {
+        // The usual temporary folder belongs to the shell; ours is beside the data.
+        if let Some(own) = dir.parent() {
+            // SAFETY: nothing else runs yet that could read the environment.
+            unsafe { std::env::set_var("TMPDIR", own.join("cache")) };
+        }
         let _ = DATA_DIR.set(dir);
     }
     unsafe {
@@ -125,11 +127,76 @@ pub fn bind_window(weak: slint::Weak<AppWindow>, commands: tokio::sync::mpsc::Un
     }
 }
 
-fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Result<R, String>) -> Result<R, String> {
+fn with_activity<R>(
+    f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Result<R, String>,
+) -> Result<R, String> {
     let vm = VM.get().ok_or("Android VM not initialized")?;
     let activity = ACTIVITY.get().ok_or("Android activity not initialized")?;
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
     f(&mut env, activity.as_obj())
+}
+
+/// Call a method of the activity that takes and gives only text.
+fn ask(method: &str, given: &[&str]) -> Result<String, String> {
+    with_activity(|env, activity| {
+        let mut texts = Vec::with_capacity(given.len());
+        for text in given {
+            texts.push(env.new_string(text).map_err(|e| e.to_string())?);
+        }
+        let values: Vec<JValue> = texts.iter().map(|text| JValue::Object(text)).collect();
+        let signature = format!("({})Ljava/lang/String;", "Ljava/lang/String;".repeat(given.len()));
+        let answer = env.call_method(activity, method, signature, &values).and_then(|answer| answer.l());
+        if answer.is_err() {
+            let _ = env.exception_clear();
+        }
+        let answer = JString::from(answer.map_err(|e| e.to_string())?);
+        let answer: String = env.get_string(&answer).map_err(|e| e.to_string())?.into();
+        Ok(answer)
+    })
+}
+
+/// For methods that answer with what went wrong.
+fn tell(method: &str, given: &[&str]) -> Result<(), String> {
+    let trouble = ask(method, given)?;
+    if trouble.is_empty() { Ok(()) } else { Err(trouble) }
+}
+
+/// Move a file of ours to the Downloads of the phone.
+pub fn publish(path: &Path) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    tell("publish", &[&path.to_string_lossy(), &name])
+}
+
+/// Hand a file in our cache to another app.
+pub fn open_file(path: &Path, mime: &str) -> Result<(), String> {
+    tell("openFile", &[&path.to_string_lossy(), mime])
+}
+
+pub fn seal(text: &str) -> Result<String, String> {
+    let sealed = ask("seal", &[text])?;
+    if sealed.is_empty() { Err("The keystore of this phone refused it.".into()) } else { Ok(sealed) }
+}
+
+pub fn unseal(sealed: &str) -> Option<String> {
+    ask("unseal", &[sealed]).ok().filter(|text| !text.is_empty())
+}
+
+/// Starts a second process that only runs an interactive artifact (android/host.c).
+pub fn host() -> Result<std::process::Command, String> {
+    let folder = PathBuf::from(ask("libraryDir", &[])?);
+    let mut process = std::process::Command::new(folder.join("libicyteru_host.so"));
+    process.arg(folder.join("libicyteru_native.so")).env("LD_LIBRARY_PATH", &folder);
+    Ok(process)
+}
+
+/// Pick a picture; it comes back to `AppWindow.picture-picked` with the same purpose.
+pub fn pick_image(purpose: &str) {
+    let _ = with_activity(|env, activity| {
+        let purpose = env.new_string(purpose).map_err(|e| e.to_string())?;
+        env.call_method(activity, "pickImage", "(Ljava/lang/String;)V", &[JValue::Object(&purpose)])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    });
 }
 
 pub fn show_notification(
@@ -165,13 +232,8 @@ pub fn show_notification(
 pub fn open_url(url: &str) -> Result<(), String> {
     with_activity(|env, activity| {
         let j_url = env.new_string(url).map_err(|e| e.to_string())?;
-        env.call_method(
-            activity,
-            "openUrl",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&j_url)],
-        )
-        .map_err(|e| e.to_string())?;
+        env.call_method(activity, "openUrl", "(Ljava/lang/String;)V", &[JValue::Object(&j_url)])
+            .map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -179,13 +241,8 @@ pub fn open_url(url: &str) -> Result<(), String> {
 pub fn copy_text(text: &str) -> Result<(), String> {
     with_activity(|env, activity| {
         let j_text = env.new_string(text).map_err(|e| e.to_string())?;
-        env.call_method(
-            activity,
-            "copyText",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&j_text)],
-        )
-        .map_err(|e| e.to_string())?;
+        env.call_method(activity, "copyText", "(Ljava/lang/String;)V", &[JValue::Object(&j_text)])
+            .map_err(|e| e.to_string())?;
         Ok(())
     })
 }
@@ -286,6 +343,23 @@ pub extern "system" fn Java_dev_megumii_icyteru_nativeapp_IcyteruNativeActivity_
     if let Some(weak) = weak {
         let _ = weak.upgrade_in_event_loop(move |window| {
             crate::composer::add_paths(&window, picked);
+        });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_megumii_icyteru_nativeapp_IcyteruNativeActivity_nativeOnImagePicked(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    purpose: JString<'_>,
+    path: JString<'_>,
+) {
+    let purpose: String = env.get_string(&purpose).map(Into::into).unwrap_or_default();
+    let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
+    let weak = WINDOW.lock().ok().and_then(|slot| slot.clone());
+    if let Some(weak) = weak {
+        let _ = weak.upgrade_in_event_loop(move |window| {
+            window.invoke_picture_picked(purpose.into(), path.into());
         });
     }
 }

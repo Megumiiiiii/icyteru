@@ -8,18 +8,32 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Thin NativeActivity wrapper for the Slint/Rust `icyteru_native` library.
@@ -34,10 +48,22 @@ class IcyteruNativeActivity : NativeActivity() {
         const val EXTRA_PROFILE = "profile"
         private const val REQ_POST_NOTIFICATIONS = 1001
         private const val REQ_PICK_FILES = 1002
+        private const val REQ_PICK_IMAGE = 1003
+        private const val SECRETS_KEY = "icyteru-secrets"
+        private const val PURPOSE = "purpose"
+    }
+
+    // What the picture being picked is for; the activity may be recreated meanwhile.
+    private var picturePurpose = ""
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PURPOSE, picturePurpose)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        picturePurpose = savedInstanceState?.getString(PURPOSE) ?: ""
         createMessageChannel()
         requestNotificationPermissionIfNeeded()
         window.decorView.post { pushSystemBarInsets() }
@@ -179,9 +205,116 @@ class IcyteruNativeActivity : NativeActivity() {
         }
     }
 
+    fun pickImage(purpose: String) {
+        runOnUiThread {
+            picturePurpose = purpose
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_IMAGE)
+        }
+    }
+
+    /** Moves a file of the app to the Downloads everyone sees. Returns what went wrong, or nothing. */
+    fun publish(path: String, name: String): String {
+        val source = File(path)
+        return try {
+            val extension = name.substringAfterLast('.', "").lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return "Android gave no place for it"
+                try {
+                    val output = contentResolver.openOutputStream(uri) ?: throw IOException("Android did not open it")
+                    output.use { out -> source.inputStream().use { it.copyTo(out) } }
+                } catch (error: Throwable) {
+                    contentResolver.delete(uri, null, null)
+                    throw error
+                }
+                contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            } else {
+                // Older versions want a permission for the shared folder; this one needs none.
+                val folder = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return "There is no storage"
+                source.copyTo(File(folder, name), overwrite = true)
+            }
+            source.delete()
+            ""
+        } catch (error: Throwable) {
+            error.message ?: error.javaClass.simpleName
+        }
+    }
+
+    /** Hands a file of the app's cache to whatever opens its kind. Returns what went wrong, or nothing. */
+    fun openFile(path: String, mime: String): String {
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", File(path))
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+            ""
+        } catch (error: Throwable) {
+            error.message ?: error.javaClass.simpleName
+        }
+    }
+
+    fun libraryDir(): String = applicationInfo.nativeLibraryDir
+
+    /** The key stays in the keystore of the phone, so a copy of the app's files is worth nothing. */
+    private fun secretsKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(SECRETS_KEY, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        generator.init(
+            KeyGenParameterSpec.Builder(SECRETS_KEY, purposes)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    /** Encrypted, or empty when the keystore would not. */
+    fun seal(text: String): String {
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, secretsKey())
+            Base64.encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()), Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun unseal(sealed: String): String {
+        return try {
+            val raw = Base64.decode(sealed, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretsKey(), GCMParameterSpec(128, raw, 0, 12))
+            String(cipher.doFinal(raw, 12, raw.size - 12))
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_IMAGE) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) return
+            val path = copyUriToCache(uri, File(cacheDir, "picked").apply { mkdirs() }) ?: return
+            try { nativeOnImagePicked(picturePurpose, path) } catch (_: UnsatisfiedLinkError) {}
+            return
+        }
         if (requestCode != REQ_PICK_FILES || resultCode != Activity.RESULT_OK || data == null) return
         val uris = mutableListOf<Uri>()
         data.clipData?.let { clip ->
@@ -228,6 +361,7 @@ class IcyteruNativeActivity : NativeActivity() {
     private external fun nativeOnInsetsChanged(topDp: Float, bottomDp: Float)
     private external fun nativeOnNotificationOpen(session: String, profile: String)
     private external fun nativeOnFilesPicked(paths: Array<String>)
+    private external fun nativeOnImagePicked(purpose: String, path: String)
 
     private fun safeForegroundChanged(foreground: Boolean) {
         try { nativeOnForegroundChanged(foreground) } catch (_: UnsatisfiedLinkError) {}

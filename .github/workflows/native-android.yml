@@ -1,7 +1,7 @@
 name: Native Android build
 
-# Builds the webview-free Slint/Rust Android APK (arm64-v8a) under native/.
-# Produces an installable artifact alongside the Windows native build.
+# Builds the webview-free Slint/Rust Android APK (arm64-v8a) under native/ and puts it
+# in the pre-release `native`, which the app updates itself from.
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
       - '.github/workflows/native-android.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: native-android-${{ github.ref }}
@@ -25,6 +25,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # Near the numbers of the Windows builds, which began earlier.
+      - name: Number this build
+        run: |
+          number=$((GITHUB_RUN_NUMBER + 60))
+          echo "ICYTERU_NATIVE_CODE=$number" >> "$GITHUB_ENV"
+          echo "ICYTERU_NATIVE_VERSION=0.0.1.$number" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -77,28 +84,50 @@ jobs:
           fi
           "$LLVM/llvm-nm" -D "$SO" | grep -E "ANativeActivity_onCreate|android_main"
           ls -lh "$SO"
+          ./packaging/build-host.sh
 
       - name: Package APK with Gradle
         working-directory: native/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/icyteru.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set; the APK would get a new signing key."
+            exit 1
+          fi
+          (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH")
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
+          rm -f "$ANDROID_KEYSTORE_PATH"
           mkdir -p ../dist
-          cp app/build/outputs/apk/debug/app-debug.apk ../dist/icyteru-native-android.apk
+          cp app/build/outputs/apk/release/app-release.apk "../dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
 
       - name: Verify APK signature
         run: |
           set -euo pipefail
-          APK="native/dist/icyteru-native-android.apk"
+          APK="native/dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          unzip -l "$APK" | grep libicyteru_host.so
           ls -lh "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Icyteru-Native-android-${{ github.run_number }}
-          path: native/dist/icyteru-native-android.apk
+          name: Icyteru-Native-android-${{ env.ICYTERU_NATIVE_VERSION }}
+          path: native/dist/*.apk
           retention-days: 14
           if-no-files-found: error
+
+      - name: Offer it as an update
+        if: github.ref == 'refs/heads/rust-experiment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./native/packaging/publish-android.sh

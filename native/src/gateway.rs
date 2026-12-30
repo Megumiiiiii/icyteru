@@ -141,7 +141,7 @@ async fn password_login(
 
 /// Builds a `reqwest::ClientBuilder` that works on Android without requiring
 /// `rustls-platform-verifier` Java initialization (uses bundled WebPKI roots).
-fn client_builder() -> reqwest::ClientBuilder {
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     #[cfg(not(target_os = "android"))]
     {
         reqwest::Client::builder()

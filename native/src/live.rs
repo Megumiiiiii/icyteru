@@ -152,10 +152,22 @@ pub fn hosted() -> bool {
     if std::env::args().nth(1).as_deref() != Some(RUN) {
         return false;
     }
+    host();
+    true
+}
+
+/// The same for Android, where another program opens this library (android/host.c).
+#[cfg(unix)]
+#[unsafe(no_mangle)]
+pub extern "C" fn icyteru_host() {
+    host();
+}
+
+fn host() {
     let mut input = BufReader::new(std::io::stdin());
     let mut line = String::new();
     let start = input.read_line(&mut line).ok().and_then(|_| serde_json::from_str::<Start>(&line).ok());
-    let Some(start) = start else { return true };
+    let Some(start) = start else { return };
     let (tx, acts) = mpsc::channel();
     std::thread::spawn(move || {
         for line in input.lines().map_while(Result::ok) {
@@ -169,7 +181,6 @@ pub fn hosted() -> bool {
     if let Err(error) = perform(&start, &acts) {
         send(TROUBLE, (error.len() as u32, 0), error.as_bytes());
     }
-    true
 }
 
 fn perform(start: &Start, acts: &mpsc::Receiver<Act>) -> Result<(), String> {
@@ -258,16 +269,16 @@ impl Program {
         size: Size,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
-        #[cfg(target_os = "android")]
-        {
-            let _ = (source, look, size, wake);
-            return Err("Live Slint artifact sandboxes are not supported on Android yet.".into());
-        }
-        #[cfg(not(target_os = "android"))]
-        {
         let failed = |error: std::io::Error| error.to_string();
-        let mut process = Process::new(std::env::current_exe().map_err(failed)?);
-        process.arg(RUN).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(target_os = "android")]
+        let mut process = crate::android::host()?;
+        #[cfg(not(target_os = "android"))]
+        let mut process = {
+            let mut process = Process::new(std::env::current_exe().map_err(failed)?);
+            process.arg(RUN);
+            process
+        };
+        process.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -295,7 +306,6 @@ impl Program {
             }
         });
         Ok(program)
-        }
     }
 
     fn tell(&mut self, what: &impl Serialize) {

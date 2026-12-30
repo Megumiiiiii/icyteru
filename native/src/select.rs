@@ -13,7 +13,7 @@ use slint::{
 };
 
 use crate::{
-    app::Shared,
+    app::{Shared, State},
     browse, code, comment, platform,
     ui::{AppWindow, Row, RowKind, Span},
 };
@@ -115,6 +115,12 @@ fn join(parts: Vec<(RowKind, String)>) -> String {
         last = Some(kind);
     }
     out
+}
+
+/// The text of a whole message as it is shown.
+pub fn message(state: &State, id: &str) -> String {
+    let rows = state.rows.model.iter().filter(|row| row.id == id);
+    code::unspaced(&join(rows.filter_map(|row| Some((row.kind, whole(&row)?))).collect()))
 }
 
 impl Selection {

@@ -48,6 +48,9 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "llvm-strip failed with exit code $LASTEXITCODE" }
         }
     }
+    $clang = Join-Path $env:ANDROID_NDK_HOME "toolchains\llvm\prebuilt\windows-x86_64\bin\clang.exe"
+    & $clang --target=aarch64-linux-android26 -O2 -s -fPIE -pie "-Wl,-z,max-page-size=16384" android/host.c -ldl -o android/app/src/main/jniLibs/arm64-v8a/libicyteru_host.so
+    if ($LASTEXITCODE -ne 0) { throw "building the artifact host failed with exit code $LASTEXITCODE" }
 } finally {
     Pop-Location
 }

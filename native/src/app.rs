@@ -126,7 +126,10 @@ pub fn run() -> Result<(), String> {
         window.set_notice(trouble.into());
     }
     window.set_renderer(if software { "CPU" } else { "GPU (OpenGL)" }.into());
-    window.set_on_android(cfg!(target_os = "android"));
+    // To try the layout for fingers without a phone.
+    let touch = cfg!(target_os = "android")
+        || (cfg!(debug_assertions) && std::env::var_os("ICYTERU_TOUCH").is_some());
+    window.set_on_android(touch);
 
     let (commands, receiver) = mpsc::unbounded_channel();
     #[cfg(target_os = "android")]
@@ -197,7 +200,6 @@ pub fn run() -> Result<(), String> {
     registry::introduce();
     report::wire(&window, &state, crashed);
     report::break_on_request();
-    #[cfg(not(target_os = "android"))]
     update::wire(&window, runtime.handle());
     let tray = tray::wire(&window, &state)?;
     if let Some(listener) = listener {
@@ -269,7 +271,8 @@ pub fn run() -> Result<(), String> {
 
 /// Raw window events: which way the wheel turned, and dropped files.
 #[cfg(target_os = "android")]
-fn watch_window(_window: &AppWindow, _state: &Shared, _selection: Selection, _keeper: crate::window::Keeper) {}
+fn watch_window(_window: &AppWindow, _state: &Shared, _selection: Selection, _keeper: crate::window::Keeper) {
+}
 
 #[cfg(not(target_os = "android"))]
 fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper: crate::window::Keeper) {
@@ -521,6 +524,20 @@ fn wire(
     alerts::wire(window, state);
     window.set_tasks(ModelRc::from(state.borrow().tasks.clone()));
 
+    #[cfg(target_os = "android")]
+    {
+        let (weak, shared) = (window.as_weak(), state.clone());
+        window.on_picture_picked(move |purpose, path| {
+            let (window, path) = (weak.unwrap(), std::path::PathBuf::from(path.as_str()));
+            let mut state = shared.borrow_mut();
+            match purpose.as_str() {
+                "avatar" => identity::picked(&window, &mut state, &path),
+                _ => theme::picked_copy(&window, &mut state, &path),
+            }
+            let _ = std::fs::remove_file(path);
+        });
+    }
+
     let weak = window.as_weak();
     window.on_copy(move |text| {
         #[cfg(not(target_os = "android"))]
@@ -532,9 +549,10 @@ fn wire(
         }
     });
 
-    let (tx, selecting) = (commands.clone(), selection.clone());
+    let (tx, selecting, held) = (commands.clone(), selection.clone(), window.as_weak());
     window.on_open_link(move |link| {
-        if selecting.is_dragging() {
+        // A held finger asked for the menu, not for the link below it.
+        if selecting.is_dragging() || held.upgrade().is_some_and(|w| w.get_context_items().row_count() > 0) {
             return;
         }
         if let Some((profile, id)) = link.strip_prefix(CHAT_LINK).and_then(|l| l.split_once('/')) {
