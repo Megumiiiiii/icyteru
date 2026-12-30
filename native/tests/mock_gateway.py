@@ -582,6 +582,11 @@ async def wiki(request):
         "memory": {"MEMORY.md": "Disk **penuh** kalau target bengkak.\n§\nPakai `cargo clean`.", "USER.md": "Suka osu!"}})
 
 
+async def roster(request):
+    # As the real one: only here does every profile have its model.
+    return web.json_response({"profiles": [{"name": "default", "model": "opencode/deepseek-v4.1-flash"}, {"name": "rin", "model": "refuseless/rin-model"}]})
+
+
 async def soul(request):
     return web.json_response({"content": f"# {request.match_info['name']}\n\n- Ceria\n- Jujur", "exists": True})
 
@@ -1263,6 +1268,7 @@ app.router.add_patch("/api/sessions/{id}", rename)
 app.router.add_post("/api/plugins/icyteru-push/session-pin", pin)
 app.router.add_get("/api/cron/jobs", jobs)
 app.router.add_get("/api/plugins/icyteru-push/memwiki", wiki)
+app.router.add_get("/api/profiles", roster)
 app.router.add_get("/api/profiles/{name}/soul", soul)
 app.router.add_get("/api/skills", skills)
 app.router.add_get("/api/skills/content", skill)

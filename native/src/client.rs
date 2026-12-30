@@ -1069,6 +1069,27 @@ fn profiles_from(payload: &Value) -> Vec<Profile> {
     profiles
 }
 
+/// All agents. The gateway names the model of its own profile only, the web API that of each.
+async fn roster(conn: &Conn) -> Result<Vec<Profile>, String> {
+    let listed = conn.rpc("profiles.list", json!({ "include_sessions": true })).await?;
+    let mut profiles = profiles_from(&listed);
+    if profiles.iter().any(|profile| profile.model.is_empty())
+        && let Ok(body) = conn.get_json("/api/profiles").await
+    {
+        add_models(&mut profiles, &body);
+    }
+    Ok(profiles)
+}
+
+fn add_models(profiles: &mut [Profile], body: &Value) {
+    for row in rows_of(body, &["profiles"]) {
+        let name = string(&row, "name");
+        if let Some(profile) = profiles.iter_mut().find(|p| p.name == name && p.model.is_empty()) {
+            profile.model = string(&row, "model");
+        }
+    }
+}
+
 fn sort_profiles(profiles: &mut [Profile]) {
     profiles.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.active.total_cmp(&a.active)));
 }
@@ -1153,8 +1174,7 @@ async fn establish(
     let create = &describe["session_create"];
     let create_keys =
         create.is_object().then(|| (strings(&create["sources"]), strings(&create["parameters"])));
-    let listed = conn.rpc("profiles.list", json!({ "include_sessions": true })).await.unwrap_or(Value::Null);
-    let mut profiles = profiles_from(&listed);
+    let mut profiles = roster(&conn).await.unwrap_or_default();
     if profiles.is_empty() {
         profiles = conn.get_json("/api/profiles").await.map(|v| profiles_from(&v)).unwrap_or_default();
     }
@@ -1576,8 +1596,8 @@ impl Client {
                     let look = json!({ "name": params["name"], "ui_meta": { "hermes-bots": look } });
                     // Without it only the id is shown.
                     let _ = conn.rpc("profiles.configure", look).await;
-                    if let Ok(list) = conn.rpc("profiles.list", json!({ "include_sessions": true })).await {
-                        let _ = tx.send(Input::Profiles(profiles_from(&list)));
+                    if let Ok(profiles) = roster(&conn).await {
+                        let _ = tx.send(Input::Profiles(profiles));
                     }
                     done(Ok(strings(&made["warnings"])));
                 });

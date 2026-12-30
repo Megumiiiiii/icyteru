@@ -584,6 +584,8 @@ async fn agents_and_the_inbox_are_kept_in_order() {
     app.send(Command::Connect { creds: creds("smoke"), profile: "default".into(), saved: false });
     let view = app.until("a delivery", |v| v.inbox.iter().any(|i| i.unread)).await;
     assert!(view.profiles.iter().any(|p| p.name == "simpan" && p.hidden));
+    // The roster leaves this one out.
+    assert!(view.profiles.iter().any(|p| p.name == "rin" && p.model == "refuseless/rin-model"));
 
     let view = app.until("a picture", |v| !v.avatars.is_empty()).await;
     assert_eq!(view.avatars["default"].dimensions(), (144, 144));

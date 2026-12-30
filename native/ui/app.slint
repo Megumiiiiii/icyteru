@@ -2142,7 +2142,14 @@ component AgentCard inherits Rectangle {
     callback edit;
     callback tune;
     callback insights;
-    private property <bool> hovered: touch.has-hover;
+    // A button on the card takes the hover from the card itself.
+    private property <bool> on-button: edit-hover || insight-hover || tune-hover || pin-hover || hide-hover;
+    private property <bool> edit-hover;
+    private property <bool> insight-hover;
+    private property <bool> tune-hover;
+    private property <bool> pin-hover;
+    private property <bool> hide-hover;
+    private property <bool> hovered: touch.has-hover || root.on-button;
     private property <bool> show-actions: root.compact || root.hovered;
     height: root.compact ? 110px : 74px;
     border-radius: 14px;
@@ -2169,6 +2176,7 @@ component AgentCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 edit-button := GlyphButton {
+                    changed hovered => { root.edit-hover = self.hovered; }
                     label: "Change name and picture of " + root.item.label;
                     opacity: root.show-actions ? 1 : 0;
                     commands: Sign.pencil;
@@ -2178,6 +2186,7 @@ component AgentCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 insight-button := GlyphButton {
+                    changed hovered => { root.insight-hover = self.hovered; }
                     label: "Insights of " + root.item.label;
                     opacity: root.show-actions ? 1 : 0;
                     commands: "M4 20 H20 M6.5 16.5 V11 M12 16.5 V5 M17.5 16.5 V8.5";
@@ -2187,6 +2196,7 @@ component AgentCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 tune-button := GlyphButton {
+                    changed hovered => { root.tune-hover = self.hovered; }
                     label: "Models of " + root.item.label;
                     opacity: root.show-actions ? 1 : 0;
                     commands: Sign.gear;
@@ -2196,6 +2206,7 @@ component AgentCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 pin-button := GlyphButton {
+                    changed hovered => { root.pin-hover = self.hovered; }
                     label: root.item.pinned ? "Unpin" : "Pin to the top";
                     active: root.item.pinned;
                     opacity: root.show-actions || root.item.pinned ? 1 : 0;
@@ -2206,6 +2217,7 @@ component AgentCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 hide-button := GlyphButton {
+                    changed hovered => { root.hide-hover = self.hovered; }
                     label: root.item.hidden ? "Show" : "Hide";
                     opacity: root.show-actions || root.item.hidden ? 1 : 0;
                     commands: "M2.5 12 S6 5.5 12 5.5 S21.5 12 21.5 12 S18 18.5 12 18.5 S2.5 12 2.5 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12" + (root.item.hidden ? "" : " M4 20 L20 4");
