@@ -51,6 +51,15 @@ pub struct Board {
     pub cards: Vec<Card>,
 }
 
+/// One board on the server, as listed by `/boards`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoardEntry {
+    pub slug: String,
+    pub name: String,
+    pub total: i32,
+    pub current: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Detail {
     pub card: Card,
@@ -58,16 +67,20 @@ pub struct Detail {
 }
 
 pub enum Work {
-    Load,
-    Open(String),
-    Create { title: String, body: String, assignee: String, priority: i32 },
-    Move { id: String, status: String },
-    Delete(String),
-    Comment { id: String, body: String },
+    Load { board: String, archive: bool },
+    Boards,
+    CreateBoard { slug: String, name: String },
+    Open { id: String, board: String },
+    Create { title: String, body: String, assignee: String, priority: i32, board: String },
+    Move { id: String, status: String, board: String },
+    Delete { id: String, board: String },
+    Comment { id: String, body: String, board: String },
 }
 
 pub enum Outcome {
     Board(Board),
+    Boards(Vec<BoardEntry>),
+    Created(String),
     Detail(Detail),
     Refresh,
     Deleted,
@@ -148,6 +161,38 @@ pub fn parse_board(value: &Value) -> Board {
     Board { columns, cards }
 }
 
+pub fn parse_boards(value: &Value) -> Vec<BoardEntry> {
+    let server_current = value["current"].as_str().unwrap_or_default();
+    value["boards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|b| {
+            let slug = b["slug"].as_str().unwrap_or_default().to_string();
+            BoardEntry {
+                name: b["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| column_label(&slug)),
+                current: b["is_current"].as_bool().unwrap_or(slug == server_current),
+                total: b["total"].as_i64().unwrap_or(0) as i32,
+                slug,
+            }
+        })
+        .collect()
+}
+
+/// `?board=<slug>` for the board the app has picked, empty for the server's own.
+fn board_and(board: &str, extra: &str) -> String {
+    match (board.is_empty(), extra.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!("?{extra}"),
+        (false, true) => format!("?board={}", encode(board)),
+        (false, false) => format!("?board={}&{extra}", encode(board)),
+    }
+}
+
 pub fn parse_detail(value: &Value) -> Detail {
     let card = parse_card(&value["task"], "todo");
     let comments = value["comments"]
@@ -169,15 +214,29 @@ pub fn parse_detail(value: &Value) -> Detail {
 
 pub async fn run(conn: &Conn, work: Work) -> Result<Outcome, String> {
     match work {
-        Work::Load => {
-            let value = conn.get_json(&format!("{BASE}/board")).await?;
+        Work::Load { board, archive } => {
+            let extra = if archive { "include_archived=true" } else { "" };
+            let value = conn.get_json(&format!("{BASE}/board{}", board_and(&board, extra))).await?;
             Ok(Outcome::Board(parse_board(&value)))
         }
-        Work::Open(id) => {
-            let value = conn.get_json(&format!("{BASE}/tasks/{}", encode(&id))).await?;
+        Work::Boards => {
+            let value = conn.get_json(&format!("{BASE}/boards")).await?;
+            Ok(Outcome::Boards(parse_boards(&value)))
+        }
+        Work::CreateBoard { slug, name } => {
+            let mut payload = json!({ "slug": slug });
+            if !name.trim().is_empty() {
+                payload["name"] = json!(name.trim());
+            }
+            conn.post_json(&format!("{BASE}/boards"), &payload).await?;
+            Ok(Outcome::Created(slug))
+        }
+        Work::Open { id, board } => {
+            let value =
+                conn.get_json(&format!("{BASE}/tasks/{}{}", encode(&id), board_and(&board, ""))).await?;
             Ok(Outcome::Detail(parse_detail(&value)))
         }
-        Work::Create { title, body, assignee, priority } => {
+        Work::Create { title, body, assignee, priority, board } => {
             let mut payload = json!({ "title": title, "priority": priority });
             if !body.trim().is_empty() {
                 payload["body"] = json!(body);
@@ -185,21 +244,29 @@ pub async fn run(conn: &Conn, work: Work) -> Result<Outcome, String> {
             if !assignee.trim().is_empty() {
                 payload["assignee"] = json!(assignee.trim());
             }
-            conn.post_json(&format!("{BASE}/tasks"), &payload).await?;
+            conn.post_json(&format!("{BASE}/tasks{}", board_and(&board, "")), &payload).await?;
             Ok(Outcome::Refresh)
         }
-        Work::Move { id, status } => {
-            conn.patch_json(&format!("{BASE}/tasks/{}", encode(&id)), &json!({ "status": status })).await?;
+        Work::Move { id, status, board } => {
+            conn.patch_json(
+                &format!("{BASE}/tasks/{}{}", encode(&id), board_and(&board, "")),
+                &json!({ "status": status }),
+            )
+            .await?;
             Ok(Outcome::Refresh)
         }
-        Work::Delete(id) => {
-            conn.delete_json(&format!("{BASE}/tasks/{}", encode(&id))).await?;
+        Work::Delete { id, board } => {
+            conn.delete_json(&format!("{BASE}/tasks/{}{}", encode(&id), board_and(&board, ""))).await?;
             Ok(Outcome::Deleted)
         }
-        Work::Comment { id, body } => {
-            conn.post_json(&format!("{BASE}/tasks/{}/comments", encode(&id)), &json!({ "body": body }))
-                .await?;
-            let value = conn.get_json(&format!("{BASE}/tasks/{}", encode(&id))).await?;
+        Work::Comment { id, body, board } => {
+            conn.post_json(
+                &format!("{BASE}/tasks/{}/comments{}", encode(&id), board_and(&board, "")),
+                &json!({ "body": body }),
+            )
+            .await?;
+            let value =
+                conn.get_json(&format!("{BASE}/tasks/{}{}", encode(&id), board_and(&board, ""))).await?;
             Ok(Outcome::Detail(parse_detail(&value)))
         }
     }
@@ -216,6 +283,12 @@ fn send(window: &AppWindow, state: &Shared, work: Work) {
             window.set_kanban_busy(false);
             match result {
                 Ok(Outcome::Board(board)) => paint_board(&window, &board),
+                Ok(Outcome::Boards(list)) => paint_boards(&window, &list),
+                Ok(Outcome::Created(slug)) => {
+                    window.set_kanban_board(slug.into());
+                    window.set_kanban_archive(false);
+                    window.invoke_kanban_refresh();
+                }
                 Ok(Outcome::Detail(detail)) => paint_detail(&window, &detail),
                 Ok(Outcome::Refresh) => {
                     let detail_id = window.get_kanban_detail_id();
@@ -277,8 +350,36 @@ fn paint_board(window: &AppWindow, board: &Board) {
             column_total: column.map(|col| col.count as i32).unwrap_or(0),
         });
     }
+    let archived = cards.iter().filter(|c| c.status == "archived").count() as i32;
+    window.set_kanban_archived(archived);
     window.set_kanban_columns(Rc::new(VecModel::from(cols)).into());
     window.set_kanban_cards(Rc::new(VecModel::from(cards)).into());
+}
+
+fn paint_boards(window: &AppWindow, list: &[BoardEntry]) {
+    let mut active = window.get_kanban_board().to_string();
+    if active.is_empty() || !list.iter().any(|b| b.slug == active) {
+        active = list
+            .iter()
+            .find(|b| b.current)
+            .or_else(|| list.first())
+            .map(|b| b.slug.clone())
+            .unwrap_or_default();
+        window.set_kanban_board(active.as_str().into());
+    }
+    let name =
+        list.iter().find(|b| b.slug == active).map(|b| b.name.clone()).unwrap_or_else(|| "Board".into());
+    window.set_kanban_board_name(name.into());
+    let rows: Vec<crate::ui::KanbanBoard> = list
+        .iter()
+        .map(|b| crate::ui::KanbanBoard {
+            slug: b.slug.as_str().into(),
+            name: b.name.as_str().into(),
+            total: b.total,
+            current: b.slug == active,
+        })
+        .collect();
+    window.set_kanban_boards(Rc::new(VecModel::from(rows)).into());
 }
 
 fn paint_detail(window: &AppWindow, detail: &Detail) {
@@ -306,10 +407,38 @@ fn paint_detail(window: &AppWindow, detail: &Detail) {
 
 pub fn wire(window: &AppWindow, state: &Shared) {
     let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_kanban_refresh(move || send(&weak.unwrap(), &shared, Work::Load));
+    window.on_kanban_refresh(move || {
+        let window = weak.unwrap();
+        send(&window, &shared, Work::Boards);
+        let board = window.get_kanban_board().to_string();
+        let archive = window.get_kanban_archive();
+        send(&window, &shared, Work::Load { board, archive });
+    });
+
+    let weak = window.as_weak();
+    window.on_kanban_pick_board(move |slug| {
+        let window = weak.unwrap();
+        window.set_kanban_board(slug);
+        window.invoke_kanban_refresh();
+    });
 
     let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_kanban_open_task(move |id| send(&weak.unwrap(), &shared, Work::Open(id.into())));
+    window.on_kanban_create_board(move |slug, name| {
+        let slug = slug.trim().to_string();
+        if slug.is_empty() {
+            return;
+        }
+        let window = weak.unwrap();
+        window.set_kanban_new_board(false);
+        send(&window, &shared, Work::CreateBoard { slug, name: name.into() });
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_kanban_open_task(move |id| {
+        let window = weak.unwrap();
+        let board = window.get_kanban_board().to_string();
+        send(&window, &shared, Work::Open { id: id.into(), board });
+    });
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_kanban_create(move |title, body, assignee, priority| {
@@ -318,22 +447,27 @@ pub fn wire(window: &AppWindow, state: &Shared) {
             return;
         }
         let window = weak.unwrap();
+        let board = window.get_kanban_board().to_string();
         window.set_kanban_new(false);
         send(
             &window,
             &shared,
-            Work::Create { title, body: body.into(), assignee: assignee.into(), priority },
+            Work::Create { title, body: body.into(), assignee: assignee.into(), priority, board },
         );
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_kanban_move(move |id, status| {
-        send(&weak.unwrap(), &shared, Work::Move { id: id.into(), status: status.into() });
+        let window = weak.unwrap();
+        let board = window.get_kanban_board().to_string();
+        send(&window, &shared, Work::Move { id: id.into(), status: status.into(), board });
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_kanban_delete(move |id| {
-        send(&weak.unwrap(), &shared, Work::Delete(id.into()));
+        let window = weak.unwrap();
+        let board = window.get_kanban_board().to_string();
+        send(&window, &shared, Work::Delete { id: id.into(), board });
     });
 
     let (weak, shared) = (window.as_weak(), state.clone());
@@ -342,7 +476,9 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         if body.is_empty() {
             return;
         }
-        send(&weak.unwrap(), &shared, Work::Comment { id: id.into(), body });
+        let window = weak.unwrap();
+        let board = window.get_kanban_board().to_string();
+        send(&window, &shared, Work::Comment { id: id.into(), body, board });
     });
 }
 
@@ -383,6 +519,35 @@ mod tests {
         assert_eq!(board.cards.len(), 1);
         assert_eq!(board.cards[0].assignee, "rin");
         assert_eq!(board.cards[0].comments, 3);
+    }
+
+    #[test]
+    fn boards_parse_names_and_the_active_one() {
+        let raw = json!({
+            "current": "default",
+            "boards": [
+                {"slug": "default", "name": "", "total": 3, "is_current": true},
+                {"slug": "tugas-rumah", "name": "Tugas Rumah", "total": 0}
+            ]
+        });
+        let boards = parse_boards(&raw);
+        assert_eq!(boards.len(), 2);
+        assert_eq!(boards[0].name, "Default");
+        assert!(boards[0].current);
+        assert_eq!(boards[1].name, "Tugas Rumah");
+        assert!(!boards[1].current);
+        assert_eq!(boards[0].total, 3);
+    }
+
+    #[test]
+    fn board_query_follows_the_picked_board() {
+        assert_eq!(board_and("", ""), "");
+        assert_eq!(board_and("", "include_archived=true"), "?include_archived=true");
+        assert_eq!(board_and("default", ""), "?board=default");
+        assert_eq!(
+            board_and("tugas-rumah", "include_archived=true"),
+            "?board=tugas-rumah&include_archived=true"
+        );
     }
 
     #[test]

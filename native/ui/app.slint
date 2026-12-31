@@ -115,6 +115,7 @@ export struct TuneRow { title: string, model: string, provider: string }
 // A heading, or a note; `sign` names the site of its link.
 export struct DiaryItem { header: bool, id: string, title: string, note: string, time: string, sign: string }
 export struct KanbanColumn { name: string, label: string, count: int }
+export struct KanbanBoard { slug: string, name: string, total: int, current: bool }
 export struct KanbanCard { id: string, title: string, body: string, status: string, status-label: string, assignee: string, initial: string, priority: int, summary: string, comments: int, first: bool, column: string, column-total: int }
 export struct KanbanComment { author: string, initial: string, body: string, created: string }
 // An agent a new one can start from; no id for none.
@@ -411,6 +412,7 @@ global Sign {
     out property <string> cross: "M6 6 L18 18 M18 6 L6 18";
     out property <string> pin: "M15.4 2.5 L20.8 7.0 L19.5 8.5 L18.1 8.3 L15.2 11.8 L15.8 16.8 L14.7 18.2 L5.5 10.4 L6.6 9.1 L11.7 8.8 L14.6 5.3 L14.1 4.0 Z M10.1 14.3 L5.6 19.7";
     out property <string> refresh: "M20 12 A8 8 0 1 1 17.5 6.2 M20 3.5 V8 H15.5";
+    out property <string> archive: "M3 5 H21 V10 H3 Z M5 10 V20 H19 V10 M10 14.5 H14";
 }
 
 // The colours and words of a Kanban board.
@@ -433,6 +435,9 @@ global KanbanStyle {
     }
     public pure function comments(n: int) -> string {
         return n == 1 ? "1 comment" : n + " comments";
+    }
+    public pure function count(n: int) -> string {
+        return n == 0 ? "Empty" : n == 1 ? "1 task" : n + " tasks";
     }
 }
 
@@ -3342,6 +3347,15 @@ export component AppWindow inherits Window {
     in property <[KanbanComment]> kanban-comments;
     in property <bool> kanban-busy;
     in property <string> kanban-error;
+    in property <[KanbanBoard]> kanban-boards;
+    in property <int> kanban-archived;
+    in-out property <string> kanban-board: "";
+    in-out property <string> kanban-board-name: "";
+    in-out property <bool> kanban-archive: false;
+    in-out property <bool> kanban-board-menu: false;
+    in-out property <bool> kanban-new-board: false;
+    private property <string> kanban-board-slug: "";
+    private property <string> kanban-board-title: "";
     in-out property <string> kanban-filter-col: "";
     in-out property <bool> kanban-new: false;
     in-out property <string> kanban-detail-id: "";
@@ -3368,6 +3382,8 @@ export component AppWindow inherits Window {
         root.kanban-new = true;
     }
     callback kanban-refresh;
+    callback kanban-pick-board(string);
+    callback kanban-create-board(string, string);
     callback kanban-create(string, string, string, int);
     callback kanban-open-task(string);
     callback kanban-move(string, string);
@@ -6161,6 +6177,13 @@ export component AppWindow inherits Window {
                     background: Theme.line;
                     count-label := Text { x: 8px; y: 0px; height: parent.height; text: root.kanban-cards.length; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
                 }
+                Chip {
+                    text: root.kanban-board-name == "" ? "Board" : root.kanban-board-name;
+                    height: root.compact ? 28px : 30px;
+                    quiet: true;
+                    sign: Sign.open;
+                    clicked => { root.kanban-board-menu = !root.kanban-board-menu; }
+                }
                 Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
@@ -6170,6 +6193,8 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+                if root.compact: IconButton { label: "Archive"; sign: Sign.archive; clicked => { root.kanban-archive = !root.kanban-archive; root.kanban-refresh(); } }
+                if !root.compact: Chip { text: root.kanban-archive ? "Board" : "Archive"; height: 30px; primary: root.kanban-archive; quiet: !root.kanban-archive; clicked => { root.kanban-archive = !root.kanban-archive; root.kanban-refresh(); } }
                 IconButton { label: "Refresh"; sign: Sign.refresh; clicked => { root.kanban-refresh(); } }
                 if root.compact: Chip { text: "+ New"; height: 30px; primary: true; clicked => { root.kanban-start-new(); } }
                 if !root.compact: Chip { text: root.kanban-hide-empty ? "Show empty" : "Hide empty"; height: 30px; primary: root.kanban-hide-empty; quiet: !root.kanban-hide-empty; clicked => { root.kanban-hide-empty = !root.kanban-hide-empty; } }
@@ -6177,7 +6202,7 @@ export component AppWindow inherits Window {
                 if !root.compact: Chip { text: "Back to chat"; height: 30px; quiet: true; clicked => { root.page = ""; } }
             }
             Rectangle { height: 1px; background: Theme.line; }
-            if root.compact && root.kanban-columns.length > 0: Flickable {
+            if root.compact && root.kanban-columns.length > 0 && !root.kanban-archive: Flickable {
                 height: 46px;
                 content-width: filters.preferred-width;
                 content-height: self.height;
@@ -6196,7 +6221,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.kanban-columns.length == 0: Rectangle {
+            if root.kanban-columns.length == 0 && !root.kanban-archive: Rectangle {
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: center;
@@ -6205,7 +6230,7 @@ export component AppWindow inherits Window {
                     Text { text: root.kanban-error != "" ? root.kanban-error : "Tasks from the Hermes Kanban plugin show up here."; color: Theme.muted; font-size: 12.5px; horizontal-alignment: center; }
                 }
             }
-            if !root.compact && root.kanban-columns.length > 0: VerticalLayout {
+            if !root.compact && root.kanban-columns.length > 0 && !root.kanban-archive: VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 0px;
                 board-scroll := Flickable {
@@ -6277,11 +6302,11 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.compact && root.kanban-columns.length > 0 && root.kanban-cards.length == 0: Rectangle {
+            if root.compact && root.kanban-columns.length > 0 && root.kanban-cards.length == 0 && !root.kanban-archive: Rectangle {
                 vertical-stretch: 1;
                 Text { text: "No tasks yet"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
             }
-            if root.compact && root.kanban-cards.length > 0: Flickable {
+            if root.compact && root.kanban-cards.length > 0 && !root.kanban-archive: Flickable {
                 vertical-stretch: 1;
                 content-width: self.width;
                 content-height: mobile-list.preferred-height + 12px;
@@ -6308,8 +6333,109 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            // The archive: what was put away, newest first from the server.
+            if root.kanban-archive: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: archive-list.preferred-height + 20px;
+                archive-list := VerticalLayout {
+                    padding: 16px;
+                    padding-top: 6px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.compact: Chip { text: "← Board"; height: 28px; quiet: true; clicked => { root.kanban-archive = false; root.kanban-refresh(); } }
+                        Text { text: "Archived"; color: Theme.ink; font-size: 15px; font-weight: 700; vertical-alignment: center; }
+                        TonePill { caption: root.kanban-archived; tone: KanbanStyle.tone("archived"); }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.kanban-archived == 0: Text {
+                        text: root.kanban-busy ? "Reading the archive…" : "No archived tasks on this board.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            width: min(root.width - root.nav-width - 32px, 760px);
+                            spacing: 0px;
+                            for card in root.kanban-cards: VerticalLayout {
+                                spacing: 0px;
+                                if card.status == "archived": VerticalLayout {
+                                    padding-bottom: 8px;
+                                    if root.compact: MobileCard { card: card; opened => { root.kanban-open-task(card.id); } }
+                                    if !root.compact: BoardCard { card: card; opened => { root.kanban-open-task(card.id); } }
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
         }
         // The dialogs cover the whole window, sidebar included.
+        if root.kanban-board-menu: Rectangle {
+            x: -root.nav-width;
+            y: -root.inset-top;
+            width: root.width;
+            height: root.height;
+            background: #00000066;
+            TouchArea { clicked => { root.kanban-board-menu = false; } }
+            Rectangle {
+                x: root.nav-width + (root.compact ? 12px : 24px);
+                y: root.inset-top + (root.compact ? 52px : 56px);
+                width: min(root.width - root.nav-width - 24px, 300px);
+                height: menu-box.preferred-height;
+                background: Theme.solid;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 22px;
+                drop-shadow-color: #00000080;
+                drop-shadow-offset-y: 8px;
+                TouchArea { }
+                menu-box := VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    Text { text: "Boards"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                    for b in root.kanban-boards: Rectangle {
+                        height: 38px;
+                        border-radius: 9px;
+                        background: b.current ? Theme.accent.with-alpha(0.16) : board-touch.has-hover ? Theme.line : transparent;
+                        board-touch := Tap { clicked => { root.kanban-pick-board(b.slug); root.kanban-board-menu = false; } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Text { horizontal-stretch: 1; min-width: 0px; text: b.name; color: Theme.ink; font-size: 13.5px; font-weight: b.current ? 600 : 400; vertical-alignment: center; overflow: elide; }
+                            Text { text: KanbanStyle.count(b.total); color: Theme.muted; font-size: 11.5px; vertical-alignment: center; }
+                            if b.current: VerticalLayout { alignment: center; Drawn { width: 14px; height: 14px; commands: Sign.check; stroke: Theme.accent; stroke-width: 1.8px; } }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 9px;
+                        background: add-touch.has-hover ? Theme.line : transparent;
+                        add-touch := Tap {
+                            clicked => {
+                                root.kanban-board-menu = false;
+                                root.kanban-board-slug = "";
+                                root.kanban-board-title = "";
+                                root.kanban-new-board = true;
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; Drawn { width: 14px; height: 14px; commands: "M12 5 V19 M5 12 H19"; stroke: Theme.accent; } }
+                            Text { text: "New board…"; color: Theme.accent; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
         if root.kanban-new: Rectangle {
             x: -root.nav-width;
             y: -root.inset-top;
@@ -6358,6 +6484,48 @@ export component AppWindow inherits Window {
                         Rectangle { horizontal-stretch: 1; }
                         Chip { text: "Cancel"; quiet: true; clicked => { root.kanban-new = false; } }
                         Chip { text: "Create task"; primary: root.kanban-new-title != ""; quiet: root.kanban-new-title == ""; enabled: root.kanban-new-title != ""; clicked => { root.kanban-create(root.kanban-new-title, root.kanban-new-body, root.kanban-new-assignee, root.kanban-new-priority); root.kanban-new-priority = 0; } }
+                    }
+                }
+            }
+        }
+        if root.kanban-new-board: Rectangle {
+            x: -root.nav-width;
+            y: -root.inset-top;
+            width: root.width;
+            height: root.height;
+            background: #00000099;
+            TouchArea { clicked => { root.kanban-new-board = false; } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(16px, (parent.height - self.height) / 2);
+                width: min(parent.width - 32px, 420px);
+                height: new-board-box.preferred-height;
+                background: Theme.solid;
+                border-radius: 18px;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 28px;
+                drop-shadow-color: #00000080;
+                drop-shadow-offset-y: 10px;
+                TouchArea { }
+                new-board-box := VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { horizontal-stretch: 1; text: "New board"; color: Theme.ink; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        IconButton { label: "Close"; sign: Sign.cross; clicked => { root.kanban-new-board = false; } }
+                    }
+                    Text { text: "Slug"; color: Theme.muted; font-size: 11.5px; font-weight: 600; }
+                    Field { placeholder: "lowercase, e.g. tugas-rumah"; text <=> root.kanban-board-slug; }
+                    Text { text: "Name"; color: Theme.muted; font-size: 11.5px; font-weight: 600; }
+                    Field { placeholder: "Shown name (optional)"; text <=> root.kanban-board-title; accepted => { if (root.kanban-board-slug != "") { root.kanban-create-board(root.kanban-board-slug, root.kanban-board-title); } } }
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        spacing: 8px;
+                        Rectangle { horizontal-stretch: 1; }
+                        Chip { text: "Cancel"; quiet: true; clicked => { root.kanban-new-board = false; } }
+                        Chip { text: "Create board"; primary: root.kanban-board-slug != ""; quiet: root.kanban-board-slug == ""; enabled: root.kanban-board-slug != ""; clicked => { root.kanban-create-board(root.kanban-board-slug, root.kanban-board-title); } }
                     }
                 }
             }
