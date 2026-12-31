@@ -278,6 +278,8 @@ pub extern "system" fn Java_dev_megumii_icyteru_nativeapp_IcyteruNativeActivity_
     _class: jni::objects::JClass<'_>,
     foreground: jboolean,
 ) {
+    // packaging/smoke-android.sh waits for this line.
+    log_info(&format!("foreground: {}", foreground != 0));
     FOREGROUND.store(foreground != 0, Ordering::Relaxed);
 }
 

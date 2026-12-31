@@ -12,6 +12,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,7 +23,9 @@ import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -51,6 +55,14 @@ class IcyteruNativeActivity : NativeActivity() {
         private const val REQ_PICK_IMAGE = 1003
         private const val SECRETS_KEY = "icyteru-secrets"
         private const val PURPOSE = "purpose"
+        private const val LOG = "IcyteruNative"
+        private const val PICTURE_SIDE = 2048
+
+        // NativeActivity opens the library by itself, but only a library loaded
+        // here is searched for the `external` functions below.
+        init {
+            System.loadLibrary("icyteru_native")
+        }
     }
 
     // What the picture being picked is for; the activity may be recreated meanwhile.
@@ -311,8 +323,11 @@ class IcyteruNativeActivity : NativeActivity() {
         if (requestCode == REQ_PICK_IMAGE) {
             val uri = data?.data
             if (resultCode != Activity.RESULT_OK || uri == null) return
-            val path = copyUriToCache(uri, File(cacheDir, "picked").apply { mkdirs() }) ?: return
-            try { nativeOnImagePicked(picturePurpose, path) } catch (_: UnsatisfiedLinkError) {}
+            val purpose = picturePurpose
+            Thread {
+                val path = readPicture(uri)
+                if (path == null) say("Could not read that picture") else toRust { nativeOnImagePicked(purpose, path) }
+            }.start()
             return
         }
         if (requestCode != REQ_PICK_FILES || resultCode != Activity.RESULT_OK || data == null) return
@@ -326,9 +341,42 @@ class IcyteruNativeActivity : NativeActivity() {
         if (uris.isEmpty()) return
         val outDir = File(cacheDir, "picked").apply { mkdirs() }
         val paths = uris.mapNotNull { uri -> copyUriToCache(uri, outDir) }.toTypedArray()
+        if (paths.size < uris.size) say("Could not read some of those files")
         if (paths.isNotEmpty()) {
             safeFilesPicked(paths)
         }
+    }
+
+    /** Any picture Android can read, HEIC too, the right way up and no larger than needed. */
+    private fun readPicture(uri: Uri): String? {
+        val outDir = File(cacheDir, "picked").apply { mkdirs() }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return copyUriToCache(uri, outDir)
+        return try {
+            val source = ImageDecoder.createSource(contentResolver, uri)
+            val picture = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val side = maxOf(info.size.width, info.size.height)
+                if (side > PICTURE_SIDE) {
+                    val scale = PICTURE_SIDE.toFloat() / side
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+            val dest = File(outDir, "picture-${System.currentTimeMillis()}")
+            val format = if (picture.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val written = dest.outputStream().use { picture.compress(format, 92, it) }
+            picture.recycle()
+            if (written) dest.absolutePath else null
+        } catch (error: Throwable) {
+            Log.e(LOG, "reading a picture", error)
+            null
+        }
+    }
+
+    private fun say(text: String) {
+        runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
     }
 
     private fun copyUriToCache(uri: Uri, outDir: File): String? {
@@ -340,7 +388,8 @@ class IcyteruNativeActivity : NativeActivity() {
                 dest.outputStream().use { output -> input.copyTo(output) }
             }
             dest.absolutePath
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.e(LOG, "copying a picked file", error)
             null
         }
     }
@@ -363,19 +412,29 @@ class IcyteruNativeActivity : NativeActivity() {
     private external fun nativeOnFilesPicked(paths: Array<String>)
     private external fun nativeOnImagePicked(purpose: String, path: String)
 
+    /** A missing function must not end the app, but it must not go unnoticed either. */
+    private fun toRust(call: () -> Unit) {
+        try {
+            call()
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(LOG, "BRIDGE BROKEN", error)
+            say("Icyteru is missing a part of itself: ${error.message}")
+        }
+    }
+
     private fun safeForegroundChanged(foreground: Boolean) {
-        try { nativeOnForegroundChanged(foreground) } catch (_: UnsatisfiedLinkError) {}
+        toRust { nativeOnForegroundChanged(foreground) }
     }
 
     private fun safeInsetsChanged(topDp: Float, bottomDp: Float) {
-        try { nativeOnInsetsChanged(topDp, bottomDp) } catch (_: UnsatisfiedLinkError) {}
+        toRust { nativeOnInsetsChanged(topDp, bottomDp) }
     }
 
     private fun safeNotificationOpen(session: String, profile: String) {
-        try { nativeOnNotificationOpen(session, profile) } catch (_: UnsatisfiedLinkError) {}
+        toRust { nativeOnNotificationOpen(session, profile) }
     }
 
     private fun safeFilesPicked(paths: Array<String>) {
-        try { nativeOnFilesPicked(paths) } catch (_: UnsatisfiedLinkError) {}
+        toRust { nativeOnFilesPicked(paths) }
     }
 }

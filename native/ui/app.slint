@@ -137,6 +137,8 @@ export global Touch {
     in-out property <bool> resting;
     in-out property <length> x;
     in-out property <length> y;
+    // Take over the word the keyboard is still holding back.
+    callback commit;
 }
 
 // A chat being dragged, and the pinned one it is held next to.
@@ -225,7 +227,10 @@ component Tap inherits TouchArea {
     mouse-cursor: pointer;
     // Not `changed pressed`: a quick click in a list is over before that is noticed.
     pointer-event(event) => {
-        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && self.enabled { Sfx.press(root.sound); }
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && self.enabled {
+            if Touch.on { Touch.commit(); }
+            Sfx.press(root.sound);
+        }
     }
     changed has-hover => { if self.has-hover && self.enabled { Sfx.hover(); } }
 }
@@ -287,7 +292,7 @@ component Range inherits Rectangle {
                 moved => { if self.pressed { track.place(self.mouse-x); root.moving(); } }
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.down { track.place(self.mouse-x); root.moving(); }
-                    else if event.kind == PointerEventKind.up { root.released(); }
+                    else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.released(); }
                 }
             }
         }
@@ -3380,7 +3385,7 @@ export component AppWindow inherits Window {
     in property <string> project-error;
     callback suggest-folder(string) -> string;
     callback make-project(string, string);
-    private property <bool> has-draft: composer.text != "" || root.files.length > 0 || root.refs.length > 0 || root.comments.length > 0;
+    private property <bool> has-draft: composer.text != "" || composer.preedit-text != "" || root.files.length > 0 || root.refs.length > 0 || root.comments.length > 0;
 
     in-out property <bool> software-renderer;
     in property <string> renderer;
@@ -3572,6 +3577,7 @@ export component AppWindow inherits Window {
         }
     }
     function submit() {
+        if Touch.on { Touch.commit(); }
         if root.online && root.has-draft {
             // While Hermes works, only commands and answers go straight out.
             if root.streaming && !composer.text.starts-with("/") && !root.answering {
@@ -3582,6 +3588,7 @@ export component AppWindow inherits Window {
         }
     }
     function send-with(how: string) {
+        if Touch.on { Touch.commit(); }
         root.menu = "";
         root.send-as(how);
     }
@@ -4961,7 +4968,8 @@ export component AppWindow inherits Window {
                     ScrollView {
                         vertical-stretch: 1;
                         horizontal-scrollbar-policy: always-off;
-                        content-width: self.width;
+                        // Any wider and a finger moves the page sideways instead of a slider on it.
+                        content-width: self.visible-width;
                         content-height: settings.preferred-height;
                         settings := VerticalLayout {
                             width: parent.width;
@@ -5039,7 +5047,7 @@ export component AppWindow inherits Window {
                                             moved => { if self.pressed { self.pick(); } }
                                             pointer-event(event) => {
                                                 if event.kind == PointerEventKind.down { self.pick(); }
-                                                else if event.kind == PointerEventKind.up { root.custom-changed(); }
+                                                else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.custom-changed(); }
                                             }
                                         }
                                     }
@@ -5063,7 +5071,7 @@ export component AppWindow inherits Window {
                                             moved => { if self.pressed { self.pick(); } }
                                             pointer-event(event) => {
                                                 if event.kind == PointerEventKind.down { self.pick(); }
-                                                else if event.kind == PointerEventKind.up { root.custom-changed(); }
+                                                else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.custom-changed(); }
                                             }
                                         }
                                     }

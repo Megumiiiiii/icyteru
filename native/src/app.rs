@@ -28,7 +28,7 @@ use crate::{
     theme, toast,
     transcript::{self, tool_family},
     tray, tune,
-    ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme},
+    ui::{AppWindow, Choice, Drag, RowItem, SessionItem, Theme, Touch},
     update, usage, wiki,
 };
 
@@ -130,6 +130,8 @@ pub fn run() -> Result<(), String> {
     let touch = cfg!(target_os = "android")
         || (cfg!(debug_assertions) && std::env::var_os("ICYTERU_TOUCH").is_some());
     window.set_on_android(touch);
+    let weak = window.as_weak();
+    window.global::<Touch>().on_commit(move || platform::commit_composition(weak.unwrap().window()));
 
     let (commands, receiver) = mpsc::unbounded_channel();
     #[cfg(target_os = "android")]
