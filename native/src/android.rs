@@ -123,6 +123,12 @@ pub fn bind_window(weak: slint::Weak<AppWindow>, commands: tokio::sync::mpsc::Un
     if let Ok(mut slot) = WINDOW.lock() {
         *slot = Some(weak.clone());
     }
+    // Asking to leave the app: only once nothing else can be closed.
+    if let Some(weak) = WINDOW.lock().ok().and_then(|slot| slot.clone()) {
+        let _ = weak.upgrade_in_event_loop(|window| {
+            window.on_exit_app(finish_activity);
+        });
+    }
     if let Ok(insets) = INSETS.lock() {
         let (top, bottom) = *insets;
         if top > 0.0 || bottom > 0.0 {
@@ -283,6 +289,34 @@ pub fn pick_files() {
         env.call_method(activity, "pickFiles", "()V", &[]).map_err(|e| e.to_string())?;
         Ok(())
     });
+}
+
+fn finish_activity() {
+    let _ = with_activity(|env, activity| {
+        env.call_method(activity, "finish", "()V", &[]).map_err(|e| e.to_string())?;
+        Ok(())
+    });
+}
+
+/// The phone's back button or gesture: the window closes one layer, or leaves the app.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_megumii_icyteru_nativeapp_IcyteruNativeActivity_nativeBack(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) {
+    let weak = WINDOW.lock().ok().and_then(|slot| slot.clone());
+    let Some(weak) = weak else {
+        finish_activity();
+        return;
+    };
+    if weak
+        .upgrade_in_event_loop(|window| {
+            window.set_back_presses(window.get_back_presses().wrapping_add(1));
+        })
+        .is_err()
+    {
+        finish_activity();
+    }
 }
 
 #[unsafe(no_mangle)]

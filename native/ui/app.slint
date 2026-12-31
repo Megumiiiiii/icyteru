@@ -413,6 +413,7 @@ global Sign {
     out property <string> pin: "M15.4 2.5 L20.8 7.0 L19.5 8.5 L18.1 8.3 L15.2 11.8 L15.8 16.8 L14.7 18.2 L5.5 10.4 L6.6 9.1 L11.7 8.8 L14.6 5.3 L14.1 4.0 Z M10.1 14.3 L5.6 19.7";
     out property <string> refresh: "M20 12 A8 8 0 1 1 17.5 6.2 M20 3.5 V8 H15.5";
     out property <string> archive: "M3 5 H21 V10 H3 Z M5 10 V20 H19 V10 M10 14.5 H14";
+    out property <string> back: "M19 12 H5 M11 6 L5 12 L11 18";
 }
 
 // The colours and words of a Kanban board.
@@ -3381,6 +3382,30 @@ export component AppWindow inherits Window {
         root.kanban-new-priority = 0;
         root.kanban-new = true;
     }
+    // A press of the phone's back button or gesture; handled in layers.
+    in-out property <int> back-presses: 0;
+    callback exit-app;
+    changed back-presses => {
+        if root.drawer-open { root.drawer-open = false; }
+        else if root.page == "kanban" {
+            if root.kanban-board-menu { root.kanban-board-menu = false; }
+            else if root.kanban-detail-id != "" { root.kanban-detail-id = ""; }
+            else if root.kanban-new { root.kanban-new = false; }
+            else if root.kanban-new-board { root.kanban-new-board = false; }
+            else if root.kanban-archive { root.kanban-archive = false; root.kanban-refresh(); }
+            else { root.page = ""; }
+        }
+        else if root.page != "" { root.page = ""; }
+        else if root.settings-open { root.close-settings(); }
+        else if root.report-open { root.close-report(); }
+        else if root.menu != "" { root.menu = ""; }
+        else if root.preview-visible { root.preview-close(); }
+        else if root.agents-open { root.agents-open = false; }
+        else if root.select-text != "" { root.select-text = ""; }
+        else if root.context-items.length > 0 { root.context-items = []; }
+        else if root.text-items.length > 0 { root.pick-text("dismiss"); }
+        else { root.exit-app(); }
+    }
     callback kanban-refresh;
     callback kanban-pick-board(string);
     callback kanban-create-board(string, string);
@@ -5937,7 +5962,7 @@ export component AppWindow inherits Window {
         Rectangle { x: 3px; width: 2px; background: parent.has-hover || parent.pressed ? Theme.accent.with-alpha(0.6) : transparent; }
     }
 
-    if root.page == "inbox" && root.signed-in: Rectangle {
+    if root.page == "inbox" && root.signed-in && !(root.compact && root.drawer-open): Rectangle {
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;
@@ -6037,7 +6062,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.wiki-open: Rectangle {
+    if root.wiki-open && !(root.compact && root.drawer-open): Rectangle {
         init => { root.wiki-reading = false; }
         x: root.nav-width;
         y: root.inset-top;
@@ -6153,7 +6178,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.kanban-open: Rectangle {
+    if root.kanban-open && !(root.compact && root.drawer-open): Rectangle {
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;
@@ -6169,7 +6194,8 @@ export component AppWindow inherits Window {
                 spacing: 8px;
                 if root.compact: HeadButton { label: "Menu"; commands: "M4 6 H20 M4 12 H20 M4 18 H20"; clicked => { root.drawer-open = true; } }
                 if !root.compact: VerticalLayout { alignment: center; Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; } }
-                Text { text: "Kanban"; color: Theme.ink; font-size: root.compact ? 16px : 18px; font-weight: 700; vertical-alignment: center; }
+                if root.compact: HeadButton { label: "Back to chat"; commands: Sign.back; clicked => { root.page = ""; } }
+                if !root.compact: Text { text: "Kanban"; color: Theme.ink; font-size: 18px; font-weight: 700; vertical-alignment: center; }
                 if !root.compact: Rectangle {
                     height: 22px;
                     width: count-label.preferred-width + 16px;
@@ -6671,7 +6697,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.diary-shown: Rectangle {
+    if root.diary-shown && !(root.compact && root.drawer-open): Rectangle {
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;
@@ -7268,7 +7294,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.page == "bots" && root.signed-in: Rectangle {
+    if root.page == "bots" && root.signed-in && !(root.compact && root.drawer-open): Rectangle {
         x: root.nav-width;
         y: root.inset-top;
         width: root.width - root.nav-width;

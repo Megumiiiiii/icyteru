@@ -16,6 +16,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.window.OnBackInvokedDispatcher
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -75,11 +76,21 @@ class IcyteruNativeActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The phone's back button and gesture come through here; Rust closes one
+        // layer of the app at a time and finishes it when there is nothing left.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { nativeBack() }
+        }
         picturePurpose = savedInstanceState?.getString(PURPOSE) ?: ""
         createMessageChannel()
         requestNotificationPermissionIfNeeded()
         window.decorView.post { pushSystemBarInsets() }
         handleOpenIntent(intent)
+    }
+
+    @Deprecated("The back button is handled in Rust, layer by layer")
+    override fun onBackPressed() {
+        nativeBack()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -411,6 +422,7 @@ class IcyteruNativeActivity : NativeActivity() {
     private external fun nativeOnNotificationOpen(session: String, profile: String)
     private external fun nativeOnFilesPicked(paths: Array<String>)
     private external fun nativeOnImagePicked(purpose: String, path: String)
+    private external fun nativeBack()
 
     /** A missing function must not end the app, but it must not go unnoticed either. */
     private fun toRust(call: () -> Unit) {
