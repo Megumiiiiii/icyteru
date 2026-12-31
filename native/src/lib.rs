@@ -24,6 +24,7 @@ pub mod inbox;
 pub mod insights;
 pub mod inspector;
 pub mod instance;
+pub mod kanban;
 pub mod listing;
 pub mod live;
 pub mod markdown;

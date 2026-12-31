@@ -114,6 +114,9 @@ export struct ModelRow { index: int, label: string, provider: string, current: b
 export struct TuneRow { title: string, model: string, provider: string }
 // A heading, or a note; `sign` names the site of its link.
 export struct DiaryItem { header: bool, id: string, title: string, note: string, time: string, sign: string }
+export struct KanbanColumn { name: string, label: string, count: int }
+export struct KanbanCard { id: string, title: string, body: string, status: string, status-label: string, assignee: string, priority: int, summary: string, comments: int }
+export struct KanbanComment { author: string, body: string, created: string }
 // An agent a new one can start from; no id for none.
 export struct AgentSource { id: string, label: string }
 export struct InsightStat { label: string, value: string, hint: string }
@@ -3206,6 +3209,31 @@ export component AppWindow inherits Window {
     callback diary-discuss;
     private property <bool> diary-shown: root.page == "diary" && root.signed-in;
     changed diary-shown => { root.diary-visible(self.diary-shown); }
+    private property <bool> kanban-open: root.page == "kanban" && root.signed-in;
+    in property <[KanbanColumn]> kanban-columns;
+    in property <[KanbanCard]> kanban-cards;
+    in property <[KanbanComment]> kanban-comments;
+    in property <bool> kanban-busy;
+    in property <string> kanban-error;
+    in-out property <string> kanban-filter-col: "";
+    in-out property <bool> kanban-new: false;
+    in-out property <string> kanban-detail-id: "";
+    in-out property <string> kanban-detail-title: "";
+    in-out property <string> kanban-detail-body: "";
+    in-out property <string> kanban-detail-status: "";
+    in-out property <string> kanban-detail-assignee: "";
+    in-out property <int> kanban-detail-priority: 0;
+    private property <string> kanban-new-title: "";
+    private property <string> kanban-new-body: "";
+    private property <string> kanban-new-assignee: "";
+    private property <string> kanban-reply-text: "";
+    private property <bool> kanban-hide-empty: false;
+    callback kanban-refresh;
+    callback kanban-create(string, string, string, int);
+    callback kanban-open-task(string);
+    callback kanban-move(string, string);
+    callback kanban-delete(string);
+    callback kanban-comment(string, string);
     // A new agent, see src/newagent.rs.
     in-out property <bool> make-shown;
     in-out property <string> make-name;
@@ -4519,6 +4547,16 @@ export component AppWindow inherits Window {
                             height: 7px;
                             border-radius: 3.5px;
                             background: root.hands-state == "connected" ? Theme.added : root.hands-state == "lost" ? Theme.danger : Theme.muted;
+                        }
+                    }
+                    HeadButton {
+                        label: "Kanban";
+                        current: root.page == "kanban";
+                        commands: "M3 5 A1.5 1.5 0 0 1 4.5 3.5 H7.5 A1.5 1.5 0 0 1 9 5 V13.5 A1.5 1.5 0 0 1 7.5 15 H4.5 A1.5 1.5 0 0 1 3 13.5 Z M10.5 5 A1.5 1.5 0 0 1 12 3.5 H14 A1.5 1.5 0 0 1 15.5 5 V19 A1.5 1.5 0 0 1 14 20.5 H12 A1.5 1.5 0 0 1 10.5 19 Z M17 5 A1.5 1.5 0 0 1 18.5 3.5 H20 A1.5 1.5 0 0 1 21 5 V11 A1.5 1.5 0 0 1 20 12.5 H18.5 A1.5 1.5 0 0 1 17 11 Z";
+                        clicked => {
+                            root.page = root.page == "kanban" ? "" : "kanban";
+                            root.drawer-open = false;
+                            if root.page == "kanban" { root.kanban-refresh(); }
                         }
                     }
                     HeadButton {
@@ -5954,6 +5992,281 @@ export component AppWindow inherits Window {
                             }
                         }
                         if root.wiki-shown == "" && root.wiki-topics.length > 0: Text { text: "Pick one from the list"; color: Theme.muted; font-size: 14px; }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.kanban-open: Rectangle {
+        x: root.nav-width;
+        y: root.inset-top;
+        width: root.width - root.nav-width;
+        height: root.height - root.inset-top - root.inset-bottom;
+        background: Theme.panel;
+        TouchArea { }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: root.compact ? 12px : 24px;
+                padding-right: root.compact ? 12px : 20px;
+                spacing: 8px;
+                if root.compact: HeadButton { label: "Menu"; commands: "M4 6 H20 M4 12 H20 M4 18 H20"; clicked => { root.drawer-open = true; } }
+                Text { text: "Kanban"; color: Theme.ink; font-size: 15.5px; font-weight: 600; vertical-alignment: center; }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.kanban-error != "" ? root.kanban-error : root.kanban-busy ? "Loading…" : "";
+                    color: root.kanban-error != "" ? Theme.danger : Theme.muted;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Chip { text: root.kanban-hide-empty ? "Show empty" : "Hide empty"; height: 30px; clicked => { root.kanban-hide-empty = !root.kanban-hide-empty; } }
+                Chip { text: "Refresh"; height: 30px; clicked => { root.kanban-refresh(); } }
+                Chip { text: "+ New task"; height: 30px; primary: true; clicked => { root.kanban-new-title = ""; root.kanban-new-body = ""; root.kanban-new-assignee = ""; root.kanban-new = true; } }
+                if !root.compact: Chip { text: "Back to chat"; height: 30px; clicked => { root.page = ""; } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            if root.compact: HorizontalLayout {
+                padding: 8px;
+                spacing: 6px;
+                Chip { text: "All"; height: 28px; primary: root.kanban-filter-col == ""; quiet: root.kanban-filter-col != ""; clicked => { root.kanban-filter-col = ""; } }
+                for col in root.kanban-columns: Chip {
+                    text: col.label + " (" + col.count + ")";
+                    height: 28px;
+                    primary: root.kanban-filter-col == col.name;
+                    quiet: root.kanban-filter-col != col.name;
+                    clicked => { root.kanban-filter-col = col.name; }
+                }
+            }
+            if !root.compact: board-scroll := Flickable {
+                vertical-stretch: 1;
+                content-width: board-row.preferred-width;
+                content-height: self.height;
+                board-row := HorizontalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    for col in root.kanban-columns: Rectangle {
+                        visible: !root.kanban-hide-empty || col.count > 0;
+                        width: (!root.kanban-hide-empty || col.count > 0) ? 264px : 0px;
+                        height: max(320px, root.height - root.inset-top - root.inset-bottom - 88px);
+                        background: Theme.card;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: col.name == "done" ? #4ade80
+                                            : col.name == "in_progress" ? #f59e0b
+                                            : col.name == "review" ? #38bdf8
+                                            : col.name == "blocked" ? #f87171
+                                            : col.name == "ready" ? #a78bfa
+                                            : col.name == "scheduled" ? #60a5fa
+                                            : col.name == "todo" ? #cbd5e1
+                                            : #94a3b8;
+                                    }
+                                }
+                                Text { text: col.label; color: Theme.ink; font-size: 13.5px; font-weight: 600; vertical-alignment: center; }
+                                Rectangle {
+                                    width: 24px;
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: Theme.line;
+                                    Text { text: col.count; color: Theme.muted; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                HeadButton {
+                                    label: "Add task";
+                                    commands: "M12 5 V19 M5 12 H19";
+                                    clicked => { root.kanban-new-title = ""; root.kanban-new-body = ""; root.kanban-new-assignee = ""; root.kanban-new = true; }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            if col.count == 0: Rectangle {
+                                vertical-stretch: 1;
+                                Text { text: "No tasks"; color: Theme.muted; font-size: 12.5px; opacity: 0.65; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            if col.count > 0: Flickable {
+                                vertical-stretch: 1;
+                                content-height: col-cards.preferred-height + 4px;
+                                col-cards := VerticalLayout {
+                                    spacing: 0px;
+                                    for card in root.kanban-cards: VerticalLayout {
+                                        padding-bottom: card.status == col.name ? 8px : 0px;
+                                        if card.status == col.name: Rectangle {
+                                            background: Theme.solid;
+                                            border-radius: 10px;
+                                            border-width: 1px;
+                                            border-color: Theme.line;
+                                            clip: true;
+                                            Tap {
+                                                clicked => { root.kanban-open-task(card.id); }
+                                            }
+                                            if card.priority > 0: Rectangle {
+                                                x: 0px;
+                                                y: 0px;
+                                                width: 3px;
+                                                height: parent.height;
+                                                background: card.priority >= 2 ? Theme.danger : Theme.accent;
+                                            }
+                                            VerticalLayout {
+                                                padding: 12px;
+                                                spacing: 6px;
+                                                Text { text: card.title; color: Theme.ink; font-size: 13px; font-weight: 600; wrap: word-wrap; }
+                                                if card.summary != "": Text { text: card.summary; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    if card.assignee != "": Text { text: "@" + card.assignee; color: Theme.accent; font-size: 11px; }
+                                                    Rectangle { horizontal-stretch: 1; }
+                                                    if card.comments > 0: Text { text: card.comments + " cmt"; color: Theme.muted; font-size: 11px; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.compact: ListView {
+                vertical-stretch: 1;
+                for card in root.kanban-cards: VerticalLayout {
+                    if root.kanban-filter-col == "" || card.status == root.kanban-filter-col: VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        Rectangle {
+                            background: Theme.card;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Tap { clicked => { root.kanban-open-task(card.id); } }
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { horizontal-stretch: 1; text: card.title; color: Theme.ink; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+                                    Text { text: card.status-label; color: Theme.accent; font-size: 11px; vertical-alignment: center; }
+                                }
+                                if card.summary != "": Text { text: card.summary; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if card.assignee != "": Text { text: "@" + card.assignee; color: Theme.accent; font-size: 11.5px; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if card.comments > 0: Text { text: card.comments + " comments"; color: Theme.muted; font-size: 11.5px; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.kanban-new: Rectangle {
+            background: #00000088;
+            TouchArea { clicked => { root.kanban-new = false; } }
+            Rectangle {
+                width: min(root.width - 32px, 440px);
+                height: new-task-box.preferred-height;
+                background: Theme.solid;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Theme.line;
+                TouchArea { }
+                new-task-box := VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text { text: "New Kanban task"; color: Theme.ink; font-size: 15px; font-weight: 600; }
+                    Field { placeholder: "Title"; text <=> root.kanban-new-title; }
+                    Field { placeholder: "Description (optional)"; text <=> root.kanban-new-body; }
+                    Field { placeholder: "Assignee profile (optional)"; text <=> root.kanban-new-assignee; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle { horizontal-stretch: 1; }
+                        Chip { text: "Cancel"; quiet: true; clicked => { root.kanban-new = false; } }
+                        Chip { text: "Create"; primary: true; clicked => { root.kanban-create(root.kanban-new-title, root.kanban-new-body, root.kanban-new-assignee, 0); } }
+                    }
+                }
+            }
+        }
+        if root.kanban-detail-id != "": Rectangle {
+            background: #00000088;
+            TouchArea { clicked => { root.kanban-detail-id = ""; } }
+            Rectangle {
+                width: min(root.width - 28px, 520px);
+                height: min(root.height - 64px, detail-box.preferred-height);
+                background: Theme.solid;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Theme.line;
+                TouchArea { }
+                Flickable {
+                    content-height: detail-box.preferred-height;
+                    detail-box := VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { horizontal-stretch: 1; text: root.kanban-detail-title; color: Theme.ink; font-size: 16px; font-weight: 600; wrap: word-wrap; }
+                            Chip { text: "Close"; height: 28px; quiet: true; clicked => { root.kanban-detail-id = ""; } }
+                        }
+                        if root.kanban-detail-assignee != "": Text { text: "Assignee: @" + root.kanban-detail-assignee; color: Theme.accent; font-size: 12px; }
+                        if root.kanban-detail-body != "": Text { text: root.kanban-detail-body; color: Theme.ink; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "Move to"; color: Theme.muted; font-size: 11.5px; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for col in root.kanban-columns: Chip {
+                                text: col.label;
+                                height: 26px;
+                                primary: root.kanban-detail-status == col.name;
+                                quiet: root.kanban-detail-status != col.name;
+                                clicked => { root.kanban-move(root.kanban-detail-id, col.name); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        Text { text: "Comments"; color: Theme.muted; font-size: 11.5px; }
+                        for cmt in root.kanban-comments: Rectangle {
+                            background: Theme.card;
+                            border-radius: 8px;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    Text { text: cmt.author; color: Theme.accent; font-size: 11.5px; font-weight: 600; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: cmt.created; color: Theme.muted; font-size: 10.5px; }
+                                }
+                                Text { text: cmt.body; color: Theme.ink; font-size: 12.5px; wrap: word-wrap; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field { horizontal-stretch: 1; placeholder: "Write a comment…"; text <=> root.kanban-reply-text; }
+                            Chip {
+                                text: "Send";
+                                primary: true;
+                                clicked => {
+                                    root.kanban-comment(root.kanban-detail-id, root.kanban-reply-text);
+                                    root.kanban-reply-text = "";
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            Rectangle { horizontal-stretch: 1; }
+                            Chip { text: "Delete task"; quiet: true; clicked => { root.kanban-delete(root.kanban-detail-id); } }
+                        }
                     }
                 }
             }

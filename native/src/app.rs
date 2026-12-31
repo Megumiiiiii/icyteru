@@ -525,6 +525,7 @@ fn wire(
     tune::wire(window, state);
     insights::wire(window, state);
     diary::wire(window, state);
+    crate::kanban::wire(window, state);
     newagent::wire(window, state);
     crate::sound::wire(window, state);
     comment::wire(window, state, selection);

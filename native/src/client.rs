@@ -484,11 +484,13 @@ pub type Written = Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>;
 
 /// Receives the notes of the diary, off the UI thread.
 pub type Noted = Box<dyn FnOnce(Result<Vec<diary::Note>, String>) + Send>;
+pub type Boarded = Box<dyn FnOnce(Result<crate::kanban::Outcome, String>) + Send>;
 /// Receives what a new agent still lacks.
 pub type Made = Box<dyn FnOnce(Result<Vec<String>, String>) + Send>;
 
 pub enum Command {
     Diary(diary::Work, Noted),
+    Kanban(crate::kanban::Work, Boarded),
     /// What a web page calls itself.
     PageTitle(String, Box<dyn FnOnce(String) + Send>),
     MakeAgent {
@@ -1575,6 +1577,11 @@ impl Client {
             Command::Diary(work, done) => {
                 let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
                 tokio::spawn(async move { done(diary::run(&conn, work).await) });
+                return;
+            }
+            Command::Kanban(work, done) => {
+                let Some(conn) = self.conn.clone() else { return done(Err(OFFLINE.into())) };
+                tokio::spawn(async move { done(crate::kanban::run(&conn, work).await) });
                 return;
             }
             Command::PageTitle(link, done) => {

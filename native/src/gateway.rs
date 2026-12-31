@@ -359,6 +359,10 @@ impl Conn {
         self.send_json(Method::PATCH, path, body).await
     }
 
+    pub async fn delete_json(&self, path: &str) -> Result<Value, String> {
+        self.send_json(Method::DELETE, path, &Value::Null).await
+    }
+
     async fn send_json(&self, method: Method, path: &str, body: &Value) -> Result<Value, String> {
         let send = || self.request(method.clone(), path).json(body).send();
         let mut response = send().await.map_err(network_error)?;
