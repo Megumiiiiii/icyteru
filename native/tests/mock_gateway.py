@@ -164,6 +164,81 @@ async def events(request):
 SHARED = {"rev": 1, "links": {"dari-server": "short"}, "requests": []}
 
 
+# The Hermes Kanban plugin's board, as the app reads it.
+KANBAN = {
+    "columns": ["triage", "todo", "ready", "in_progress", "review", "blocked", "done"],
+    "tasks": [
+        {"id": "k1", "title": "Pilih kata dengan tahan pesan di HP", "body": "Tahan lalu gosok jari untuk meluaskan sorotan.", "status": "done", "assignee": "rin", "priority": 1, "latest_summary": "Sudah terkirim di 0.0.1.65", "comment_count": 2},
+        {"id": "k2", "title": "Papan Kanban di aplikasi native", "body": "Baca dan ubah tugas dari plugin Kanban Hermes.", "status": "in_progress", "assignee": "rin", "priority": 2, "latest_summary": "Kolom dan kartu sudah tampil; UI dirapikan.", "comment_count": 4},
+        {"id": "k3", "title": "Sinkronkan model tiap agen", "body": "Model profil lain kosong dari discovery.", "status": "review", "assignee": "megumii", "priority": 1, "latest_summary": "Menunggu cek di HP", "comment_count": 1},
+        {"id": "k4", "title": "Notifikasi lampiran baru", "body": "", "status": "todo", "assignee": "", "priority": 0, "latest_summary": "", "comment_count": 0},
+        {"id": "k5", "title": "Warna tema sesuai wallpaper", "body": "Ambil aksen dari gambar latar.", "status": "ready", "assignee": "megumii", "priority": 1, "latest_summary": "", "comment_count": 0},
+        {"id": "k6", "title": "Hapus APK lama sekali", "body": "Kunci tanda tangan baru.", "status": "done", "assignee": "rin", "priority": 0, "latest_summary": "Selesai", "comment_count": 3},
+        {"id": "k7", "title": "Koneksi latar Android 15", "body": "Dilewati dulu.", "status": "blocked", "assignee": "", "priority": 2, "latest_summary": "Butuh izin khusus Android 15", "comment_count": 5},
+        {"id": "k8", "title": "Suara ketikan lebih keras", "body": "Belum diputuskan.", "status": "triage", "assignee": "", "priority": 0, "latest_summary": "", "comment_count": 0},
+        {"id": "k9", "title": "Pintasan Ctrl+L untuk kutip", "body": "Kutip teks yang dipilih.", "status": "done", "assignee": "rin", "priority": 0, "latest_summary": "Ada di desktop", "comment_count": 0},
+    ],
+    "comments": {
+        "k2": [
+            {"author": "rin", "body": "Kolom dan kartu sudah tampil dari API plugin.", "created_at": 1735660800},
+            {"author": "megumii", "body": "UI-nya masih kaku, tolong bagusin.", "created_at": 1735664400},
+        ],
+    },
+}
+
+
+def kanban_task(task_id):
+    for task in KANBAN["tasks"]:
+        if task["id"] == task_id:
+            return task
+    return None
+
+
+async def kanban_board(_):
+    cols = []
+    for name in KANBAN["columns"]:
+        cols.append({"name": name, "tasks": [dict(t) for t in KANBAN["tasks"] if t["status"] == name]})
+    return web.json_response({"columns": cols})
+
+
+async def kanban_tasks(request):
+    body = await request.json()
+    task = {"id": f"k{len(KANBAN['tasks']) + 1}", "title": body["title"], "body": body.get("body", ""), "status": "triage",
+            "assignee": body.get("assignee", ""), "priority": body.get("priority", 0), "latest_summary": "", "comment_count": 0}
+    KANBAN["tasks"].append(task)
+    return web.json_response({"task": task}, status=201)
+
+
+async def kanban_task_one(request):
+    task = kanban_task(request.match_info["id"])
+    if task is None:
+        return web.json_response({"detail": "not found"}, status=404)
+    method = request.method
+    if method == "GET":
+        return web.json_response({"task": task, "comments": KANBAN["comments"].get(task["id"], [])})
+    if method == "PATCH":
+        body = await request.json()
+        if "status" in body:
+            task["status"] = body["status"]
+        if "title" in body:
+            task["title"] = body["title"]
+        return web.json_response({"ok": True})
+    if method == "DELETE":
+        KANBAN["tasks"].remove(task)
+        return web.json_response({"ok": True})
+    return web.json_response({"detail": "bad"}, status=405)
+
+
+async def kanban_comment(request):
+    task = kanban_task(request.match_info["id"])
+    if task is None:
+        return web.json_response({"detail": "not found"}, status=404)
+    body = await request.json()
+    KANBAN["comments"].setdefault(task["id"], []).append({"author": "megumii", "body": body["body"], "created_at": 1735668000})
+    task["comment_count"] = task.get("comment_count", 0) + 1
+    return web.json_response({"ok": True}, status=201)
+
+
 async def shared(request):
     """The threads the server knows; `ask` stands in for the agent's tool."""
     action = request.match_info.get("action")
@@ -1270,6 +1345,12 @@ app.router.add_get("/api/cron/jobs", jobs)
 app.router.add_get("/api/plugins/icyteru-push/memwiki", wiki)
 app.router.add_get("/api/profiles", roster)
 app.router.add_get("/api/profiles/{name}/soul", soul)
+app.router.add_get("/api/plugins/kanban/board", kanban_board)
+app.router.add_post("/api/plugins/kanban/tasks", kanban_tasks)
+app.router.add_get("/api/plugins/kanban/tasks/{id}", kanban_task_one)
+app.router.add_patch("/api/plugins/kanban/tasks/{id}", kanban_task_one)
+app.router.add_delete("/api/plugins/kanban/tasks/{id}", kanban_task_one)
+app.router.add_post("/api/plugins/kanban/tasks/{id}/comments", kanban_comment)
 app.router.add_get("/api/skills", skills)
 app.router.add_get("/api/skills/content", skill)
 app.router.add_get("/api/plugins/icyteru-push/events", events)

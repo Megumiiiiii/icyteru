@@ -31,6 +31,7 @@ pub struct Card {
     pub status: String,
     pub status_label: String,
     pub assignee: String,
+    pub initial: String,
     pub priority: i32,
     pub summary: String,
     pub comments: i32,
@@ -39,6 +40,7 @@ pub struct Card {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Comment {
     pub author: String,
+    pub initial: String,
     pub body: String,
     pub created: String,
 }
@@ -111,15 +113,21 @@ fn format_time(val: &Value) -> String {
     String::new()
 }
 
+fn initial(name: &str) -> String {
+    name.trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+}
+
 fn parse_card(v: &Value, fallback_status: &str) -> Card {
     let status = v["status"].as_str().unwrap_or(fallback_status).to_string();
+    let assignee = v["assignee"].as_str().unwrap_or_default().to_string();
     Card {
         id: v["id"].as_str().unwrap_or_default().to_string(),
         title: v["title"].as_str().unwrap_or("Untitled").to_string(),
         body: v["body"].as_str().unwrap_or_default().to_string(),
         status_label: column_label(&status),
         status,
-        assignee: v["assignee"].as_str().unwrap_or_default().to_string(),
+        initial: initial(&assignee),
+        assignee,
         priority: v["priority"].as_i64().unwrap_or(0) as i32,
         summary: v["latest_summary"].as_str().unwrap_or_default().to_string(),
         comments: v["comment_count"].as_i64().unwrap_or(0) as i32,
@@ -146,10 +154,14 @@ pub fn parse_detail(value: &Value) -> Detail {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|c| Comment {
-            author: c["author"].as_str().unwrap_or("unknown").to_string(),
-            body: c["body"].as_str().unwrap_or_default().to_string(),
-            created: format_time(&c["created_at"]),
+        .map(|c| {
+            let author = c["author"].as_str().unwrap_or("unknown").to_string();
+            Comment {
+                initial: initial(&author),
+                author,
+                body: c["body"].as_str().unwrap_or_default().to_string(),
+                created: format_time(&c["created_at"]),
+            }
         })
         .collect();
     Detail { card, comments }
@@ -239,21 +251,32 @@ fn paint_board(window: &AppWindow, board: &Board) {
             count: c.count as i32,
         })
         .collect();
-    let cards: Vec<KanbanCard> = board
-        .cards
-        .iter()
-        .map(|c| KanbanCard {
+    // Cards come grouped by column already, so a card is the first of its column
+    // when no earlier card shares its status.
+    let mut seen: Vec<&str> = Vec::new();
+    let mut cards: Vec<KanbanCard> = Vec::with_capacity(board.cards.len());
+    for c in &board.cards {
+        let first = !seen.contains(&c.status.as_str());
+        if first {
+            seen.push(c.status.as_str());
+        }
+        let column = board.columns.iter().find(|col| col.name == c.status);
+        cards.push(KanbanCard {
             id: c.id.as_str().into(),
             title: c.title.as_str().into(),
             body: c.body.as_str().into(),
             status: c.status.as_str().into(),
             status_label: c.status_label.as_str().into(),
             assignee: c.assignee.as_str().into(),
+            initial: c.initial.as_str().into(),
             priority: c.priority,
             summary: c.summary.as_str().into(),
             comments: c.comments,
-        })
-        .collect();
+            first,
+            column: column.map(|col| col.label.as_str()).unwrap_or(c.status.as_str()).into(),
+            column_total: column.map(|col| col.count as i32).unwrap_or(0),
+        });
+    }
     window.set_kanban_columns(Rc::new(VecModel::from(cols)).into());
     window.set_kanban_cards(Rc::new(VecModel::from(cards)).into());
 }
@@ -265,12 +288,15 @@ fn paint_detail(window: &AppWindow, detail: &Detail) {
     window.set_kanban_detail_body(c.body.as_str().into());
     window.set_kanban_detail_status(c.status.as_str().into());
     window.set_kanban_detail_assignee(c.assignee.as_str().into());
+    window.set_kanban_detail_initial(c.initial.as_str().into());
+    window.set_kanban_detail_status_label(c.status_label.as_str().into());
     window.set_kanban_detail_priority(c.priority);
     let comments: Vec<KanbanComment> = detail
         .comments
         .iter()
         .map(|m| KanbanComment {
             author: m.author.as_str().into(),
+            initial: m.initial.as_str().into(),
             body: m.body.as_str().into(),
             created: m.created.as_str().into(),
         })

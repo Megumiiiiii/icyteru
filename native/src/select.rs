@@ -371,7 +371,8 @@ impl Selection {
             let mut y = 6.0_f32;
             let max_y = (height - 2.0).max(6.0);
             while y <= max_y {
-                let (Some(start_off), Some(end_off)) = (sample(0.0, y), sample((width - 1.0).max(0.0), y)) else {
+                let (Some(start_off), Some(end_off)) = (sample(0.0, y), sample((width - 1.0).max(0.0), y))
+                else {
                     y += 10.0;
                     continue;
                 };
@@ -428,11 +429,8 @@ impl Selection {
 
     fn update_handles(&self, window: &AppWindow) {
         let span = Span::get(window);
-        let Some((first, first_offset, last, last_offset)) = self
-            .mark
-            .borrow()
-            .as_ref()
-            .map(|m| (m.first, m.first_offset, m.last, m.last_offset))
+        let Some((first, first_offset, last, last_offset)) =
+            self.mark.borrow().as_ref().map(|m| (m.first, m.first_offset, m.last, m.last_offset))
         else {
             span.set_handles(false);
             return;
@@ -576,11 +574,8 @@ impl Selection {
                     first_offset = next_offset;
                 }
             } else {
-                let next_offset = if found.cell {
-                    found.raw.len()
-                } else {
-                    word_range(&found.raw, found.offset).1
-                };
+                let next_offset =
+                    if found.cell { found.raw.len() } else { word_range(&found.raw, found.offset).1 };
                 if (found.row, next_offset) > (first, first_offset) {
                     last = found.row;
                     last_offset = next_offset;
