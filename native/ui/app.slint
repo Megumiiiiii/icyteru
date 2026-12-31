@@ -903,6 +903,28 @@ component StateMark inherits Rectangle {
 global Beat { in-out property <int> phase; }
 
 // Four dots taking turns, for work going on.
+// What lies behind the window, once more: a panel of glass over the chat shows
+// the picture through it and not the words.
+component Backdrop inherits Rectangle {
+    in property <image> picture;
+    in property <length> window-width;
+    in property <length> window-height;
+    // Where this is in the window.
+    in property <length> left;
+    in property <length> top;
+    clip: true;
+    background: Theme.bg;
+    if Theme.has-background: Image {
+        x: -root.left;
+        y: -root.top;
+        width: root.window-width;
+        height: root.window-height;
+        source: root.picture;
+        image-fit: cover;
+    }
+    if Theme.has-background && Theme.dim > 0: Rectangle { background: Theme.bg.with-alpha(Theme.dim); }
+}
+
 component Working inherits Rectangle {
     in property <color> ink: Theme.ink;
     width: 16px;
@@ -2771,7 +2793,7 @@ component SignIn inherits Rectangle {
     private property <bool> use-token;
 
     if root.waiting: Rectangle {
-        width: 340px;
+        width: min(340px, root.width - 24px);
         height: wait.preferred-height;
         background: Theme.solid;
         border-radius: 20px;
@@ -2799,7 +2821,7 @@ component SignIn inherits Rectangle {
 
     Rectangle {
         visible: !root.waiting;
-        width: 380px;
+        width: min(380px, root.width - 24px);
         height: form.preferred-height;
         background: Theme.solid;
         border-radius: 20px;
@@ -2814,7 +2836,7 @@ component SignIn inherits Rectangle {
             if !root.use-token: LineEdit { placeholder-text: "Username"; text <=> root.username; enabled: !root.busy; accepted => { root.submit(); } }
             if !root.use-token: LineEdit { placeholder-text: "Password"; text <=> root.password; input-type: InputType.password; enabled: !root.busy; accepted => { root.submit(); } }
             if root.use-token: LineEdit { placeholder-text: "Session token"; text <=> root.token; input-type: InputType.password; enabled: !root.busy; accepted => { root.submit(); } }
-            CheckBox { text: "Remember me on this PC"; checked <=> root.remember; }
+            CheckBox { text: Touch.on ? "Remember me on this phone" : "Remember me on this PC"; checked <=> root.remember; }
             if root.notice != "": Text { text: root.notice; color: Theme.danger; font-size: 13px; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 8px;
@@ -4392,7 +4414,8 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.compact ? min(300px, root.width * 0.84) : root.sidebar-width;
             height: parent.height;
-            background: Theme.sidebar;
+            if root.compact: Backdrop { picture: root.background-image; window-width: root.width; window-height: root.height; top: root.inset-top; }
+            Rectangle { background: Theme.sidebar; }
             VerticalLayout {
                 spacing: 8px;
                 padding-top: 12px;
@@ -5357,7 +5380,8 @@ export component AppWindow inherits Window {
         y: root.inset-top;
         width: root.side-taken;
         height: root.height - root.inset-top - root.inset-bottom;
-        background: Theme.panel;
+        if root.side-over: Backdrop { picture: root.background-image; window-width: root.width; window-height: root.height; left: side.x; top: root.inset-top; }
+        Rectangle { background: Theme.panel; }
         TouchArea { }
         Rectangle { x: 0px; width: 1px; background: Theme.line; }
         VerticalLayout {

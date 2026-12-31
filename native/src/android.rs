@@ -86,7 +86,20 @@ pub fn android_main(app: slint::android::AndroidApp) {
         }
     }
     log_info("calling slint::android::init");
-    if let Err(error) = slint::android::init(app) {
+    let started = slint::android::init_with_event_listener(app, |event| {
+        use slint::{
+            ComponentHandle,
+            android::android_activity::{MainEvent, PollEvent},
+        };
+        // Both follow the loss of all text layouts: another app was in front, or memory ran low.
+        if let PollEvent::Main(MainEvent::InitWindow { .. } | MainEvent::LowMemory) = event {
+            let window = WINDOW.lock().ok().and_then(|slot| slot.as_ref()?.upgrade());
+            if let Some(window) = window {
+                crate::platform::measure_again(window.window());
+            }
+        }
+    });
+    if let Err(error) = started {
         log_error(&format!("failed to initialize Slint Android backend: {error}"));
         return;
     }

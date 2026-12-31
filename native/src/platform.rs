@@ -38,6 +38,18 @@ pub fn commit_composition(window: &slint::Window) {
     }));
 }
 
+/// Measure all text again.
+///
+/// A renderer that lost its surface has thrown its text layouts away, and with
+/// them the note of what depends on them: in Slint 1.19 a height worked out
+/// before stays as it is whatever is written later. The scale does reach it.
+pub fn measure_again(window: &slint::Window) {
+    let scale = window.scale_factor();
+    for scale_factor in [scale * 1.001, scale] {
+        window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor });
+    }
+}
+
 /// Copies made until `caught` is called stay out of the clipboard.
 pub fn catch_copy() {
     CAUGHT.with(|slot| *slot.borrow_mut() = Some(String::new()));
