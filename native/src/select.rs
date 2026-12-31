@@ -5,8 +5,16 @@
 //! pointer itself; the blocks in between are marked through the `Span` global, so
 //! they keep their mark even when the list recycles them.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, ops::ControlFlow, rc::Rc, time::Duration};
 
+use i_slint_core::{
+    item_rendering::RenderText,
+    items::StyledTextItem,
+    lengths::{LogicalPoint, LogicalSize, ScaleFactor},
+    styled_text::get_raw_text,
+    textlayout::sharedparley::byte_offset_under_cursor,
+    window::WindowInner,
+};
 use slint::{
     ComponentHandle, Global, LogicalPosition, Model, Timer, TimerMode,
     platform::{PointerEventButton, WindowEvent},
@@ -80,12 +88,130 @@ struct Drag {
     read: (String, String),
 }
 
+/// A word held by a finger on a phone, and how far it was dragged since.
+#[derive(Clone)]
+struct Mark {
+    /// The word it started at.
+    row: i32,
+    start: usize,
+    end: usize,
+    raw: String,
+    /// What is marked now.
+    first: i32,
+    first_offset: usize,
+    last: i32,
+    last_offset: usize,
+    text: String,
+}
+
+/// The text under a point of the window: its row, its text and the offset there.
+struct Found {
+    row: i32,
+    raw: String,
+    offset: usize,
+    /// A table cell is only ever marked whole.
+    cell: bool,
+}
+
 #[derive(Clone)]
 pub struct Selection {
     drag: Rc<RefCell<Drag>>,
+    mark: Rc<RefCell<Option<Mark>>>,
     scroller: Rc<Timer>,
     window: slint::Weak<AppWindow>,
     state: Shared,
+}
+
+/// The byte range of the word around `offset` in `text`.
+///
+/// A position not on a word takes the word next to it; if there is none, the
+/// character there.
+pub fn word_range(text: &str, offset: usize) -> (usize, usize) {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = text[..offset].char_indices().next_back();
+    let after = text[offset..].chars().next().map(|c| (offset, c));
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let Some((mut start, _)) = [after, before].into_iter().flatten().find(|(_, c)| word(*c)) else {
+        if let Some((at, c)) = after.or(before) {
+            return (at, at + c.len_utf8());
+        }
+        return (offset, offset);
+    };
+    while let Some((at, c)) = text[..start].char_indices().next_back() {
+        if word(c) {
+            start = at;
+        } else {
+            break;
+        }
+    }
+    let mut end = start;
+    for (at, c) in text[start..].char_indices() {
+        if word(c) {
+            end = start + at + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (start, end)
+}
+
+/// The text under `at` among the chat rows in `areas`.
+fn found_text(window: &slint::Window, at: LogicalPosition, areas: &[TextArea]) -> Option<Found> {
+    let inner = WindowInner::from_pub(window);
+    let root = inner.window_item_rc()?;
+    let adapter = inner.window_adapter();
+    let scale = window.scale_factor();
+    let cache = adapter.renderer().text_layout_cache();
+    let mut best: Option<(f32, f32, Found)> = None;
+    root.visit_descendants(|item| -> ControlFlow<()> {
+        let Some(styled) = item.downcast::<StyledTextItem>() else {
+            return ControlFlow::Continue(());
+        };
+        if !item.is_visible() {
+            return ControlFlow::Continue(());
+        }
+        let styled = styled.as_pin_ref();
+        let geometry = item.geometry();
+        // The item's own place is in `geometry`, which `map_to_window` does not add.
+        let origin = item.map_to_window(geometry.origin);
+        let (left, top) = (origin.x, origin.y);
+        let (right, bottom) = (left + geometry.width(), top + geometry.height());
+        let Some(area) = areas
+            .iter()
+            .filter(|a| (0..PANEL).contains(&a.row))
+            .filter(|a| {
+                (a.x - left).abs() < 2.0
+                    && (a.y - top).abs() < 2.0
+                    && (a.width - geometry.width()).abs() < 2.0
+            })
+            .min_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+        else {
+            return ControlFlow::Continue(());
+        };
+        let closest = LogicalPoint::new(at.x.clamp(left, right - 1.0), at.y.clamp(top, bottom - 1.0));
+        let distance = ((at.x - closest.x).powi(2) + (at.y - closest.y).powi(2)).sqrt();
+        if best.as_ref().is_some_and(|(best_distance, _, _)| *best_distance < distance) {
+            return ControlFlow::Continue(());
+        }
+        let size = LogicalSize::from_lengths(styled.width(), styled.height());
+        let cursor = LogicalPoint::new(closest.x - left, closest.y - top) * ScaleFactor::new(scale);
+        let text: std::pin::Pin<&dyn RenderText> = styled;
+        let offset =
+            byte_offset_under_cursor(ScaleFactor::new(scale), text, &item, size, cursor, window, cache);
+        let Some(offset) = offset else {
+            return ControlFlow::Continue(());
+        };
+        let raw = get_raw_text(&styled.text()).into_owned();
+        let subject = area.width * area.height;
+        if best.as_ref().is_none_or(|(d, a, _)| (distance, subject) < (*d, *a)) {
+            best = Some((distance, subject, Found { row: area.row, raw, offset, cell: area.cell }));
+        }
+        ControlFlow::Continue(())
+    });
+    best.map(|(_, _, found)| found)
 }
 
 fn whole(row: &Row) -> Option<String> {
@@ -127,6 +253,7 @@ impl Selection {
     pub fn new(window: &AppWindow, state: &Shared) -> Self {
         let this = Self {
             drag: Rc::default(),
+            mark: Rc::default(),
             scroller: Rc::default(),
             window: window.as_weak(),
             state: state.clone(),
@@ -192,12 +319,182 @@ impl Selection {
     pub fn clear(&self) {
         self.scroller.stop();
         let was = std::mem::take(&mut *self.drag.borrow_mut());
-        if was.spanning {
+        let marked = self.mark.borrow_mut().take().is_some();
+        if was.spanning || marked {
             let window = self.window.unwrap();
             let span = Span::get(&window);
             span.set_active(false);
             span.set_version(span.get_version().wrapping_add(1));
         }
+    }
+
+    fn apply(&self, window: &AppWindow, first: i32, first_offset: usize, last: i32, last_offset: usize) {
+        let span = Span::get(window);
+        span.set_first_row(first);
+        span.set_first_offset(first_offset as i32);
+        span.set_last_row(last);
+        span.set_last_offset(last_offset as i32);
+        span.set_live_row(-1);
+        span.set_active(true);
+        span.set_version(span.get_version().wrapping_add(1));
+    }
+
+    fn find(&self, window: &AppWindow, at: LogicalPosition) -> Option<Found> {
+        let areas = self.drag.borrow().areas.clone();
+        found_text(&window.window(), at, &areas)
+    }
+
+    /// Marks the word under `at`; `next` gets its row and text.
+    ///
+    /// A finger on a phone holds a message instead of clicking it: this is the
+    /// first thing that happens then, as in Telegram.
+    pub fn select_word(
+        &self,
+        at: LogicalPosition,
+        next: impl FnOnce(&Self, Option<(i32, String)>) + 'static,
+    ) {
+        self.probe(move |this| {
+            let window = this.window.unwrap();
+            let result = this.find(&window, at).and_then(|found| {
+                let (start, end) =
+                    if found.cell { (0, found.raw.len()) } else { word_range(&found.raw, found.offset) };
+                if start >= end {
+                    return None;
+                }
+                let text = found.raw[start..end].to_string();
+                *this.mark.borrow_mut() = Some(Mark {
+                    row: found.row,
+                    start,
+                    end,
+                    raw: found.raw,
+                    first: found.row,
+                    first_offset: start,
+                    last: found.row,
+                    last_offset: end,
+                    text: text.clone(),
+                });
+                this.apply(&window, found.row, start, found.row, end);
+                Some((found.row, text))
+            });
+            next(this, result);
+        });
+    }
+
+    /// Grows the marked word to where the finger is now; returns the text marked now.
+    pub fn extend(&self, at: LogicalPosition) -> Option<String> {
+        // Called on every move of a finger on a message; most of the time nothing is chosen.
+        if self.mark.borrow().is_none() {
+            return None;
+        }
+        let window = self.window.upgrade()?;
+        let found = self.find(&window, at)?;
+        let (first, first_offset, last, last_offset, text) = {
+            let mut held = self.mark.borrow_mut();
+            let mark = held.as_mut()?;
+            let (first, first_offset, last, last_offset) = if found.row == mark.row {
+                if found.cell {
+                    (mark.row, 0, mark.row, found.raw.len())
+                } else if found.offset < mark.start {
+                    (mark.row, found.offset, mark.row, mark.end)
+                } else {
+                    (mark.row, mark.start, mark.row, found.offset.max(mark.end))
+                }
+            } else if found.row > mark.row {
+                (mark.row, mark.start, found.row, found.offset)
+            } else {
+                (found.row, found.offset, mark.row, mark.end)
+            };
+            let text = self.marked_text(mark, &found, first, first_offset, last, last_offset);
+            mark.first = first;
+            mark.first_offset = first_offset;
+            mark.last = last;
+            mark.last_offset = last_offset;
+            mark.text = text.clone();
+            (first, first_offset, last, last_offset, text)
+        };
+        self.apply(&window, first, first_offset, last, last_offset);
+        Some(text)
+    }
+
+    /// The text between two ends: what the marked row or rows show now.
+    fn marked_text(
+        &self,
+        mark: &Mark,
+        found: &Found,
+        first: i32,
+        first_offset: usize,
+        last: i32,
+        last_offset: usize,
+    ) -> String {
+        if first == last {
+            let (raw, cell) = if first == found.row { (&found.raw, found.cell) } else { (&mark.raw, false) };
+            if cell {
+                return code::unspaced(raw);
+            }
+            return code::unspaced(&raw[first_offset.min(raw.len())..last_offset.min(raw.len())]);
+        }
+        let state = self.state.borrow();
+        let mut parts = Vec::new();
+        for row in first..=last {
+            let raw = if row == found.row {
+                Some(found.raw.as_str())
+            } else if row == mark.row {
+                Some(mark.raw.as_str())
+            } else {
+                None
+            };
+            let text = match raw {
+                Some(raw) if row == first => raw[first_offset.min(raw.len())..].to_string(),
+                Some(raw) if row == last => raw[..last_offset.min(raw.len())].to_string(),
+                Some(raw) => raw.to_string(),
+                None => {
+                    state.rows.model.row_data(row as usize).and_then(|row| whole(&row)).unwrap_or_default()
+                }
+            };
+            parts.push(text);
+        }
+        code::unspaced(&parts.join("\n"))
+    }
+
+    /// Marks every text of a message; returns its text.
+    pub fn select_all(&self, id: &str) -> Option<String> {
+        let state = self.state.borrow();
+        let mut first = None;
+        let mut last = None;
+        for (index, row) in state.rows.model.iter().enumerate() {
+            if row.id == id && whole(&row).is_some() {
+                if first.is_none() {
+                    first = Some(index as i32);
+                }
+                last = Some(index as i32);
+            }
+        }
+        let (first, last) = (first?, last?);
+        let text = message(&state, id);
+        drop(state);
+        let window = self.window.upgrade()?;
+        if let Some(mark) = self.mark.borrow_mut().as_mut() {
+            mark.first = first;
+            mark.first_offset = 0;
+            mark.last = last;
+            mark.last_offset = ALL as usize;
+            mark.text = text.clone();
+        }
+        self.apply(&window, first, 0, last, ALL as usize);
+        Some(text)
+    }
+
+    /// Takes the mark away, and the highlight with it.
+    pub fn dismiss(&self) {
+        if self.mark.borrow_mut().take().is_none() {
+            return;
+        }
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let span = Span::get(&window);
+        span.set_active(false);
+        span.set_version(span.get_version().wrapping_add(1));
     }
 
     /// Text and first row of a finished selection across blocks.
@@ -441,6 +738,39 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_is_found_around_the_finger() {
+        let text = "Halo sayang, ini kode dan tautan";
+        // On a letter, and on the space or comma right after a word: that word.
+        assert_eq!(word_range(text, 2), (0, 4));
+        assert_eq!(word_range(text, 0), (0, 4));
+        assert_eq!(word_range(text, 4), (0, 4));
+        assert_eq!(word_range(text, 5), (5, 11));
+        assert_eq!(word_range(text, 11), (5, 11));
+        assert_eq!(word_range(text, 13), (13, 16));
+        assert_eq!(word_range(text, text.len()), (26, 32));
+    }
+
+    #[test]
+    fn a_word_keeps_its_whole_characters() {
+        // A letter with an accent, a kana and a kanji are one character each.
+        let text = "hai (づ￣ ³￣)づ♡";
+        assert_eq!(word_range(text, 0), (0, 3));
+        assert_eq!(word_range(text, 5), (5, 8));
+        assert_eq!(word_range(text, 18), (18, 21));
+        assert_eq!(word_range("日本語 です", 3), (0, 9));
+        assert_eq!(word_range("日本語 です", 10), (10, 16));
+    }
+
+    #[test]
+    fn nothing_to_hold_takes_the_character() {
+        // Punctuation with no word beside it.
+        assert_eq!(word_range(" , ", 1), (1, 2));
+        assert_eq!(word_range("", 0), (0, 0));
+        // A position inside a character steps back to its start.
+        assert_eq!(word_range("づ", 1), (0, 3));
+    }
 
     #[test]
     fn lists_stay_together_when_copied() {

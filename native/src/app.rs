@@ -309,6 +309,12 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
             WindowEvent::CloseRequested => keeper.save(),
             _ => {}
         }
+        // Only a held button counts as a finger, for trying the phone layout with a mouse.
+        if let WindowEvent::MouseInput { state, button: MouseButton::Left, .. } = event
+            && let Some(window) = weak.upgrade()
+        {
+            window.global::<Touch>().set_held(*state == ElementState::Pressed);
+        }
         if let WindowEvent::CursorMoved { position, .. } = event {
             let at = position.to_logical::<f32>(f64::from(handle.scale_factor()));
             pointer = slint::LogicalPosition::new(at.x, at.y);
@@ -849,6 +855,9 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     if let Some(selection) = selection {
         // Its row numbers no longer fit.
         selection.clear();
+        if opened {
+            window.set_text_items(slint::ModelRc::default());
+        }
     }
     if opened {
         window.invoke_jump_to_end();

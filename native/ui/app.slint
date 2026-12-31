@@ -135,6 +135,8 @@ export global Pointer {
 export global Touch {
     in property <bool> on;
     in-out property <bool> resting;
+    // A finger is down. Always so on a phone; a mouse sets it for trying the layout.
+    in-out property <bool> held: true;
     in-out property <length> x;
     in-out property <length> y;
     // Take over the word the keyboard is still holding back.
@@ -587,7 +589,9 @@ component Rich inherits StyledText {
     default-color: Theme.ink;
     default-font-size: 14.5px;
     link-color: Theme.accent;
-    selectable: true;
+    // On a phone a held word is chosen by the row that holds the finger, and the text
+    // itself must not take the touch away; on a computer a drag still selects in place.
+    selectable: !Touch.on;
     selection-background-color: Theme.accent;
     selection-foreground-color: Theme.accent-ink;
     in property <string> owner;
@@ -1201,11 +1205,12 @@ component MessageRow inherits TouchArea {
             if root.entry.kind == RowKind.media { Pointer.target("media", root.entry.text); } else { Pointer.target("message", root.entry.id); }
         }
     }
-    changed has-hover => {
+    private property <bool> hovering: self.has-hover && Touch.held;
+    changed hovering => {
         if Touch.on && root.entry.id != "" {
             Touch.x = self.absolute-position.x + self.mouse-x;
             Touch.y = self.absolute-position.y + self.mouse-y;
-            Touch.resting = self.has-hover;
+            Touch.resting = self.hovering;
         }
     }
     callback copy(string);
@@ -3356,6 +3361,10 @@ export component AppWindow inherits Window {
     in-out property <length> context-x;
     in-out property <length> context-y;
     in-out property <[MenuItem]> context-items;
+    // Where the finger was held on a message, and the bar of what can be done with the words it took.
+    in-out property <length> text-x;
+    in-out property <length> text-y;
+    in-out property <[MenuItem]> text-items;
     out property <bool> over-composer: root.signed-in && !root.settings-open && !root.report-open && !root.preview-visible && !root.agents-open && root.page == "" && root.menu == ""
         && root.context-y > composer-area.absolute-position.y && root.context-x > root.nav-width && root.context-x < root.width - root.side-space;
 
@@ -3523,6 +3532,10 @@ export component AppWindow inherits Window {
     // A right click (false) or Ctrl+L (true) anywhere in the window.
     callback ask(bool);
     callback context-pick(string);
+    // A finger held on a message, then moved, then what was picked for its words.
+    callback hold-text(length, length);
+    callback drag-text(length, length);
+    callback pick-text(string);
     callback connection-open(string);
     callback connection-typed(string, string, string);
     callback connection-answer(string, bool);
@@ -7247,10 +7260,18 @@ export component AppWindow inherits Window {
         triggered => {
             Touch.resting = false;
             // It was scrolling after all.
-            if abs((root.transcript-y - root.rested-y) / 1px) < 6 && root.context-items.length == 0 {
-                root.context-x = Touch.x;
-                root.context-y = Touch.y;
-                root.ask(false);
+            if abs((root.transcript-y - root.rested-y) / 1px) < 6 && root.context-items.length == 0 && root.text-items.length == 0 {
+                if Touch.on {
+                    if root.page == "" && !root.settings-open && !root.report-open && !root.agents-open && root.select-text == "" {
+                        root.text-x = Touch.x;
+                        root.text-y = Touch.y;
+                        root.hold-text(Touch.x, Touch.y);
+                    }
+                } else {
+                    root.context-x = Touch.x;
+                    root.context-y = Touch.y;
+                    root.ask(false);
+                }
             }
         }
     }
@@ -7293,6 +7314,40 @@ export component AppWindow inherits Window {
                         selection-foreground-color: Theme.accent-ink;
                     }
                 }
+            }
+        }
+    }
+    // The finger lifted after taking words leaves them chosen, as on a phone; a new
+    // tap anywhere else puts the bar away. (The bar appears under a finger already
+    // down, so it never sees the press that began the hold.)
+    if root.text-items.length > 0: TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down { root.pick-text("dismiss"); }
+        }
+    }
+    if root.text-items.length > 0: Rectangle {
+        private property <length> above: root.text-y - self.height - 16px;
+        x: max(8px, min(root.text-x - self.width / 2, root.width - self.width - 8px));
+        y: above < root.inset-top + 56px ? min(root.text-y + 26px, root.height - root.inset-bottom - self.height - 8px) : above;
+        width: text-picks.preferred-width;
+        height: text-picks.preferred-height;
+        background: Theme.solid;
+        border-radius: 20px;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000066;
+        drop-shadow-offset-y: 4px;
+        TouchArea { }
+        text-picks := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            for item in root.text-items: Chip {
+                text: item.label;
+                quiet: true;
+                clicked => { root.pick-text(item.action); }
             }
         }
     }
