@@ -1225,6 +1225,13 @@ component MessageRow inherits TouchArea {
     callback toggle(string, bool);
     callback inspect(string);
     callback react(string, string);
+    callback drag-text(length, length);
+
+    moved => {
+        if Touch.on && Span.active {
+            root.drag-text(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> margin: (root.width - min(root.width - 40px, 820px)) / 2;
@@ -3799,6 +3806,7 @@ export component AppWindow inherits Window {
                             save-media(path, name) => { root.save-media(path, name); }
                             inspect(id) => { root.inspect(id); }
                             react(text, mark) => { root.react(text, mark); }
+                            drag-text(x, y) => { root.drag-text(x, y); }
                             toggle(key, open) => {
                                 // Work that goes on is followed to its newest step.
                                 let following = root.follow && row.kind == RowKind.group && row.flag;
@@ -7321,8 +7329,30 @@ export component AppWindow inherits Window {
     // tap anywhere else puts the bar away. (The bar appears under a finger already
     // down, so it never sees the press that began the hold.)
     if root.text-items.length > 0: TouchArea {
+        property <length> down-x;
+        property <length> down-y;
+        property <bool> dragging;
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down { root.pick-text("dismiss"); }
+            if event.kind == PointerEventKind.down {
+                self.down-x = self.mouse-x;
+                self.down-y = self.mouse-y;
+                self.dragging = false;
+            } else if event.kind == PointerEventKind.up {
+                if !self.dragging { root.pick-text("dismiss"); }
+                self.dragging = false;
+            } else if event.kind == PointerEventKind.cancel {
+                self.dragging = false;
+            }
+        }
+        moved => {
+            if self.pressed {
+                if !self.dragging && (abs((self.mouse-x - self.down-x) / 1px) > 6 || abs((self.mouse-y - self.down-y) / 1px) > 6) {
+                    self.dragging = true;
+                }
+                if self.dragging {
+                    root.drag-text(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
         }
     }
     if root.text-items.length > 0: Rectangle {

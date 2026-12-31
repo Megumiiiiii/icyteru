@@ -395,14 +395,16 @@ impl Selection {
                 if found.cell {
                     (mark.row, 0, mark.row, found.raw.len())
                 } else if found.offset < mark.start {
-                    (mark.row, found.offset, mark.row, mark.end)
+                    (mark.row, word_range(&found.raw, found.offset).0, mark.row, mark.end)
                 } else {
-                    (mark.row, mark.start, mark.row, found.offset.max(mark.end))
+                    (mark.row, mark.start, mark.row, word_range(&found.raw, found.offset).1.max(mark.end))
                 }
             } else if found.row > mark.row {
-                (mark.row, mark.start, found.row, found.offset)
+                let end = if found.cell { found.raw.len() } else { word_range(&found.raw, found.offset).1 };
+                (mark.row, mark.start, found.row, end)
             } else {
-                (found.row, found.offset, mark.row, mark.end)
+                let start = if found.cell { 0 } else { word_range(&found.raw, found.offset).0 };
+                (found.row, start, mark.row, mark.end)
             };
             let text = self.marked_text(mark, &found, first, first_offset, last, last_offset);
             mark.first = first;
