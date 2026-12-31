@@ -115,6 +115,17 @@ pub fn wire(
     };
     window.on_drag_text(move |x, y| drag(x, y));
 
+    let (shared, spans) = (ask.clone(), selection.clone());
+    window.on_drag_handle(move |is_start, x, y| {
+        let Some(text) = spans.drag_handle(is_start, LogicalPosition::new(x, y)) else {
+            return;
+        };
+        let id = shared.borrow().selection.as_ref().map(|(id, _)| id.clone());
+        if let Some(id) = id {
+            shared.borrow_mut().selection = Some((id, text));
+        }
+    });
+
     let (weak, shared, spans) = (window.as_weak(), ask.clone(), selection.clone());
     window.on_pick_text(move |action| {
         let window = weak.unwrap();

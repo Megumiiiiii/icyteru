@@ -316,6 +316,142 @@ impl Selection {
         });
     }
 
+    /// Compute the window-space bottom-edge anchor `(x, y)` for `offset` inside `row`.
+    /// When `at_end` is true and `offset` sits on a wrapped line break, prefer the previous line's end.
+    fn point_for_offset(
+        window: &slint::Window,
+        areas: &[TextArea],
+        row: i32,
+        offset: usize,
+        at_end: bool,
+    ) -> Option<(f32, f32)> {
+        let inner = WindowInner::from_pub(window);
+        let root = inner.window_item_rc()?;
+        let adapter = inner.window_adapter();
+        let scale = window.scale_factor();
+        let cache = adapter.renderer().text_layout_cache();
+        let mut found: Option<(f32, f32)> = None;
+        root.visit_descendants(|item| -> ControlFlow<()> {
+            if found.is_some() {
+                return ControlFlow::Break(());
+            }
+            let Some(styled) = item.downcast::<StyledTextItem>() else {
+                return ControlFlow::Continue(());
+            };
+            if !item.is_visible() {
+                return ControlFlow::Continue(());
+            }
+            let styled = styled.as_pin_ref();
+            let geometry = item.geometry();
+            let origin = item.map_to_window(geometry.origin);
+            let (left, top) = (origin.x, origin.y);
+            let (width, height) = (geometry.width(), geometry.height());
+            let (right, bottom) = (left + width, top + height);
+            let Some(area) = areas.iter().find(|a| {
+                a.row == row
+                    && (a.x - left).abs() < 2.0
+                    && (a.y - top).abs() < 2.0
+                    && (a.width - width).abs() < 2.0
+            }) else {
+                return ControlFlow::Continue(());
+            };
+            if area.cell {
+                found = Some((if at_end { right } else { left }, bottom));
+                return ControlFlow::Break(());
+            }
+            let raw = get_raw_text(&styled.text()).into_owned();
+            let target = offset.min(raw.len());
+            let size = LogicalSize::from_lengths(styled.width(), styled.height());
+            let text: std::pin::Pin<&dyn RenderText> = styled;
+            let sample = |x: f32, y: f32| {
+                let cursor = LogicalPoint::new(x, y) * ScaleFactor::new(scale);
+                byte_offset_under_cursor(ScaleFactor::new(scale), text, &item, size, cursor, window, cache)
+            };
+            let mut line_y = None;
+            let mut y = 6.0_f32;
+            let max_y = (height - 2.0).max(6.0);
+            while y <= max_y {
+                let (Some(start_off), Some(end_off)) = (sample(0.0, y), sample((width - 1.0).max(0.0), y)) else {
+                    y += 10.0;
+                    continue;
+                };
+                let in_line = if at_end {
+                    target >= start_off && target <= end_off && (target > start_off || start_off == 0)
+                } else {
+                    target >= start_off && target < end_off
+                };
+                if in_line {
+                    line_y = Some((y, start_off));
+                    break;
+                }
+                y += 10.0;
+            }
+            let Some((mut cur_y, line_start)) = line_y.or_else(|| {
+                let fallback_y = if target == 0 { 6.0 } else { max_y };
+                sample(0.0, fallback_y).map(|s| (fallback_y, s))
+            }) else {
+                return ControlFlow::Continue(());
+            };
+            // Binary search X within the matched line.
+            let mut lo = 0.0_f32;
+            let mut hi = width.max(0.0);
+            for _ in 0..10 {
+                let mid = (lo + hi) * 0.5;
+                if let Some(off) = sample(mid, cur_y) {
+                    if off < target {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let handle_x = left + (lo + hi) * 0.5;
+            // Walk down in 4px steps to find the bottom of this line.
+            let mut handle_y = top + cur_y;
+            while cur_y + 4.0 <= height {
+                cur_y += 4.0;
+                if let Some(off) = sample(0.0, cur_y) {
+                    if off > line_start {
+                        handle_y = top + cur_y;
+                        break;
+                    }
+                }
+                handle_y = top + cur_y;
+            }
+            found = Some((handle_x, handle_y.min(bottom)));
+            ControlFlow::Break(())
+        });
+        found
+    }
+
+    fn update_handles(&self, window: &AppWindow) {
+        let span = Span::get(window);
+        let Some((first, first_offset, last, last_offset)) = self
+            .mark
+            .borrow()
+            .as_ref()
+            .map(|m| (m.first, m.first_offset, m.last, m.last_offset))
+        else {
+            span.set_handles(false);
+            return;
+        };
+        let areas = self.drag.borrow().areas.clone();
+        let w = window.window();
+        let start = Self::point_for_offset(&w, &areas, first, first_offset, false);
+        let end = Self::point_for_offset(&w, &areas, last, last_offset, true);
+        if let (Some((sx, sy)), Some((ex, ey))) = (start, end) {
+            span.set_start_x(sx);
+            span.set_start_y(sy);
+            span.set_end_x(ex);
+            span.set_end_y(ey);
+            span.set_handles(true);
+        } else {
+            span.set_handles(false);
+        }
+    }
+
     pub fn clear(&self) {
         self.scroller.stop();
         let was = std::mem::take(&mut *self.drag.borrow_mut());
@@ -324,6 +460,7 @@ impl Selection {
             let window = self.window.unwrap();
             let span = Span::get(&window);
             span.set_active(false);
+            span.set_handles(false);
             span.set_version(span.get_version().wrapping_add(1));
         }
     }
@@ -374,6 +511,7 @@ impl Selection {
                     text: text.clone(),
                 });
                 this.apply(&window, found.row, start, found.row, end);
+                this.update_handles(&window);
                 Some((found.row, text))
             });
             next(this, result);
@@ -415,6 +553,49 @@ impl Selection {
             (first, first_offset, last, last_offset, text)
         };
         self.apply(&window, first, first_offset, last, last_offset);
+        self.update_handles(&window);
+        Some(text)
+    }
+
+    /// Moves either the start (`is_start = true`) or end (`is_start = false`) selection handle to `at`.
+    pub fn drag_handle(&self, is_start: bool, at: LogicalPosition) -> Option<String> {
+        if self.mark.borrow().is_none() {
+            return None;
+        }
+        let window = self.window.upgrade()?;
+        let found = self.find(&window, at)?;
+        let (first, first_offset, last, last_offset, text) = {
+            let mut held = self.mark.borrow_mut();
+            let mark = held.as_mut()?;
+            let (mut first, mut first_offset, mut last, mut last_offset) =
+                (mark.first, mark.first_offset, mark.last, mark.last_offset);
+            if is_start {
+                let next_offset = if found.cell { 0 } else { word_range(&found.raw, found.offset).0 };
+                if (found.row, next_offset) < (last, last_offset) {
+                    first = found.row;
+                    first_offset = next_offset;
+                }
+            } else {
+                let next_offset = if found.cell {
+                    found.raw.len()
+                } else {
+                    word_range(&found.raw, found.offset).1
+                };
+                if (found.row, next_offset) > (first, first_offset) {
+                    last = found.row;
+                    last_offset = next_offset;
+                }
+            }
+            let text = self.marked_text(mark, &found, first, first_offset, last, last_offset);
+            mark.first = first;
+            mark.first_offset = first_offset;
+            mark.last = last;
+            mark.last_offset = last_offset;
+            mark.text = text.clone();
+            (first, first_offset, last, last_offset, text)
+        };
+        self.apply(&window, first, first_offset, last, last_offset);
+        self.update_handles(&window);
         Some(text)
     }
 
@@ -483,6 +664,7 @@ impl Selection {
             mark.text = text.clone();
         }
         self.apply(&window, first, 0, last, ALL as usize);
+        self.update_handles(&window);
         Some(text)
     }
 
@@ -496,6 +678,7 @@ impl Selection {
         };
         let span = Span::get(&window);
         span.set_active(false);
+        span.set_handles(false);
         span.set_version(span.get_version().wrapping_add(1));
     }
 

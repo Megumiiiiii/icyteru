@@ -165,6 +165,12 @@ export global Span {
     in property <int> last-offset;
     // Row that follows the pointer on its own, or -1.
     in property <int> live-row: -1;
+    // Telegram-style draggable teardrop handle positions on mobile.
+    in property <bool> handles;
+    in property <length> start-x;
+    in property <length> start-y;
+    in property <length> end-x;
+    in property <length> end-y;
 
     // Bumped to have every row and text say where it is.
     in property <int> probes;
@@ -1225,13 +1231,6 @@ component MessageRow inherits TouchArea {
     callback toggle(string, bool);
     callback inspect(string);
     callback react(string, string);
-    callback drag-text(length, length);
-
-    moved => {
-        if Touch.on && Span.active {
-            root.drag-text(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-        }
-    }
 
     // Reading column: centred, never wider than a comfortable line.
     private property <length> margin: (root.width - min(root.width - 40px, 820px)) / 2;
@@ -3542,6 +3541,8 @@ export component AppWindow inherits Window {
     // A finger held on a message, then moved, then what was picked for its words.
     callback hold-text(length, length);
     callback drag-text(length, length);
+    callback drag-handle(bool, length, length);
+    private property <bool> dragging-handle: false;
     callback pick-text(string);
     callback connection-open(string);
     callback connection-typed(string, string, string);
@@ -3806,7 +3807,6 @@ export component AppWindow inherits Window {
                             save-media(path, name) => { root.save-media(path, name); }
                             inspect(id) => { root.inspect(id); }
                             react(text, mark) => { root.react(text, mark); }
-                            drag-text(x, y) => { root.drag-text(x, y); }
                             toggle(key, open) => {
                                 // Work that goes on is followed to its newest step.
                                 let following = root.follow && row.kind == RowKind.group && row.flag;
@@ -7329,36 +7329,73 @@ export component AppWindow inherits Window {
     // tap anywhere else puts the bar away. (The bar appears under a finger already
     // down, so it never sees the press that began the hold.)
     if root.text-items.length > 0: TouchArea {
-        property <length> down-x;
-        property <length> down-y;
-        property <bool> dragging;
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down {
-                self.down-x = self.mouse-x;
-                self.down-y = self.mouse-y;
-                self.dragging = false;
-            } else if event.kind == PointerEventKind.up {
-                if !self.dragging { root.pick-text("dismiss"); }
-                self.dragging = false;
-            } else if event.kind == PointerEventKind.cancel {
-                self.dragging = false;
-            }
+            if event.kind == PointerEventKind.down { root.pick-text("dismiss"); }
+        }
+    }
+    if root.text-items.length > 0 && Span.handles: TouchArea {
+        x: Span.start-x - 36px;
+        y: Span.start-y - 6px;
+        width: 48px;
+        height: 48px;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down { root.dragging-handle = true; }
+            else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.dragging-handle = false; }
         }
         moved => {
             if self.pressed {
-                if !self.dragging && (abs((self.mouse-x - self.down-x) / 1px) > 6 || abs((self.mouse-y - self.down-y) / 1px) > 6) {
-                    self.dragging = true;
-                }
-                if self.dragging {
-                    root.drag-text(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                }
+                root.drag-handle(true, self.absolute-position.x + self.mouse-x + 10px, self.absolute-position.y + self.mouse-y - 22px);
             }
         }
+        Rectangle {
+            x: 14px;
+            y: 6px;
+            width: 22px;
+            height: 22px;
+            background: Theme.accent;
+            border-top-left-radius: 11px;
+            border-top-right-radius: 2px;
+            border-bottom-left-radius: 11px;
+            border-bottom-right-radius: 11px;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: #00000055;
+            drop-shadow-offset-y: 2px;
+        }
     }
-    if root.text-items.length > 0: Rectangle {
-        private property <length> above: root.text-y - self.height - 16px;
+    if root.text-items.length > 0 && Span.handles: TouchArea {
+        x: Span.end-x - 12px;
+        y: Span.end-y - 6px;
+        width: 48px;
+        height: 48px;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down { root.dragging-handle = true; }
+            else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.dragging-handle = false; }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-handle(false, self.absolute-position.x + self.mouse-x - 10px, self.absolute-position.y + self.mouse-y - 22px);
+            }
+        }
+        Rectangle {
+            x: 12px;
+            y: 6px;
+            width: 22px;
+            height: 22px;
+            background: Theme.accent;
+            border-top-left-radius: 2px;
+            border-top-right-radius: 11px;
+            border-bottom-left-radius: 11px;
+            border-bottom-right-radius: 11px;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: #00000055;
+            drop-shadow-offset-y: 2px;
+        }
+    }
+    if root.text-items.length > 0 && !root.dragging-handle: Rectangle {
+        private property <length> anchor-y: Span.handles ? min(Span.start-y, Span.end-y) - 20px : root.text-y;
+        private property <length> above: anchor-y - self.height - 16px;
         x: max(8px, min(root.text-x - self.width / 2, root.width - self.width - 8px));
-        y: above < root.inset-top + 56px ? min(root.text-y + 26px, root.height - root.inset-bottom - self.height - 8px) : above;
+        y: above < root.inset-top + 56px ? min(max(Span.start-y, Span.end-y) + 28px, root.height - root.inset-bottom - self.height - 8px) : above;
         width: text-picks.preferred-width;
         height: text-picks.preferred-height;
         background: Theme.solid;
