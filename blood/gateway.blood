@@ -305,7 +305,7 @@ pub fn load_profiles_http(auth: AuthSession) -> Vec<ProfileInfo>
 }
 
 pub fn load_profiles(auth: AuthSession) -> Vec<ProfileInfo>
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let http_list: Vec<ProfileInfo> = try {
         load_profiles_http(auth.clone())?
     } catch {
@@ -401,7 +401,7 @@ pub fn fetch_soul(auth: AuthSession, profile: str) -> str needs { http.Client } 
 }
 
 fn open_ws(auth: AuthSession) -> http.WsConn
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { http.WsConnError } {
     let ticket = mint_ws_ticket(auth)
     match ticket {
@@ -433,7 +433,7 @@ pub fn list_sessions_http(auth: AuthSession, profile: str) -> Vec<SessionInfo>
 }
 
 pub fn list_sessions_ws(auth: AuthSession, profile: str) -> Vec<SessionInfo>
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()
@@ -467,7 +467,7 @@ pub fn list_sessions_ws(auth: AuthSession, profile: str) -> Vec<SessionInfo>
 }
 
 pub fn load_sessions(auth: AuthSession, profile: str) -> (Vec<SessionInfo>, str)
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let http_err = ""
     let http_list: Vec<SessionInfo> = try {
         list_sessions_http(auth.clone(), profile)?
@@ -502,7 +502,7 @@ pub fn load_sessions(auth: AuthSession, profile: str) -> (Vec<SessionInfo>, str)
 }
 
 pub fn create_session_ws(auth: AuthSession, profile: str) -> str
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()
@@ -542,7 +542,7 @@ pub fn create_session_ws(auth: AuthSession, profile: str) -> str
 }
 
 pub fn submit_and_stream_ws(auth: AuthSession, profile: str, session_id: str, text: str) -> str
-    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { http.WsConnError } {
     let ws = open_ws(auth)?
     defer ws.abort()

@@ -374,7 +374,7 @@ fn current_creds(s: State) -> Credentials {
 }
 
 fn perform_connect(mut s: State, save: bool)
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let c = current_creds(s)
     if save {
         save_credentials(c.clone())
@@ -429,7 +429,7 @@ fn perform_connect(mut s: State, save: bool)
 }
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, ui.WindowHost } {
+    provide { http.Client.Host, tls.Unaudited, ui.WindowHost } {
         let creds = load_credentials()
         let initial = State {
             url: if creds.url.len() > 0 { creds.url.clone() } else { "http://127.0.0.1:9119" }
