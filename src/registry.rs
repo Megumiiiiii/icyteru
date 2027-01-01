@@ -155,6 +155,10 @@ pub fn introduce() {
                         system::set(&sender, "IconUri", &icon.to_string_lossy())?;
                     }
                 }
+                // Leftovers of Icyteru Native, so it never starts with Windows again.
+                system::remove(RUN, "Icyteru Native");
+                system::remove_tree(r"Software\Classes\icyteru-native");
+                system::remove_tree(r"Software\Classes\*\shell\IcyteruNative");
                 if starts_with_windows() {
                     start_with_windows(true)?;
                 }
