@@ -164,20 +164,22 @@ pub fn is_isolated() -> bool {
 pub fn home() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
-        return crate::android::data_dir();
+        crate::android::data_dir()
     }
     #[cfg(not(target_os = "android"))]
-    if let Some(home) = std::env::var_os(HOME) {
-        return Some(PathBuf::from(home));
+    {
+        if let Some(home) = std::env::var_os(HOME) {
+            return Some(PathBuf::from(home));
+        }
+        let root = dirs::config_dir()?;
+        let folder = root.join("Icyteru");
+        // Settings from the time the app was called Icyteru Native come along.
+        let old = root.join("IcyteruNative");
+        if !folder.exists() && old.exists() {
+            let _ = fs::rename(&old, &folder);
+        }
+        Some(folder)
     }
-    let root = dirs::config_dir()?;
-    let folder = root.join("Icyteru");
-    // Settings from the time the app was called Icyteru Native come along.
-    let old = root.join("IcyteruNative");
-    if !folder.exists() && old.exists() {
-        let _ = fs::rename(&old, &folder);
-    }
-    Some(folder)
 }
 
 fn path() -> Option<PathBuf> {
