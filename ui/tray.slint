@@ -2,10 +2,10 @@ export component Tray inherits SystemTrayIcon {
     callback show-window;
     callback quit;
     icon: @image-url("../assets/icon.png");
-    tooltip: "Icyteru Native";
+    tooltip: "Icyteru";
     clicked => { root.show-window(); }
     Menu {
-        MenuItem { title: "Show Icyteru Native"; activated => { root.show-window(); } }
+        MenuItem { title: "Show Icyteru"; activated => { root.show-window(); } }
         MenuSeparator { }
         MenuItem { title: "Quit"; activated => { root.quit(); } }
     }

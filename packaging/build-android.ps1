@@ -70,6 +70,6 @@ try {
 
 New-Item -ItemType Directory -Force $distDir | Out-Null
 $apk = Join-Path $androidDir "app\build\outputs\apk\debug\app-debug.apk"
-$outApk = Join-Path $distDir "icyteru-native-android.apk"
+$outApk = Join-Path $distDir "icyteru-android.apk"
 Copy-Item $apk $outApk -Force
 Write-Host "Done! APK ready at: $outApk" -ForegroundColor Green

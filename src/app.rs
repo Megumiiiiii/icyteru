@@ -695,7 +695,7 @@ fn answer(window: &AppWindow, state: &mut State, tx: &mpsc::UnboundedSender<Comm
 /// Artifacts run in the default browser, outside this process.
 /// Show a page in the browser.
 pub fn open_artifact(source: &str) -> Result<(), String> {
-    let folder = std::env::temp_dir().join("icyteru-native");
+    let folder = std::env::temp_dir().join("icyteru");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let svg = source.trim_start().starts_with("<svg") || source.trim_start().starts_with("<?xml");
     let id = uuid::Uuid::new_v4().simple();

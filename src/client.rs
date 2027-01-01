@@ -4233,7 +4233,7 @@ impl Client {
                 Some(prompt) => self.view.prompt = Some(Arc::new(prompt)),
                 None => {
                     if let Some(conn) = &self.conn {
-                        conn.respond_error(id, &format!("Icyteru Native does not answer {method}."));
+                        conn.respond_error(id, &format!("Icyteru does not answer {method}."));
                     }
                     self.view.notice =
                         format!("Hermes asked for {method}. Answer it in the main Icyteru app.");

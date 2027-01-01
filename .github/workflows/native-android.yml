@@ -1,4 +1,4 @@
-name: Native Android build
+name: Android build
 
 # Builds the Slint/Rust Android APK (arm64-v8a) and puts it in the pre-release
 # `native`, which the app updates itself from.
@@ -39,8 +39,8 @@ jobs:
       - name: Number this build
         run: |
           number=$((GITHUB_RUN_NUMBER + 60))
-          echo "ICYTERU_NATIVE_CODE=$number" >> "$GITHUB_ENV"
-          echo "ICYTERU_NATIVE_VERSION=0.0.1.$number" >> "$GITHUB_ENV"
+          echo "ICYTERU_CODE=$number" >> "$GITHUB_ENV"
+          echo "ICYTERU_VERSION=0.0.1.$number" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -113,30 +113,23 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           rm -f "$ANDROID_KEYSTORE_PATH"
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk "../dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../dist/icyteru-$ICYTERU_VERSION.apk"
 
       - name: Verify APK signature
         run: |
           set -euo pipefail
-          APK="dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
+          APK="dist/icyteru-$ICYTERU_VERSION.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           unzip -l "$APK" | grep libicyteru_host.so
           ls -lh "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Icyteru-Native-android-${{ env.ICYTERU_NATIVE_VERSION }}
+          name: Icyteru-android-${{ env.ICYTERU_VERSION }}
           path: dist/*.apk
           retention-days: 14
           if-no-files-found: error
 
-      - name: Offer it as an update
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ./packaging/publish-android.sh
 
   # Images of Android 11 and later run arm64 apps on x86_64.
   smoke:

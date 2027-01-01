@@ -21,17 +21,13 @@ use slint::ComponentHandle;
 use crate::{app::Shared, settings, ui::AppWindow};
 
 /// What Hermes calls this computer.
-const DEVICE: &str = "icyteru-native";
+const DEVICE: &str = "icyteru";
 const KEPT: usize = 160;
 const SOURCE: &str = "https://raw.githubusercontent.com/Megumiiiiii/hermes-hands/main/client";
 /// Name, contents, and words that a real copy has.
 const FILES: [(&str, &str, &str); 3] = [
     ("hands_node.py", include_str!("../hands/hands_node.py"), "def main"),
-    (
-        "hands_helpers.py",
-        include_str!("../hands/hands_helpers.py"),
-        "def make_exec_namespace",
-    ),
+    ("hands_helpers.py", include_str!("../hands/hands_helpers.py"), "def make_exec_namespace"),
     ("requirements.txt", include_str!("../hands/requirements.txt"), "websockets"),
 ];
 
@@ -304,7 +300,7 @@ fn update() -> Result<(), String> {
     let fetched = runtime.block_on(async {
         let web = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
-            .user_agent("icyteru-native")
+            .user_agent("icyteru")
             .build()
             .map_err(|e| e.to_string())?;
         let mut fetched = Vec::new();
@@ -416,7 +412,7 @@ mod tests {
     #[test]
     fn the_node_tells_its_state() {
         let mut node = Node { phase: Phase::Starting, ..Node::default() };
-        node.heard("[hermes-hands] Connecting to wss://x as 'icyteru-native'...");
+        node.heard("[hermes-hands] Connecting to wss://x as 'icyteru'...");
         assert_eq!(node.phase, Phase::Starting);
         node.heard("[hermes-hands] Connected! (1920x1080, uiautomation=True)");
         assert_eq!((node.phase, node.note.as_str()), (Phase::Connected, ""));

@@ -138,7 +138,7 @@ fn play(
     bytes: &[u8],
     can_save: bool,
 ) -> Result<(), String> {
-    let folder = std::env::temp_dir().join("icyteru-native");
+    let folder = std::env::temp_dir().join("icyteru");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     // The decoder goes by the ending; the rest of the name is ours.
     let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default();
@@ -287,7 +287,7 @@ pub fn notify(window: &slint::Weak<AppWindow>, text: String) {
 fn open_picture(bytes: &[u8]) -> Result<(), String> {
     let format = image::guess_format(bytes).map_err(|_| "That file is not a picture.".to_string())?;
     let extension = format.extensions_str().first().copied().unwrap_or("png");
-    let folder = std::env::temp_dir().join("icyteru-native");
+    let folder = std::env::temp_dir().join("icyteru");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let path = folder.join(format!("picture-{}.{extension}", uuid::Uuid::new_v4().simple()));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -304,7 +304,7 @@ fn open_picture(bytes: &[u8]) -> Result<(), String> {
 pub fn wire(window: &AppWindow, state: &Shared, commands: &Commands) {
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     // Left behind when the app was killed while playing.
-    let folder = std::env::temp_dir().join("icyteru-native");
+    let folder = std::env::temp_dir().join("icyteru");
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         if file.file_name().to_string_lossy().starts_with("play-") {
             let _ = std::fs::remove_file(file.path());

@@ -30,4 +30,4 @@ cargo run --release                            # add --gpu to draw with OpenGL
 
 Windows and Android builds run in GitHub Actions on every push to `main` and
 offer themselves as updates from the pre-release tag `native`. The app keeps its
-own settings (`%APPDATA%\IcyteruNative`) and vault entry.
+own settings (`%APPDATA%\Icyteru`, moved over from `IcyteruNative` on first start) and vault entry.

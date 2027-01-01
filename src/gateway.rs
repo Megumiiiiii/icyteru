@@ -175,7 +175,7 @@ pub async fn page(url: &str) -> Result<String, String> {
     use futures_util::StreamExt;
     const LIMIT: usize = 400_000;
     let client = client_builder()
-        .user_agent("Mozilla/5.0 (compatible; IcyteruNative)")
+        .user_agent("Mozilla/5.0 (compatible; Icyteru)")
         .timeout(Duration::from_secs(8))
         .build()
         .map_err(network_error)?;
@@ -207,7 +207,7 @@ impl Conn {
         creds.username = creds.username.trim().to_string();
         let base = parse_base(&creds.url)?;
         let http = client_builder()
-            .user_agent(concat!("IcyteruNative/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Icyteru/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .build()

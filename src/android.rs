@@ -35,13 +35,13 @@ unsafe extern "C" {
 
 pub fn log_info(msg: &str) {
     if let Ok(cmsg) = std::ffi::CString::new(msg.replace('\0', " ")) {
-        unsafe { __android_log_write(LOG_INFO, c"IcyteruNative".as_ptr(), cmsg.as_ptr()) };
+        unsafe { __android_log_write(LOG_INFO, c"Icyteru".as_ptr(), cmsg.as_ptr()) };
     }
 }
 
 pub fn log_error(msg: &str) {
     if let Ok(cmsg) = std::ffi::CString::new(msg.replace('\0', " ")) {
-        unsafe { __android_log_write(LOG_ERROR, c"IcyteruNative".as_ptr(), cmsg.as_ptr()) };
+        unsafe { __android_log_write(LOG_ERROR, c"Icyteru".as_ptr(), cmsg.as_ptr()) };
     }
 }
 

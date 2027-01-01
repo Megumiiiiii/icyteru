@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "IcyteruNative"
+rootProject.name = "Icyteru"
 include(":app")

@@ -12,11 +12,11 @@ use slint::ComponentHandle;
 use crate::ui::AppWindow;
 
 /// Set by the build that makes the installer; others have nothing to update.
-pub const VERSION: Option<&str> = option_env!("ICYTERU_NATIVE_VERSION");
+pub const VERSION: Option<&str> = option_env!("ICYTERU_VERSION");
 #[cfg(not(target_os = "android"))]
-const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/native/native.json";
+const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/latest/icyteru.json";
 #[cfg(target_os = "android")]
-const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/native/native-android.json";
+const FEED: &str = "https://github.com/Megumiiiiii/icyteru/releases/download/latest/icyteru-android.json";
 /// The same key signs the updates of the main app.
 const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3NzhDMTY3NTdDN0FCNzUKUldSMXE4ZFhaOEY0aDFKVEZmOXNGbm1rZnZ5YlY1eGFLMWw0aUNsYzZzRy80eUlmNHpOOFlPN1cK";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -37,6 +37,14 @@ fn newer(offered: &str, own: &str) -> bool {
 
 fn file_name(version: &str) -> String {
     if cfg!(target_os = "android") {
+        return format!("icyteru-{version}.apk");
+    }
+    format!("icyteru-setup-{version}.exe")
+}
+
+/// The names builds before 0.0.120 used; their signature still passes.
+fn legacy_name(version: &str) -> String {
+    if cfg!(target_os = "android") {
         return format!("icyteru-native-{version}.apk");
     }
     format!("icyteru-native-setup-{version}.exe")
@@ -54,13 +62,17 @@ fn check(installer: &[u8], build: &Build, key: &str) -> Result<(), String> {
         .and_then(|signature| minisign_verify::Signature::decode(&signature).ok())
         .ok_or_else(refused)?;
     key.verify(installer, &signature, false).map_err(|_| refused())?;
-    let named = format!("file:{}", file_name(&build.version));
-    let same = signature.trusted_comment().split_whitespace().any(|word| word == named);
+    let names =
+        [format!("file:{}", file_name(&build.version)), format!("file:{}", legacy_name(&build.version))];
+    let same = signature
+        .trusted_comment()
+        .split_whitespace()
+        .any(|word| names.iter().any(|name| word == name.as_str()));
     same.then_some(()).ok_or_else(refused)
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    let agent = concat!("IcyteruNative/", env!("CARGO_PKG_VERSION"));
+    let agent = concat!("Icyteru/", env!("CARGO_PKG_VERSION"));
     let built =
         crate::gateway::client_builder().user_agent(agent).connect_timeout(Duration::from_secs(15)).build();
     built.map_err(|error| error.to_string())
@@ -89,7 +101,7 @@ async fn download(build: &Build, progress: impl Fn(f32)) -> Result<PathBuf, Stri
         }
     }
     check(&installer, build, KEY)?;
-    let folder = std::env::temp_dir().join("icyteru-native");
+    let folder = std::env::temp_dir().join("icyteru");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let path = folder.join(file_name(&build.version));
     std::fs::write(&path, installer).map_err(|e| e.to_string())?;

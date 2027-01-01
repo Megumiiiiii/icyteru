@@ -4,7 +4,7 @@ use std::{io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const SCHEME: &str = "icyteru-native";
+pub const SCHEME: &str = "icyteru";
 
 /// What a start of the app asks for.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ mod system {
     pub struct Listener(NamedPipeServer);
 
     fn address() -> String {
-        format!(r"\\.\pipe\icyteru-native-{}", name())
+        format!(r"\\.\pipe\icyteru-{}", name())
     }
 
     /// Fails when another instance has the name.
@@ -106,7 +106,7 @@ mod system {
     pub struct Listener(UnixListener);
 
     fn address() -> PathBuf {
-        std::env::temp_dir().join(format!("icyteru-native-{}.sock", name()))
+        std::env::temp_dir().join(format!("icyteru-{}.sock", name()))
     }
 
     pub fn claim() -> io::Result<Listener> {

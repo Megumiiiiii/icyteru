@@ -1,4 +1,4 @@
-name: Native build
+name: Windows build
 
 # Produces the Windows installer. Builds that pass go to the pre-release `native`,
 # which the app updates itself from.
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ICYTERU_NATIVE_VERSION: 0.0.1.${{ github.run_number }}
+  ICYTERU_VERSION: 0.0.1.${{ github.run_number }}
 
 jobs:
   # Not optimised, so it compiles much faster; the app itself is tried out below.
@@ -85,7 +85,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
-          & $iscc "/DAppVersion=$env:ICYTERU_NATIVE_VERSION" packaging\icyteru-native.iss
+          & $iscc "/DAppVersion=$env:ICYTERU_VERSION" packaging\icyteru.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install and run it
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Icyteru-Native-windows-${{ github.run_number }}
+          name: Icyteru-windows-${{ github.run_number }}
           path: dist/*
           retention-days: 7
           if-no-files-found: error
@@ -107,26 +107,3 @@ jobs:
           path: target/release/icyteru_native.pdb
           retention-days: 90
           if-no-files-found: warn
-
-  publish:
-    needs: [test, windows]
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: Icyteru-Native-windows-${{ github.run_number }}
-          path: dist
-
-      - name: Offer it as an update
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ./packaging/publish.ps1

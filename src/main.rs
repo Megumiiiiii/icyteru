@@ -1,11 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 const HELP: &str = concat!(
-    "Icyteru Native ",
+    "Icyteru ",
     env!("CARGO_PKG_VERSION"),
     "
 
-Usage: icyteru-native [options] [icyteru-native link]
+Usage: icyteru [options] [icyteru link]
 
   --hidden            start in the tray
   --send-file <path>  attach a file to a message
@@ -28,7 +28,7 @@ fn main() {
         icyteru_native::report::note("start", &error);
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("Icyteru Native")
+            .set_title("Icyteru")
             .set_description(error)
             .show();
         std::process::exit(1);

@@ -154,8 +154,7 @@ pub fn wire(window: &AppWindow, state: &Shared) {
         let window = weak.unwrap();
         inbox::paint(&window, &mut state);
         // Shown even though the window is in front: that is what was asked for.
-        if let Err(error) =
-            toast::show("This is a test notification", "A click brings Icyteru Native back.", "", "")
+        if let Err(error) = toast::show("This is a test notification", "A click brings Icyteru back.", "", "")
         {
             window.set_notice(format!("Windows did not show the notification: {error}").into());
         }

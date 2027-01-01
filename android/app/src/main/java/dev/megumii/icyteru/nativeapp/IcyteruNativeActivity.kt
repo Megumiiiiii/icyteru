@@ -206,7 +206,7 @@ class IcyteruNativeActivity : NativeActivity() {
     fun copyText(text: String) {
         runOnUiThread {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runOnUiThread
-            clipboard.setPrimaryClip(ClipData.newPlainText("Icyteru Native", text))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Icyteru", text))
         }
     }
 

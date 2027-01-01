@@ -143,8 +143,7 @@ pub fn start(renderer: &str) -> bool {
     let _ = fs::create_dir_all(&folder);
     *SEEN.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(HashMap::new());
     let version = crate::update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION"));
-    let about =
-        format!("Icyteru Native {version}, {}, drawing with {renderer}", crate::registry::system_version());
+    let about = format!("Icyteru {version}, {}, drawing with {renderer}", crate::registry::system_version());
     let _ = ABOUT.set(about.clone());
 
     std::panic::set_hook(Box::new(|info| {
@@ -282,11 +281,11 @@ pub fn wire(window: &crate::ui::AppWindow, state: &crate::app::Shared, crashed: 
         // Exactly what was shown.
         let bytes = window.get_report_text().as_bytes().to_vec();
         let file = Attachment {
-            name: "icyteru-native-report.txt".into(),
+            name: "icyteru-report.txt".into(),
             mime: "text/plain".into(),
             bytes: std::sync::Arc::new(bytes),
         };
-        let mut text = "Problem report from the Icyteru Native app.".to_string();
+        let mut text = "Problem report from the Icyteru app.".to_string();
         if !note.trim().is_empty() {
             text.push_str(&format!("\n\n{}", note.trim()));
         }

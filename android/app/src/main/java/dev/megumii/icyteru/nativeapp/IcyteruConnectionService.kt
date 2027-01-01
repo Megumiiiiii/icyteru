@@ -44,7 +44,7 @@ class IcyteruConnectionService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_icyteru)
-            .setContentTitle("Icyteru Native is running")
+            .setContentTitle("Icyteru is running")
             .setContentText("Keeping your gateway session connected")
             .setContentIntent(pending)
             .setOngoing(true)
@@ -65,7 +65,7 @@ class IcyteruConnectionService : Service() {
             )
             isRunning = true
         } catch (t: Throwable) {
-            Log.e("IcyteruNative", "startForeground failed", t)
+            Log.e("Icyteru", "startForeground failed", t)
             isRunning = false
             stopSelf(startId)
         }

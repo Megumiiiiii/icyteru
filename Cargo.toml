@@ -1,9 +1,9 @@
 [package]
-name = "icyteru-native"
-version = "0.0.1"
+name = "icyteru"
+version = "0.0.120"
 edition = "2024"
 rust-version = "1.95"
-description = "Experimental webview-free Icyteru desktop client"
+description = "Icyteru client for a Hermes Agent gateway, drawn with Slint"
 license = "MIT"
 publish = false
 
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "icyteru-native"
+name = "icyteru"
 path = "src/main.rs"
 
 [dependencies]

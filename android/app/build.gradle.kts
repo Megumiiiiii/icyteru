@@ -11,8 +11,8 @@ android {
         applicationId = "dev.megumii.icyteru.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("ICYTERU_NATIVE_CODE")?.toInt() ?: 1
-        versionName = System.getenv("ICYTERU_NATIVE_VERSION") ?: "0.0.1"
+        versionCode = System.getenv("ICYTERU_CODE")?.toInt() ?: 1
+        versionName = System.getenv("ICYTERU_VERSION") ?: "0.0.120"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

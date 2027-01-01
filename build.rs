@@ -14,8 +14,8 @@ fn main() {
     if target_os == "windows" {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/icon.ico");
-        resource.set("ProductName", "Icyteru Native");
-        resource.set("FileDescription", "Icyteru Native");
+        resource.set("ProductName", "Icyteru");
+        resource.set("FileDescription", "Icyteru");
         resource.compile().expect("embed the Windows resources");
     }
 }

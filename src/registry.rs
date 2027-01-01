@@ -1,11 +1,11 @@
 //! The few entries the app keeps in the user's part of the Windows registry.
 
 /// What Windows files the notifications and the taskbar button under.
-pub const APP_ID: &str = "dev.megumii.icyteru.native";
-const NAME: &str = "Icyteru Native";
+pub const APP_ID: &str = "dev.megumii.icyteru";
+const NAME: &str = "Icyteru";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Shown for files of every kind.
-const MENU: &str = r"Software\Classes\*\shell\IcyteruNative";
+const MENU: &str = r"Software\Classes\*\shell\Icyteru";
 
 #[cfg(windows)]
 mod system {
@@ -126,7 +126,7 @@ pub fn in_explorer() -> bool {
 pub fn show_in_explorer(on: bool) -> Result<(), String> {
     if on {
         let app = this_app()?;
-        system::set(MENU, "", "Send to Icyteru Native")?;
+        system::set(MENU, "", "Send to Icyteru")?;
         system::set(MENU, "Icon", &app)?;
         return system::set(&format!(r"{MENU}\command"), "", &format!("{app} --send-file \"%1\""));
     }
@@ -144,7 +144,7 @@ pub fn introduce() {
         std::thread::spawn(|| {
             let write = || -> Result<(), String> {
                 let link = format!(r"Software\Classes\{}", crate::instance::SCHEME);
-                system::set(&link, "", "URL:Icyteru Native")?;
+                system::set(&link, "", "URL:Icyteru")?;
                 system::set(&link, "URL Protocol", "")?;
                 system::set(&format!(r"{link}\shell\open\command"), "", &format!("{} \"%1\"", this_app()?))?;
                 let sender = format!(r"Software\Classes\AppUserModelId\{APP_ID}");

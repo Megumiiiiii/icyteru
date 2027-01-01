@@ -2949,7 +2949,7 @@ component SignIn inherits Rectangle {
         wait := VerticalLayout {
             padding: 28px;
             spacing: 10px;
-            Text { text: "Icyteru Native"; color: Theme.ink; font-size: 22px; font-weight: 700; horizontal-alignment: center; }
+            Text { text: "Icyteru"; color: Theme.ink; font-size: 22px; font-weight: 700; horizontal-alignment: center; }
             HorizontalLayout {
                 alignment: center;
                 spacing: 9px;
@@ -2977,7 +2977,7 @@ component SignIn inherits Rectangle {
         form := VerticalLayout {
             padding: 28px;
             spacing: 10px;
-            Text { text: "Icyteru Native"; color: Theme.ink; font-size: 22px; font-weight: 700; }
+            Text { text: "Icyteru"; color: Theme.ink; font-size: 22px; font-weight: 700; }
             Text { text: "Sign in to your Hermes gateway"; color: Theme.muted; font-size: 13.5px; }
             LineEdit { placeholder-text: "https://your-gateway"; text <=> root.url; enabled: !root.busy; accepted => { root.submit(); } }
             if !root.use-token: LineEdit { placeholder-text: "Username"; text <=> root.username; enabled: !root.busy; accepted => { root.submit(); } }
@@ -3003,7 +3003,7 @@ component SignIn inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Icyteru Native";
+    title: "Icyteru";
     icon: @image-url("../assets/icon.png");
     preferred-width: 1180px;
     preferred-height: 780px;
@@ -5490,9 +5490,9 @@ export component AppWindow inherits Window {
                             if root.on-windows: Toggle { text: "Keep running in the tray when the window is closed"; checked <=> root.stay; toggled => { root.system-changed(); } }
                             if root.on-windows: Toggle { text: "Start with Windows, in the tray"; checked <=> root.autostart; toggled => { root.system-changed(); } }
                             if root.on-windows: Toggle { text: "Windows notifications for replies, approvals and system news"; checked <=> root.toasts-on; toggled => { root.system-changed(); } }
-                            if root.on-windows: Toggle { text: "\"Send to Icyteru Native\" when right-clicking a file"; checked <=> root.explorer; toggled => { root.system-changed(); } }
+                            if root.on-windows: Toggle { text: "\"Send to Icyteru\" when right-clicking a file"; checked <=> root.explorer; toggled => { root.system-changed(); } }
                             Rectangle { height: 1px; background: Theme.line; }
-                            Text { text: "Icyteru Native " + root.version + "\nDrawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+                            Text { text: "Icyteru " + root.version + "\nDrawing with: " + root.renderer; color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
                             if root.updates: HorizontalLayout {
                                 spacing: 10px;
                                 Chip {
@@ -5537,7 +5537,7 @@ export component AppWindow inherits Window {
             padding-left: 16px;
             padding-right: 9px;
             spacing: 8px;
-            Text { horizontal-stretch: 1; min-width: 0px; text: "Icyteru Native crashed last time."; color: Theme.ink; font-size: 13.5px; overflow: elide; vertical-alignment: center; }
+            Text { horizontal-stretch: 1; min-width: 0px; text: "Icyteru crashed last time."; color: Theme.ink; font-size: 13.5px; overflow: elide; vertical-alignment: center; }
             VerticalLayout { alignment: center; Chip { text: "Not now"; quiet: true; clicked => { root.crashed = false; } } }
             VerticalLayout { alignment: center; Chip { text: "Report"; primary: true; clicked => { root.open-report(); } } }
         }

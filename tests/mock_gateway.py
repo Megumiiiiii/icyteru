@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Hermes gateway for driving Icyteru Native without a live one.
+"""Offline Hermes gateway for driving Icyteru without a live one.
 
 Run: python3 mock_gateway.py 9231   (needs aiohttp; login demo / smoke)
 
@@ -913,7 +913,7 @@ async def socket(request):
             call = {"tasks": [{"goal": goal} for goal in goals]}
             sent = {"status": "dispatched", "goals": goals, "subagent_ids": ["sa-0", "sa-1"]}
             AGENTS[:] = [{"subagent_id": "sa-0", "goal": goals[0], "status": "running", "last_tool": "web_search", "tool_count": 4, "model": "opencode/glm-5", "started_at": time.time()}]
-            PROCESSES[:] = [{"session_id": "p1", "command": "cd ~/icyteru/native && cargo build --release 2>&1 | tail -3 && echo selesai semuanya", "status": "running", "pid": 4242, "started_epoch": time.time(), "output_preview": "Compiling slint\nCompiling icyteru-native"},
+            PROCESSES[:] = [{"session_id": "p1", "command": "cd ~/icyteru && cargo build --release 2>&1 | tail -3 && echo selesai semuanya", "status": "running", "pid": 4242, "started_epoch": time.time(), "output_preview": "Compiling slint\nCompiling icyteru"},
                             {"session_id": "p2", "command": "npm test", "status": "exited", "exit_code": 1, "started_epoch": time.time(), "output_preview": "2 failed"},
                             {"session_id": "p0", "command": "lama", "status": "exited", "exit_code": 0, "started_epoch": 5}]
             for step, (name, args, result) in enumerate([("todo_list", {"todos": todos[1:2], "merge": True}, {"todos": todos}), ("delegate_task", call, sent)]):

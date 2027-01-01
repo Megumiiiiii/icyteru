@@ -1,13 +1,13 @@
 # Install, start against the mock gateway, and record memory plus a screenshot.
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force dist, smoke-home | Out-Null
-$setup = Get-ChildItem dist/icyteru-native-setup-*.exe | Select-Object -First 1
+$setup = Get-ChildItem dist/icyteru-setup-*.exe | Select-Object -First 1
 Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-$exe = "$env:LOCALAPPDATA\Programs\Icyteru Native\icyteru-native.exe"
+$exe = "$env:LOCALAPPDATA\Programs\Icyteru\icyteru.exe"
 if (-not (Test-Path $exe)) { throw 'The installer did not install the app.' }
 
-$env:ICYTERU_NATIVE_HOME = (Resolve-Path smoke-home).Path
-[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\credentials.json", '{"url":"http://127.0.0.1:9231","username":"demo","password":"smoke"}')
+$env:ICYTERU_HOME = (Resolve-Path smoke-home).Path
+[IO.File]::WriteAllText("$env:ICYTERU_HOME\credentials.json", '{"url":"http://127.0.0.1:9231","username":"demo","password":"smoke"}')
 $mock = Start-Process python -ArgumentList 'tests/mock_gateway.py', '9231' -PassThru
 Start-Sleep 4
 
@@ -32,9 +32,9 @@ foreach ($mode in 'cpu', 'gpu') {
     # A second start hands over and leaves.
     $second = Start-Process $exe -PassThru
     if (-not $second.WaitForExit(15000)) { throw 'A second instance stayed.' }
-    if (@(Get-Process icyteru-native).Count -ne 1) { throw 'There is not exactly one instance.' }
+    if (@(Get-Process icyteru).Count -ne 1) { throw 'There is not exactly one instance.' }
 
-    $open = (Get-Item 'HKCU:\Software\Classes\icyteru-native\shell\open\command').GetValue('')
+    $open = (Get-Item 'HKCU:\Software\Classes\icyteru\shell\open\command').GetValue('')
     if ($open -ne "`"$exe`" `"%1`"") { throw "The link opens: $open" }
 
     $news = '[["short","reply","A reply for the notification"]]'
@@ -48,16 +48,16 @@ foreach ($mode in 'cpu', 'gpu') {
     $screen.Save("$PWD\dist\screen-toast.png")
 
     # The link of a notification opens its chat in the running instance.
-    Start-Process 'icyteru-native://open?session=short&profile=default'
+    Start-Process 'icyteru://open?session=short&profile=default'
     Start-Sleep 5
-    if (@(Get-Process icyteru-native).Count -ne 1) { throw 'The link did not reach the running instance.' }
+    if (@(Get-Process icyteru).Count -ne 1) { throw 'The link did not reach the running instance.' }
     $log = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9231/log).Content
     if ($log -notmatch 'session.resume') { throw "The link did not open the chat: $log" }
   }
   Stop-Process $app
 }
 # Only an app that broke by itself may say that it crashed.
-$logs = "$env:ICYTERU_NATIVE_HOME\logs"
+$logs = "$env:ICYTERU_HOME\logs"
 if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw "Being killed counted as a crash: $(Get-Content -Raw $logs\*crash.txt)" }
 $app = Start-Process $exe -PassThru
 Start-Sleep 6
@@ -71,7 +71,7 @@ Start-Sleep 5
 $update = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/relaunch=1' -PassThru
 if (-not $update.WaitForExit(120000)) { throw 'The update did not finish.' }
 Start-Sleep 6
-$running = @(Get-Process icyteru-native -ErrorAction SilentlyContinue)
+$running = @(Get-Process icyteru -ErrorAction SilentlyContinue)
 if ($running.Count -ne 1) { throw "After the update $($running.Count) instances run." }
 Stop-Process $running
 if ((Test-Path "$logs\crash.txt") -or (Test-Path "$logs\last-crash.txt")) { throw 'An update counted as a crash.' }
@@ -114,16 +114,16 @@ async def main():
 asyncio.run(main())
 '@)
 $relay = Start-Process python -ArgumentList 'dist-relay.py' -PassThru
-[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\relay.json", '{"url":"ws://127.0.0.1:9377","token":"smoke-token"}')
-$kept = if (Test-Path "$env:ICYTERU_NATIVE_HOME\settings.json") { Get-Content -Raw "$env:ICYTERU_NATIVE_HOME\settings.json" | ConvertFrom-Json } else { [pscustomobject]@{} }
+[IO.File]::WriteAllText("$env:ICYTERU_HOME\relay.json", '{"url":"ws://127.0.0.1:9377","token":"smoke-token"}')
+$kept = if (Test-Path "$env:ICYTERU_HOME\settings.json") { Get-Content -Raw "$env:ICYTERU_HOME\settings.json" | ConvertFrom-Json } else { [pscustomobject]@{} }
 $kept | Add-Member -Force hands_auto $true
-[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
+[IO.File]::WriteAllText("$env:ICYTERU_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
 function Nodes { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*hands_node.py*' }) }
 $app = Start-Process $exe -PassThru
 for ($i = 0; $i -lt 30 -and -not (Test-Path dist/hands.txt); $i++) { Start-Sleep 1 }
 if (-not (Test-Path dist/hands.txt)) { throw 'Hermes hands never connected.' }
 "hands: $(Get-Content dist/hands.txt)" | Tee-Object -Append dist/memory.txt
-if ((Get-Content dist/hands.txt) -ne 'icyteru-native True') { throw 'Hermes hands said the wrong things.' }
+if ((Get-Content dist/hands.txt) -ne 'icyteru True') { throw 'Hermes hands said the wrong things.' }
 if ((Nodes).Count -eq 0) { throw 'The node is not to be seen.' }
 if ((Nodes).CommandLine -match 'smoke-token') { throw 'The token is in the process list.' }
 Stop-Process $app -Force
@@ -131,7 +131,7 @@ Start-Sleep 3
 if ((Nodes).Count -ne 0) { throw 'The node outlived the app.' }
 Stop-Process $relay
 $kept.hands_auto = $false
-[IO.File]::WriteAllText("$env:ICYTERU_NATIVE_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
+[IO.File]::WriteAllText("$env:ICYTERU_HOME\settings.json", ($kept | ConvertTo-Json -Depth 9))
 foreach ($how in 'panic', 'thread', 'fault') {
   Remove-Item "$logs\*crash.txt" -ErrorAction SilentlyContinue
   $app = Start-Process $exe -ArgumentList "--break=$how" -PassThru
@@ -146,6 +146,6 @@ Stop-Process $mock
 if ($calls -notmatch 'session.list') { throw "The app never signed in: $calls" }
 
 # Nothing of it stays in the registry.
-Start-Process "$env:LOCALAPPDATA\Programs\Icyteru Native\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+Start-Process "$env:LOCALAPPDATA\Programs\Icyteru\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
 Start-Sleep 3
-if (Test-Path 'HKCU:\Software\Classes\icyteru-native') { throw 'The uninstaller left the link behind.' }
+if (Test-Path 'HKCU:\Software\Classes\icyteru') { throw 'The uninstaller left the link behind.' }

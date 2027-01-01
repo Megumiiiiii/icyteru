@@ -18,7 +18,7 @@ const SERVICE: &str = "dev.megumii.icyteru.native";
 const ACCOUNT: &str = "connection";
 const RELAY: &str = "hands";
 /// Isolated home for automated runs; also keeps them away from the OS vault.
-const HOME: &str = "ICYTERU_NATIVE_HOME";
+const HOME: &str = "ICYTERU_HOME";
 
 /// An alert as the Inbox keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,7 +167,17 @@ pub fn home() -> Option<PathBuf> {
         return crate::android::data_dir();
     }
     #[cfg(not(target_os = "android"))]
-    std::env::var_os(HOME).map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join("IcyteruNative")))
+    if let Some(home) = std::env::var_os(HOME) {
+        return Some(PathBuf::from(home));
+    }
+    let root = dirs::config_dir()?;
+    let folder = root.join("Icyteru");
+    // Settings from the time the app was called Icyteru Native come along.
+    let old = root.join("IcyteruNative");
+    if !folder.exists() && old.exists() {
+        let _ = fs::rename(&old, &folder);
+    }
+    Some(folder)
 }
 
 fn path() -> Option<PathBuf> {
