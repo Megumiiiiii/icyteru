@@ -1,15 +1,23 @@
 name: Native build
 
-# Webview-free experiment under native/. Produces an installer that lives beside
-# the released app. Builds that pass go to the pre-release `native`, which the app
-# updates itself from; the releases of the main app are never touched.
+# Produces the Windows installer. Builds that pass go to the pre-release `native`,
+# which the app updates itself from.
 
 on:
   workflow_dispatch:
   push:
-    branches: [rust-experiment]
+    branches: [main]
     paths:
-      - 'native/**'
+      - 'src/**'
+      - 'ui/**'
+      - 'android/**'
+      - 'packaging/**'
+      - 'assets/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - '.cargo/**'
       - '.github/workflows/native-windows.yml'
 
 permissions:
@@ -31,15 +39,12 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: native
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: native
 
       - name: Install the mock gateway's dependency
         run: python -m pip install aiohttp
@@ -53,7 +58,7 @@ jobs:
         if: always()
         with:
           name: test-notes-${{ github.run_number }}
-          path: native/dist/*
+          path: dist/*
           retention-days: 7
           if-no-files-found: ignore
 
@@ -63,15 +68,12 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: native
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: native
 
       - name: Install the mock gateway's dependency
         run: python -m pip install aiohttp
@@ -94,7 +96,7 @@ jobs:
         if: always()
         with:
           name: Icyteru-Native-windows-${{ github.run_number }}
-          path: native/dist/*
+          path: dist/*
           retention-days: 7
           if-no-files-found: error
 
@@ -102,26 +104,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: symbols-${{ github.run_number }}
-          path: native/target/release/icyteru_native.pdb
+          path: target/release/icyteru_native.pdb
           retention-days: 90
           if-no-files-found: warn
 
   publish:
     needs: [test, windows]
-    if: github.ref == 'refs/heads/rust-experiment'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
         shell: pwsh
-        working-directory: native
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
           name: Icyteru-Native-windows-${{ github.run_number }}
-          path: native/dist
+          path: dist
 
       - name: Offer it as an update
         env:

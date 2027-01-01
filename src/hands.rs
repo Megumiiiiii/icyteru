@@ -26,13 +26,13 @@ const KEPT: usize = 160;
 const SOURCE: &str = "https://raw.githubusercontent.com/Megumiiiiii/hermes-hands/main/client";
 /// Name, contents, and words that a real copy has.
 const FILES: [(&str, &str, &str); 3] = [
-    ("hands_node.py", include_str!("../../src-tauri/resources/hands/hands_node.py"), "def main"),
+    ("hands_node.py", include_str!("../hands/hands_node.py"), "def main"),
     (
         "hands_helpers.py",
-        include_str!("../../src-tauri/resources/hands/hands_helpers.py"),
+        include_str!("../hands/hands_helpers.py"),
         "def make_exec_namespace",
     ),
-    ("requirements.txt", include_str!("../../src-tauri/resources/hands/requirements.txt"), "websockets"),
+    ("requirements.txt", include_str!("../hands/requirements.txt"), "websockets"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

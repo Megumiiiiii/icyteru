@@ -1,35 +1,25 @@
-node_modules/
+target/
 dist/
-release/
 *.log
 .DS_Store
 out/
+
+# Android build artifacts
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
 android/captures/
 android/.idea/
-*.keystore
-!android/app/debug.keystore
+android/app/src/main/jniLibs/
 
 # Local codebase-memory index
 .codebase-memory/
 .cbmignore
 
 # Signing material is injected in CI, never committed
+*.keystore
+!android/app/debug.keystore
 android/app/*.keystore
 android/app/icyteru.keystore
-
-# Firebase client config is injected from the GOOGLE_SERVICES_JSON Actions secret
 android/app/google-services.json
-
-# Local working notes
-STATUS.md
-
-# Tauri build output (Rust target dir and generated schemas)
-src-tauri/target/
-src-tauri/gen/
-
-# Tear property-test failure replay logs
-.tear-failures/

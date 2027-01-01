@@ -1,14 +1,22 @@
 name: Native Android build
 
-# Builds the webview-free Slint/Rust Android APK (arm64-v8a) under native/ and puts it
-# in the pre-release `native`, which the app updates itself from.
+# Builds the Slint/Rust Android APK (arm64-v8a) and puts it in the pre-release
+# `native`, which the app updates itself from.
 
 on:
   workflow_dispatch:
   push:
-    branches: [rust-experiment]
+    branches: [main]
     paths:
-      - 'native/**'
+      - 'src/**'
+      - 'ui/**'
+      - 'android/**'
+      - 'packaging/**'
+      - 'assets/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
       - '.github/workflows/native-android.yml'
 
 permissions:
@@ -16,6 +24,7 @@ permissions:
 
 concurrency:
   group: native-android-${{ github.ref }}
+  # A newer push waits instead of throwing away what is almost done.
   cancel-in-progress: false
 
 jobs:
@@ -38,15 +47,13 @@ jobs:
           targets: aarch64-linux-android
 
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: native
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
-          cache-dependency-path: native/android/**/*.gradle*
+          cache-dependency-path: android/**/*.gradle*
 
       - uses: taiki-e/install-action@v2
         with:
@@ -70,7 +77,6 @@ jobs:
           echo "ANDROID_JAR=$SDK/platforms/android-35/android.jar" >> "$GITHUB_ENV"
 
       - name: Build libicyteru_native.so (arm64-v8a)
-        working-directory: native
         run: |
           set -euo pipefail
           cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --lib --release --locked
@@ -87,7 +93,7 @@ jobs:
           ./packaging/build-host.sh
 
       - name: Package APK with Gradle
-        working-directory: native/android
+        working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/icyteru.keystore
@@ -112,7 +118,7 @@ jobs:
       - name: Verify APK signature
         run: |
           set -euo pipefail
-          APK="native/dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
+          APK="dist/icyteru-native-$ICYTERU_NATIVE_VERSION.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           unzip -l "$APK" | grep libicyteru_host.so
           ls -lh "$APK"
@@ -120,17 +126,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Icyteru-Native-android-${{ env.ICYTERU_NATIVE_VERSION }}
-          path: native/dist/*.apk
+          path: dist/*.apk
           retention-days: 14
           if-no-files-found: error
 
       - name: Offer it as an update
-        if: github.ref == 'refs/heads/rust-experiment'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ./native/packaging/publish-android.sh
+        run: ./packaging/publish-android.sh
 
   # Images of Android 11 and later run arm64 apps on x86_64.
   smoke:
@@ -155,7 +161,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./native/packaging/smoke-android.sh apk/*.apk
+          script: ./packaging/smoke-android.sh apk/*.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
