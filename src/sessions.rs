@@ -420,6 +420,10 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         if zone == 1 {
             return composer::mention(&window, &shared, &id);
         }
+        if zone == 3 && !id.is_empty() {
+            let _ = tx.send(Command::OpenSplit(id.to_string()));
+            return;
+        }
         let mut state = shared.borrow_mut();
         if zone == 2 && !id.is_empty() {
             if !state.view.active.is_empty()

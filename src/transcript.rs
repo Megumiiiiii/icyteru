@@ -114,7 +114,7 @@ impl Message {
         (thought.at == self.text.len() && thought.text.trim().contains("\n\n")).then_some(which)
     }
 
-    fn new(id: String, role: Role, text: String) -> Self {
+    pub fn new(id: String, role: Role, text: String) -> Self {
         Self {
             id,
             role,

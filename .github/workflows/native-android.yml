@@ -34,12 +34,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Near the numbers of the Windows builds, which began earlier.
-      - name: Number this build
+      # Keep versionName synced to the Cargo.toml release version while keeping
+      # versionCode monotonic for in-place APK upgrades.
+      - name: Read version and number this build
         run: |
           number=$((GITHUB_RUN_NUMBER + 60))
+          version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           echo "ICYTERU_CODE=$number" >> "$GITHUB_ENV"
-          echo "ICYTERU_VERSION=0.0.1.$number" >> "$GITHUB_ENV"
+          echo "ICYTERU_VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:

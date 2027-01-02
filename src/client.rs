@@ -380,6 +380,16 @@ pub struct Compress {
 }
 
 #[derive(Clone, Default)]
+pub struct SplitView {
+    pub active: String,
+    pub title: String,
+    pub messages: Vec<Arc<Message>>,
+    pub streaming: bool,
+    pub loading: bool,
+    pub epoch: u64,
+}
+
+#[derive(Clone, Default)]
 pub struct View {
     pub phase: Phase,
     /// Signing in with a saved login, so nobody has to type anything.
@@ -422,6 +432,8 @@ pub struct View {
     pub prompt: Option<Arc<Prompt>>,
     /// All pending prompts (active chat first, followed by remote chats).
     pub prompts: Vec<Arc<Prompt>>,
+    /// Side-by-side split chat pane (optional second live session).
+    pub split: Option<Arc<SplitView>>,
     /// Changes whenever another chat is shown, so the view jumps to its end.
     pub epoch: u64,
     pub provider: String,
@@ -593,6 +605,10 @@ pub enum Command {
     ReadWhole(String, Box<dyn FnOnce(Result<Vec<Value>, String>) + Send>),
     Open(String),
     NewChat,
+    OpenSplit(String),
+    CloseSplit,
+    SendSplit(String),
+    InterruptSplit,
     Send(Draft),
     Queue(Draft),
     Steer(String),
@@ -649,6 +665,9 @@ enum Input {
     History(u64, Result<History, String>),
     Earlier(u64, Result<History, String>),
     Resumed(u64, Result<Value, String>),
+    SplitHistory(u64, Result<History, String>),
+    SplitResumed(u64, Result<Value, String>),
+    SplitSent(u64, Result<(), String>),
     Created(u64, Value),
     Submitted(u64, String, Sent, Result<Value, String>),
     Queued(Queued, Draft, Result<Value, String>),
@@ -797,6 +816,14 @@ struct Live {
     profile: String,
 }
 
+struct SplitState {
+    live: Live,
+    transcript: Transcript,
+    title: String,
+    epoch: u64,
+    loading: bool,
+}
+
 struct Client {
     tx: mpsc::UnboundedSender<Input>,
     creds: Option<Credentials>,
@@ -860,6 +887,8 @@ struct Client {
     cards: Vec<Arc<Message>>,
     /// The list of the subagents' stored chats has to be read again.
     children_stale: bool,
+    split: Option<SplitState>,
+    split_epoch: u64,
     view: View,
     dirty: bool,
 }
@@ -912,6 +941,8 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, emit: impl Fn(V
         reading: vec![],
         cards: vec![],
         children_stale: true,
+        split: None,
+        split_epoch: 0,
         view: View::default(),
         dirty: false,
     };
@@ -1540,6 +1571,16 @@ impl Client {
             epoch: self.chat_epoch,
             prompt,
             prompts,
+            split: self.split.as_ref().map(|s| {
+                Arc::new(SplitView {
+                    active: s.live.stored.clone(),
+                    title: s.title.clone(),
+                    messages: s.transcript.messages.clone(),
+                    streaming: s.transcript.streaming,
+                    loading: s.loading,
+                    epoch: s.epoch,
+                })
+            }),
             ..self.view.clone()
         }
     }
@@ -1675,6 +1716,7 @@ impl Client {
                     self.view.pet = None;
                     self.load_pet();
                     self.next_place = Place::default();
+                    self.close_split();
                     self.new_chat();
                     self.refresh_sessions();
                 }
@@ -1684,6 +1726,10 @@ impl Client {
                     self.open(id, false);
                 }
             }
+            Command::OpenSplit(id) => self.open_split(id),
+            Command::CloseSplit => self.close_split(),
+            Command::SendSplit(text) => self.send_split(text),
+            Command::InterruptSplit => self.interrupt_split(),
             Command::PinProfile(name, pinned) => {
                 self.change_profile(name, "pinned", pinned, |profile| profile.pinned = pinned);
             }
@@ -2317,6 +2363,101 @@ impl Client {
     }
 
     /// Forget the open chat and stop receiving its events.
+    fn close_split(&mut self) {
+        if let (Some(split), Some(conn)) = (self.split.take(), self.conn.clone())
+            && !split.live.subscription.is_empty()
+        {
+            tokio::spawn(async move {
+                let params = json!({
+                    "session_id": split.live.live,
+                    "subscription_id": split.live.subscription,
+                    "profile": split.live.profile,
+                });
+                let _ = conn.rpc("session.detach", params).await;
+            });
+        }
+    }
+
+    fn open_split(&mut self, id: String) {
+        let Some(conn) = self.conn.clone() else { return };
+        if self.split.as_ref().is_some_and(|s| s.live.stored == id) {
+            return;
+        }
+        self.close_split();
+        self.split_epoch += 1;
+        let epoch = self.split_epoch;
+        let profile = self.view.profile.clone();
+        let title = self
+            .view
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "Chat".into());
+        self.split = Some(SplitState {
+            live: Live {
+                live: id.clone(),
+                stored: id.clone(),
+                subscription: String::new(),
+                profile: profile.clone(),
+            },
+            transcript: Transcript::default(),
+            title,
+            epoch,
+            loading: true,
+        });
+        let (rest, rest_id, rest_profile) = (conn.clone(), id.clone(), profile.clone());
+        self.spawn(async move { Input::SplitHistory(epoch, latest_history(rest, rest_id, rest_profile).await) });
+        self.spawn(async move {
+            let params = json!({
+                "session_id": id,
+                "omit_messages": true,
+                "defer_history": true,
+                "profile": profile,
+            });
+            let mut result = conn.rpc("session.resume", params).await;
+            if result.as_ref().is_err_and(|e| e.contains("invalid") || e.contains("Extra")) {
+                result = conn.rpc("session.resume", json!({ "session_id": id, "profile": profile })).await;
+            }
+            Input::SplitResumed(epoch, result)
+        });
+    }
+
+    fn send_split(&mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(conn) = self.conn.clone() else { return self.offline() };
+        let Some(split) = self.split.as_mut() else { return };
+        let chat = Chat {
+            conn,
+            live: split.live.live.clone(),
+            stored: split.live.stored.clone(),
+            profile: split.live.profile.clone(),
+        };
+        let epoch = split.epoch;
+        let draft = Draft { text, ..Draft::default() };
+        split.transcript.streaming = true;
+        let mut msg = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, draft.text.clone());
+        msg.timestamp = now();
+        split.transcript.messages.push(Arc::new(msg));
+        self.spawn(async move {
+            let admission = uuid::Uuid::new_v4().to_string();
+            let res = chat.submit(&draft, &admission, Submit::default()).await.map(|_| ());
+            Input::SplitSent(epoch, res)
+        });
+    }
+
+    fn interrupt_split(&mut self) {
+        let (Some(conn), Some(split)) = (self.conn.clone(), self.split.as_ref()) else { return };
+        let params = json!({ "session_id": split.live.live, "profile": split.live.profile });
+        tokio::spawn(async move {
+            let _ = conn.rpc("turn.interrupt", params).await;
+        });
+    }
+
     fn leave_chat(&mut self) {
         self.chat_epoch += 1;
         self.refresh_queued = false;
@@ -3284,6 +3425,46 @@ impl Client {
                 }
                 Err(error) => self.view.notice = format!("Could not load the chat list: {error}"),
             },
+            Input::SplitHistory(epoch, result) => {
+                if let Some(split) = self.split.as_mut().filter(|s| s.epoch == epoch) {
+                    split.loading = false;
+                    match result {
+                        Ok(history) => {
+                            let running = split.transcript.streaming;
+                            let mut next = Transcript::from_rows(&history.rows);
+                            next.streaming = running;
+                            split.transcript = next;
+                        }
+                        Err(error) => self.view.notice = format!("Could not load split chat: {error}"),
+                    }
+                }
+            }
+            Input::SplitResumed(epoch, result) => {
+                if let Some(split) = self.split.as_mut().filter(|s| s.epoch == epoch) {
+                    if let Ok(body) = result {
+                        if let Some(id) = body["session_id"].as_str().filter(|s| !s.is_empty()) {
+                            split.live.live = id.to_string();
+                        }
+                        if let Some(id) = body["stored_session_id"].as_str().filter(|s| !s.is_empty()) {
+                            split.live.stored = id.to_string();
+                        }
+                        split.live.subscription = string(&body, "subscription_id");
+                        if let Some(true) = body["running"].as_bool() {
+                            split.transcript.streaming = true;
+                        } else if let Some(false) = body["running"].as_bool() {
+                            split.transcript.settle();
+                        }
+                    }
+                }
+            }
+            Input::SplitSent(epoch, result) => {
+                if let Some(split) = self.split.as_mut().filter(|s| s.epoch == epoch) {
+                    if let Err(error) = result {
+                        split.transcript.settle();
+                        self.view.notice = format!("Could not send in split chat: {error}");
+                    }
+                }
+            }
             Input::History(epoch, result) if epoch == self.chat_epoch => {
                 self.view.loading = false;
                 match result {
@@ -4318,6 +4499,36 @@ impl Client {
             .live
             .as_ref()
             .is_some_and(|l| !session.is_empty() && (l.live == session || l.stored == session));
+        let for_split = !active
+            && self
+                .split
+                .as_ref()
+                .is_some_and(|s| !session.is_empty() && (s.live.live == session || s.live.stored == session));
+        if for_split {
+            if let Some(split) = self.split.as_mut() {
+                match kind {
+                    "session.info" => {
+                        if let Some(running) = payload["running"].as_bool() {
+                            if running {
+                                split.transcript.streaming = true;
+                            } else {
+                                split.transcript.settle();
+                            }
+                        }
+                    }
+                    "session.title" => {
+                        let title = string(payload, "title");
+                        if !title.is_empty() {
+                            split.title = title;
+                        }
+                    }
+                    _ => {
+                        split.transcript.apply(kind, payload);
+                    }
+                }
+                return;
+            }
+        }
         if let (true, Some(generation)) = (active, generation) {
             self.generation = generation;
         }

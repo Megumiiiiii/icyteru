@@ -64,6 +64,8 @@ pub struct State {
     turn_started: Option<Instant>,
     notice_timer: slint::Timer,
     pub rows: Rows,
+    pub split_rows: Rows,
+    split_epoch: u64,
     selection: Option<Selection>,
     pub sessions: Rc<VecModel<SessionItem>>,
     pub open_tabs: Vec<String>,
@@ -167,6 +169,8 @@ pub fn run() -> Result<(), String> {
         turn_started: None,
         notice_timer: slint::Timer::default(),
         rows: Rows::default(),
+        split_rows: Rows::default(),
+        split_epoch: 0,
         selection: None,
         sessions: Rc::new(VecModel::default()),
         open_tabs: vec![],
@@ -444,6 +448,7 @@ fn prepare(window: &AppWindow, state: &Rc<RefCell<State>>) {
     window.set_side_auto(state.settings.side_auto);
     window.set_version(update::VERSION.unwrap_or(env!("CARGO_PKG_VERSION")).into());
     window.set_rows(ModelRc::from(state.rows.model.clone()));
+    window.set_split_rows(ModelRc::from(state.split_rows.model.clone()));
     window.set_sessions(ModelRc::from(state.sessions.clone()));
     theme::paint(window, &mut state);
 }
@@ -509,6 +514,36 @@ fn wire(
         // Rows move, and the selection counts them.
         selecting.clear();
         shared.borrow_mut().rows.toggle(&key, open) as i32
+    });
+
+    let shared = state.clone();
+    window.on_split_toggle_row(move |key, open| {
+        shared.borrow_mut().split_rows.toggle(&key, open) as i32
+    });
+
+    let tx = commands.clone();
+    window.on_open_split(move |id| {
+        let _ = tx.send(Command::OpenSplit(id.into()));
+    });
+
+    let tx = commands.clone();
+    window.on_split_close(move || {
+        let _ = tx.send(Command::CloseSplit);
+    });
+
+    let (weak, tx) = (window.as_weak(), commands.clone());
+    window.on_split_send(move |text| {
+        let text = text.to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        weak.unwrap().set_split_draft("".into());
+        let _ = tx.send(Command::SendSplit(text));
+    });
+
+    let tx = commands.clone();
+    window.on_split_stop(move || {
+        let _ = tx.send(Command::InterruptSplit);
     });
 
     composer::wire(window, state, commands);
@@ -884,6 +919,35 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         children: state.view.children.clone(),
     };
     let added = state.rows.update(source);
+    let mut split_opened = false;
+    if let Some(split) = state.view.split.clone() {
+        window.set_split_open(true);
+        window.set_split_title(split.title.as_str().into());
+        window.set_split_streaming(split.streaming);
+        window.set_split_loading(split.loading);
+        let split_source = Source {
+            messages: split.messages.clone(),
+            has_more: false,
+            sessions: state.view.sessions.clone(),
+            streaming: split.streaming,
+            thoughts: state.thoughts(),
+            links: state.settings.links,
+            look: state.look(),
+            reactions: state.reactions.clone(),
+            steers: vec![],
+            reviews: vec![],
+            live: Default::default(),
+            children: Default::default(),
+        };
+        state.split_rows.update(split_source);
+        if split.epoch != state.split_epoch {
+            state.split_epoch = split.epoch;
+            split_opened = true;
+        }
+    } else if window.get_split_open() {
+        window.set_split_open(false);
+        state.split_epoch = 0;
+    }
     if state.view.key() != previous.key() && !state.settings.thoughts_of.is_empty() {
         let wanted = state.thoughts();
         if let Some(tx) = &state.commands {
@@ -931,6 +995,9 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         if opened {
             window.set_text_items(slint::ModelRc::default());
         }
+    }
+    if split_opened {
+        window.invoke_split_jump_to_end();
     }
     if opened {
         window.invoke_jump_to_end();

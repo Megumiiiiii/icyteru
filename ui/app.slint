@@ -3527,6 +3527,17 @@ export component AppWindow inherits Window {
     callback tab-select(string);
     callback tab-close(string);
     callback tab-new;
+    in property <bool> split-open;
+    in property <string> split-title;
+    in property <bool> split-streaming;
+    in property <bool> split-loading;
+    in property <[Row]> split-rows;
+    in-out property <string> split-draft;
+    callback split-close;
+    callback split-send(string);
+    callback split-stop;
+    callback split-toggle-row(string, bool) -> int;
+    callback open-split(string);
     in property <[SessionItem]> sessions;
     in property <[Row]> rows;
     in property <image> background-image;
@@ -3813,6 +3824,9 @@ export component AppWindow inherits Window {
         root.resume();
         composer.focus();
     }
+    public function split-jump-to-end() {
+        split-transcript.content-y = min(0px, split-transcript.visible-height - split-transcript.content-height);
+    }
     // False when it was already at that end.
     public function scroll-chat(by: length) -> bool {
         let next = max(min(0px, transcript.visible-height - transcript.content-height), min(0px, transcript.content-y - by));
@@ -3945,7 +3959,7 @@ export component AppWindow inherits Window {
             opacity: root.page == "" && !root.agents-open ? 1 : 0;
             x: root.nav-width;
             y: 0px;
-            width: root.width - root.nav-width - root.side-space;
+            width: root.split-open && !root.compact ? (root.width - root.nav-width - root.side-space) / 2 : root.width - root.nav-width - root.side-space;
             height: parent.height;
             background: Theme.panel;
             VerticalLayout {
@@ -4024,6 +4038,14 @@ export component AppWindow inherits Window {
                                             vertical-alignment: center;
                                         }
                                     }
+                                }
+                                TouchArea {
+                                    width: 18px;
+                                    height: 18px;
+                                    y: (parent.height - self.height) / 2;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-split(tab.id); }
+                                    Text { text: "◫"; color: Theme.muted; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                                 }
                                 TouchArea {
                                     width: 18px;
@@ -4847,6 +4869,7 @@ export component AppWindow inherits Window {
                             root.session-dropped(
                                 Drag.x > root.nav-width && Drag.y >= composer-area.absolute-position.y ? 1
                                 : Drag.x > root.nav-width && Drag.y <= chat-header.absolute-position.y + chat-header.height + 44px ? 2
+                                : !root.compact && Drag.x > root.nav-width + (root.width - root.nav-width - root.side-space) * 0.55 && Drag.y > chat-header.absolute-position.y + chat-header.height + 44px && Drag.y < composer-area.absolute-position.y ? 3
                                 : 0
                             );
                         }
@@ -8159,16 +8182,97 @@ export component AppWindow inherits Window {
             toggle => { root.toast-toggle(toast.id); }
         }
     }
+    Rectangle {
+        visible: root.signed-in && root.split-open && !root.compact && root.page == "" && !root.agents-open;
+        x: root.nav-width + (root.width - root.nav-width - root.side-space) / 2;
+        y: root.inset-top;
+        width: (root.width - root.nav-width - root.side-space) / 2;
+        height: root.height - root.inset-top - root.inset-bottom;
+        background: Theme.panel;
+        Rectangle { x: 0px; width: 1px; height: 100%; background: Theme.line; }
+        VerticalLayout {
+            x: 1px;
+            width: parent.width - 1px;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 8px;
+                if root.split-streaming: Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    height: 28px;
+                    text: root.split-title;
+                    color: Theme.ink;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    width: 26px;
+                    height: 26px;
+                    mouse-cursor: pointer;
+                    clicked => { root.split-close(); }
+                    Text { text: "×"; color: Theme.muted; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                vertical-stretch: 1;
+                split-transcript := ListView {
+                    width: 100%;
+                    height: 100%;
+                    for row[index] in root.split-rows: MessageRow {
+                        entry: row;
+                        assistant: root.assistant;
+                        index: index;
+                        copy(text) => { root.copy(text); }
+                        open-link(link) => { root.open-link(link); }
+                        open-artifact(kind, text) => { root.open-artifact(kind, text); }
+                        load-media(path) => { root.load-media(path); }
+                        open-media(path) => { root.open-media(path); }
+                        save-media(path, name) => { root.save-media(path, name); }
+                        toggle(key, open) => { root.split-toggle-row(key, open); }
+                    }
+                }
+                if root.split-loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 13px; }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: "Message " + root.split-title + "…";
+                    text <=> root.split-draft;
+                    accepted(text) => { root.split-send(text); }
+                }
+                if root.split-streaming: Chip { text: "Stop"; danger: true; clicked => { root.split-stop(); } }
+                if !root.split-streaming: Chip { text: "Send"; primary: true; clicked => { root.split-send(root.split-draft); } }
+            }
+        }
+    }
     if Drag.id != "": drag-ghost := Rectangle {
         private property <bool> over-composer: Drag.x > root.nav-width && Drag.y >= composer-area.absolute-position.y;
         private property <bool> over-tabs: !over-composer && Drag.x > root.nav-width && Drag.y <= chat-header.absolute-position.y + chat-header.height + 44px;
+        private property <bool> over-split: !over-composer && !over-tabs && !root.compact && Drag.x > root.nav-width + (root.width - root.nav-width - root.side-space) * 0.55;
         x: min(Drag.x + 12px, root.width - self.width - 8px);
         y: min(Drag.y + 8px, root.height - self.height - 8px);
         width: min(260px, ghost.preferred-width);
         height: 32px;
         border-radius: 10px;
         border-width: 1px;
-        border-color: over-composer || over-tabs ? Theme.accent : Theme.line;
+        border-color: over-composer || over-tabs || over-split ? Theme.accent : Theme.line;
         background: Theme.solid;
         clip: true;
         ghost := HorizontalLayout {
@@ -8176,7 +8280,7 @@ export component AppWindow inherits Window {
             padding-right: 12px;
             Text {
                 min-width: 0px;
-                text: drag-ghost.over-tabs ? "Open tab: " + Drag.title : drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title;
+                text: drag-ghost.over-split ? "Split right: " + Drag.title : drag-ghost.over-tabs ? "Open tab: " + Drag.title : drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title;
                 color: Theme.ink;
                 font-size: 12.5px;
                 overflow: elide;
