@@ -340,7 +340,7 @@ impl Prompt {
         self.kind == PromptKind::Approval && !matches!(self.reply, Reply::Frame(_))
     }
 
-    fn key(&self) -> &str {
+    pub fn key(&self) -> &str {
         match &self.reply {
             Reply::Control { prompt: id, .. }
             | Reply::Test(id)
