@@ -1,12 +1,12 @@
 name: Windows build
 
-# Produces the Windows installer. Builds that pass go to the pre-release `native`,
-# which the app updates itself from.
+# Produces the Windows installer for the dev lane `beta` only.
+# Releases come from a v* tag via release.yml.
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [beta]
     paths:
       - 'src/**'
       - 'ui/**'
@@ -18,7 +18,6 @@ on:
       - 'Cargo.lock'
       - 'build.rs'
       - '.cargo/**'
-      - '.github/workflows/native-windows.yml'
 
 permissions:
   contents: write

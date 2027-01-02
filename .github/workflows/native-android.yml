@@ -1,12 +1,12 @@
 name: Android build
 
-# Builds the Slint/Rust Android APK (arm64-v8a) and puts it in the pre-release
-# `native`, which the app updates itself from.
+# Builds the Slint/Rust Android APK (arm64-v8a) for the dev lane `beta` only.
+# Releases come from a v* tag via release.yml.
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [beta]
     paths:
       - 'src/**'
       - 'ui/**'
@@ -17,7 +17,6 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'build.rs'
-      - '.github/workflows/native-android.yml'
 
 permissions:
   contents: write
