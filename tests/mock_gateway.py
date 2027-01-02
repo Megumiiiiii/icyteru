@@ -338,7 +338,7 @@ async def happen(request):
 
 
 async def detail(request):
-    known = {"short": ("default", "local", "Obrolan short"), "anak": ("default", "subagent", "Subagent"), "rin1": ("rin", "telegram", "Chat Rin")}
+    known = {"long": ("default", "desktop", "Obrolan long"), "short": ("default", "local", "Obrolan short"), "anak": ("default", "subagent", "Subagent"), "rin1": ("rin", "telegram", "Chat Rin")}
     profile, source, title = known.get(request.match_info["id"], ("", "", ""))
     if profile != request.query.get("profile"):
         return web.json_response({"detail": "Session not found"}, status=404)
@@ -1036,8 +1036,16 @@ async def socket(request):
             result = group_call(method, params)
         elif method == "session.context_breakdown":
             assert set(params) <= {"session_id", "profile"}
-            result = {"context_used": 86000 + len(STORE.get(params["session_id"], [])), "context_max": 200000, "context_percent": 43,
-                      "context_estimated": True, "categories": [], "prompt_cache": {"guaranteed_until": time.time() + 290, "estimated_until": None}}
+            result = {"context_used": 509518 + len(STORE.get(params["session_id"], [])), "context_max": 1000000, "context_percent": 51,
+                      "context_estimated": True,
+                      "categories": [
+                          {"id": "system_prompt", "label": "System prompt", "tokens": 6600},
+                          {"id": "tool_definitions", "label": "Tool definitions", "tokens": 28000},
+                          {"id": "skills", "label": "Skills", "tokens": 2100},
+                          {"id": "subagent_definitions", "label": "Subagent definitions", "tokens": 1300},
+                          {"id": "conversation", "label": "Conversation", "tokens": 471000},
+                      ],
+                      "prompt_cache": {"guaranteed_until": time.time() + 290, "estimated_until": None}}
         elif method == "session.create":
             # A title would open the chat that has it, and a parent is refused.
             assert set(params) <= {"source", "request_id", "client", "cwd", "cwd_explicit", "model", "provider", "profile"}, params
@@ -1152,6 +1160,21 @@ async def socket(request):
             pick = params["payload"]
             if pick["model"] == "mahal" and pick.get("confirm") != "tok":
                 result = {"status": "confirmation_required", "confirm": "tok", "confirm_message": "Model ini mahal."}
+            elif pick["model"] == "wait" and pick.get("confirm") != "tok2":
+                # A pick during a running turn is deferred; its boundary then asks for confirmation
+                # as a session.updated event, not as the mutate reply.
+                result = {"status": "deferred", "model": "wait", "session_id": params["session_id"],
+                          "revision": 7, "execution_generation": 3}
+                async def ask():
+                    await asyncio.sleep(0.3)
+                    await event("session.updated", {
+                        "status": "confirmation_required", "confirm_required": True, "confirm": "tok2",
+                        "confirm_message": "Model ini menunggu.", "target_model": "wait",
+                        "target_provider": "anthropic", "warnings": [],
+                        "payload": {"model": "wait", "provider": "anthropic"},
+                        "committed_model": MODEL["model"], "committed_provider": MODEL["provider"]},
+                        params["session_id"])
+                asyncio.create_task(ask())
             else:
                 MODEL.update(model=pick["model"], provider=pick["provider"])
                 result = {"status": "ok", **MODEL}

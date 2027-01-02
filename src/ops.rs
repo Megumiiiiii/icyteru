@@ -335,6 +335,13 @@ impl Chat {
                 };
                 Ok(ModelChange::Confirm(message, ModelPick { confirm, ..pick.clone() }))
             }
+            Some("deferred") => {
+                let model = match text(&result, "model") {
+                    value if value.is_empty() => pick.model.clone(),
+                    value => value,
+                };
+                Ok(ModelChange::Deferred { model })
+            }
             Some("refused" | "failed") => {
                 let detail = joined(&[text(&result, "detail"), text(&result, "message")]);
                 Err(if detail.is_empty() { "Hermes did not change the model.".into() } else { detail })
@@ -397,7 +404,15 @@ pub struct ModelPick {
 }
 
 pub enum ModelChange {
-    Done { model: String, provider: String },
+    Done {
+        model: String,
+        provider: String,
+    },
+    /// A pick sent during a running turn: the gateway applies it at the next boundary (and may ask
+    /// for confirmation then, as a session.updated event).
+    Deferred {
+        model: String,
+    },
     Confirm(String, ModelPick),
 }
 

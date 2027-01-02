@@ -272,6 +272,15 @@ async fn chat_controls_work() {
     app.send(Command::ConfirmModel(true));
     let view = app.until("switched", |v| v.model == "mahal" && v.provider == "anthropic").await;
     assert_eq!(view.reasoning, "high");
+    // A pick the gateway deferred only tells us the next message uses it; the boundary then asks
+    // for confirmation as a session.updated event, which paints the committed model back.
+    app.send(Command::SetModel { model: "wait".into(), provider: "anthropic".into() });
+    let view = app.until("deferred notice", |v| v.notice.contains("next message")).await;
+    assert_eq!(view.model, "wait");
+    let view = app.until("deferred ask", |v| v.model_confirm == "Model ini menunggu.").await;
+    assert_eq!(view.model, "mahal");
+    app.send(Command::ConfirmModel(true));
+    app.until("deferred switched", |v| v.model == "wait" && v.provider == "anthropic").await;
 
     assert_eq!((view.place.name.as_str(), view.place.project.as_str()), ("repo-lepas", ""));
     app.send(Command::LoadProjects);
@@ -827,7 +836,8 @@ async fn a_chat_tells_how_full_it_is() {
     app.until("ready", |v| v.phase == Phase::Ready).await;
     app.send(Command::Open("short".into()));
     let view = app.until("the context", |v| v.usage.percent.is_some() && v.usage.messages > 0).await;
-    assert_eq!((view.usage.percent, view.usage.limit, view.usage.messages), (Some(43), 200_000, 1234));
+    assert_eq!((view.usage.percent, view.usage.limit, view.usage.messages), (Some(51), 1_000_000, 1234));
+    assert_eq!(view.usage.categories.len(), 5);
     let before = view.usage.used;
     app.send(Command::Send("halo".into()));
     app.until("it grew", |v| !v.streaming && v.usage.used > before).await;

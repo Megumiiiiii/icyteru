@@ -116,6 +116,8 @@ export struct TuneRow { title: string, model: string, provider: string }
 export struct DiaryItem { header: bool, id: string, title: string, note: string, time: string, sign: string }
 export struct KanbanColumn { name: string, label: string, count: int }
 export struct KanbanBoard { slug: string, name: string, total: int, current: bool }
+// One part of the context window: system prompt, tools, conversation…
+export struct ContextPart { id: string, label: string, tokens: string, share: float, color: color }
 export struct KanbanCard { id: string, title: string, body: string, status: string, status-label: string, assignee: string, initial: string, priority: int, summary: string, comments: int, first: bool, column: string, column-total: int }
 export struct KanbanComment { author: string, initial: string, body: string, created: string }
 // An agent a new one can start from; no id for none.
@@ -3303,6 +3305,8 @@ export component AppWindow inherits Window {
     in property <int> usage-percent: -1;
     in property <string> usage-arc;
     in property <string> usage-tokens;
+    in property <string> usage-percent-text;
+    in property <[ContextPart]> context-parts;
     in property <string> usage-cache;
     in property <string> usage-messages;
     in property <string> usage-speed;
@@ -4970,13 +4974,16 @@ export component AppWindow inherits Window {
     if root.menu == "info": Rectangle {
         property <bool> copied;
         x: root.width - self.width - root.gutter;
-        y: root.height - composer-area.height - self.height + 6px;
-        width: min(380px, root.width - root.nav-width - 40px);
+        y: max(root.inset-top + 8px, root.height - composer-area.height - self.height + 6px);
+        width: min(400px, root.width - root.nav-width - 40px);
         height: info.preferred-height;
         background: Theme.solid;
-        border-radius: 14px;
+        border-radius: 16px;
         border-width: 1px;
         border-color: Theme.line;
+        drop-shadow-blur: 22px;
+        drop-shadow-color: #00000080;
+        drop-shadow-offset-y: 8px;
         TouchArea { }
         FocusScope {
             init => { self.focus(); }
@@ -4987,25 +4994,59 @@ export component AppWindow inherits Window {
         }
         info := VerticalLayout {
             padding: 16px;
-            spacing: 10px;
-            Text { min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 14.5px; font-weight: 600; overflow: elide; }
-            if root.usage-percent >= 0: Rectangle {
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.line;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * root.usage-percent / 100;
-                    border-radius: 3px;
-                    background: root.usage-percent >= 65 ? Theme.danger : Theme.accent;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { horizontal-stretch: 1; min-width: 0px; text: root.chat-title; color: Theme.ink; font-size: 15px; font-weight: 700; overflow: elide; vertical-alignment: center; }
+                if root.usage-percent >= 0: Rectangle {
+                    height: 24px;
+                    width: percent-label.preferred-width + 18px;
+                    border-radius: 12px;
+                    background: (root.usage-percent >= 65 ? Theme.danger : Theme.accent).with-alpha(0.18);
+                    percent-label := Text { x: 9px; y: 0px; height: parent.height; text: root.usage-percent-text; color: root.usage-percent >= 65 ? Theme.danger : Theme.accent; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                 }
             }
-            InfoLine { name: "Context"; value: root.usage-tokens + (root.usage-percent >= 0 ? " (" + root.usage-percent + "%)" : ""); }
-            if root.usage-messages != "": InfoLine { name: "Messages"; value: root.usage-messages; }
-            if root.model != "": InfoLine { name: "Model"; value: root.model; }
-            if root.usage-speed != "": InfoLine { name: "Speed"; value: root.usage-speed; }
-            if root.usage-cache != "": InfoLine { name: "Cache"; value: root.usage-cache; }
-            InfoLine { name: "Session ID"; value: root.chat-id; }
+            VerticalLayout {
+                spacing: 8px;
+                Text { text: "CONTEXT"; color: Theme.muted; font-size: 10.5px; font-weight: 700; }
+                Text { text: root.usage-tokens; color: Theme.ink; font-size: 14.5px; font-weight: 600; wrap: word-wrap; }
+                if root.context-parts.length > 0: HorizontalLayout {
+                    height: 8px;
+                    spacing: 2px;
+                    for part in root.context-parts: Rectangle { horizontal-stretch: part.share; background: part.color; border-radius: 4px; }
+                }
+                if root.context-parts.length == 0 && root.usage-percent >= 0: Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.line;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.usage-percent / 100;
+                        border-radius: 4px;
+                        background: root.usage-percent >= 65 ? Theme.danger : Theme.accent;
+                    }
+                }
+                for part in root.context-parts: HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: part.color; } }
+                    Text { horizontal-stretch: 1; min-width: 0px; text: part.label; color: Theme.muted; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                    Text { text: part.tokens; color: Theme.ink; font-size: 12.5px; font-weight: 600; vertical-alignment: center; }
+                }
+            }
+            if root.usage-messages != "" || root.model != "" || root.usage-speed != "" || root.usage-cache != "": Rectangle { height: 1px; background: Theme.line; }
+            VerticalLayout {
+                spacing: 8px;
+                if root.usage-messages != "": InfoLine { name: "Messages"; value: root.usage-messages; }
+                if root.model != "": InfoLine { name: "Model"; value: root.model; }
+                if root.usage-speed != "": InfoLine { name: "Speed"; value: root.usage-speed; }
+                if root.usage-cache != "": InfoLine { name: "Cache"; value: root.usage-cache; }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "SESSION ID"; color: Theme.muted; font-size: 10.5px; font-weight: 700; }
+                Text { text: root.chat-id; color: Theme.muted; font-size: 10.5px; font-family: Theme.mono; wrap: char-wrap; }
+            }
             HorizontalLayout {
                 spacing: 8px;
                 Chip { text: copied ? "Copied" : "Copy ID"; clicked => { root.copy(root.chat-id); copied = true; } }

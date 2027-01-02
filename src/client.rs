@@ -3894,6 +3894,13 @@ impl Client {
                     self.view.provider = provider;
                     self.view.notice = "Model saved for this chat. New messages use it.".into();
                 }
+                Ok(ModelChange::Deferred { model }) => {
+                    if !model.is_empty() {
+                        self.view.model = model;
+                    }
+                    self.view.notice =
+                        "The model switches from your next message. This reply keeps the old one.".into();
+                }
                 Err(error) => self.view.notice = format!("Could not change the model: {error}"),
             },
             Input::Reasoning(epoch, picks, session, global) if epoch == self.chat_epoch => {
@@ -4179,6 +4186,54 @@ impl Client {
         }
     }
 
+    /// A `session.updated` push: a model or reasoning mutation landed, was deferred, or grew into a
+    /// confirmation ask (the deferred pick at its turn boundary). The committed model always paints
+    /// back; a `confirmation_required` ask becomes the same Switch anyway/Cancel card as a direct RPC.
+    fn session_updated(&mut self, payload: &Value) {
+        let status = payload["status"].as_str().unwrap_or("");
+        if status == "confirmation_required" {
+            let message = string(payload, "confirm_message");
+            let token = string(payload, "confirm");
+            let asked = &payload["payload"];
+            let target = |direct: &str, field: &str, fallback: &str| {
+                [string(payload, direct), string(asked, field)]
+                    .into_iter()
+                    .find(|v| !v.is_empty())
+                    .unwrap_or_else(|| fallback.to_string())
+            };
+            let model = target("target_model", "model", "");
+            let provider = target("target_provider", "provider", &self.view.provider);
+            if !token.is_empty() && !model.is_empty() {
+                self.view.model_confirm = if message.is_empty() {
+                    "This model needs confirmation on Hermes.".into()
+                } else {
+                    message.into()
+                };
+                self.model_pick = Some(ModelPick { model, provider, confirm: token });
+            }
+            if let Some(model) = payload["committed_model"].as_str().filter(|m| !m.is_empty()) {
+                self.view.model = model.to_string();
+            }
+            if let Some(provider) = payload["committed_provider"].as_str().filter(|p| !p.is_empty()) {
+                self.view.provider = provider.to_string();
+            }
+        } else if matches!(status, "refused" | "failed") {
+            // The deferred pick could not resolve: the committed model is the old one again.
+            if let Some(model) = payload["model"].as_str().filter(|m| !m.is_empty()) {
+                self.view.model = model.to_string();
+            }
+            if let Some(provider) = payload["provider"].as_str().filter(|p| !p.is_empty()) {
+                self.view.provider = provider.to_string();
+            }
+            let reason = ["detail", "message", "reason"]
+                .iter()
+                .map(|key| string(payload, key))
+                .find(|value| !value.is_empty())
+                .unwrap_or_else(|| "Hermes did not change the model.".into());
+            self.view.notice = format!("Could not change the model: {reason}");
+        }
+    }
+
     fn attach(&mut self, body: &Value) {
         self.adopt_place(&body["info"]);
         let Some(live) = &mut self.live else {
@@ -4303,6 +4358,7 @@ impl Client {
                     self.reviews.entry(self.key()).or_default().push((now(), text.into()));
                 }
             }
+            "session.updated" if active => self.session_updated(payload),
             "approval.request" | "clarify.request" => {
                 if let Some(prompt) = control_prompt(kind, session, generation, payload) {
                     self.view.prompt = Some(Arc::new(prompt));
@@ -4330,6 +4386,13 @@ impl Client {
             "session.info" => {
                 if active {
                     self.adopt_place(payload);
+                    // The gateway repaints model and provider on the committed policy.
+                    if let Some(model) = payload["model"].as_str().filter(|m| !m.is_empty()) {
+                        self.view.model = model.to_string();
+                    }
+                    if let Some(provider) = payload["provider"].as_str().filter(|p| !p.is_empty()) {
+                        self.view.provider = provider.to_string();
+                    }
                 }
                 let Some(running) = payload["running"].as_bool() else { return };
                 if active {

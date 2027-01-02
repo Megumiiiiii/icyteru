@@ -5,15 +5,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+use std::rc::Rc;
+
 use serde_json::Value;
-use slint::ComponentHandle;
+use slint::{Color, ComponentHandle, VecModel};
 use tokio::sync::mpsc;
 
 use crate::{
     app::Shared,
     client::{Command, View},
-    ui::AppWindow,
+    ui::{AppWindow, ContextPart},
 };
+
+/// One part of the context window, as the gateway measures it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Category {
+    pub id: String,
+    pub label: String,
+    pub tokens: u64,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
@@ -29,6 +39,8 @@ pub struct Usage {
     pub speed: f64,
     /// What is being written right now, and when that was measured.
     pub pace: Option<(Instant, u32)>,
+    /// What the context is made of: system prompt, tools, skills, conversation…
+    pub categories: Vec<Category>,
 }
 
 /// How fast words come in. No event says how many tokens they are, so four
@@ -80,6 +92,20 @@ impl Usage {
         if let Some(used) = number("context_used") {
             self.used = used as u64;
             self.estimated = body["context_estimated"] == true;
+        }
+        if let Some(list) = body["categories"].as_array() {
+            self.categories = list
+                .iter()
+                .filter_map(|c| {
+                    let tokens = c["tokens"].as_u64().unwrap_or(0);
+                    let label = c["label"].as_str().unwrap_or_default();
+                    (tokens > 0 && !label.is_empty()).then(|| Category {
+                        id: c["id"].as_str().unwrap_or_default().to_string(),
+                        label: label.to_string(),
+                        tokens,
+                    })
+                })
+                .collect();
         }
         if let Some(speed) = number("avg_tps") {
             self.speed = speed;
@@ -137,11 +163,41 @@ fn cache(usage: &Usage, now: f64) -> String {
     }
 }
 
+/// One colour for each part of the context window.
+fn part_color(id: &str) -> Color {
+    let (r, g, b) = match id {
+        "system_prompt" => (0xa1, 0xa1, 0xaa),
+        "tool_definitions" => (0xf5, 0x9e, 0x0b),
+        "rules" => (0xf4, 0x72, 0xb6),
+        "skills" => (0xfa, 0xcc, 0x15),
+        "mcp" => (0x34, 0xd3, 0x99),
+        "subagent_definitions" => (0x2d, 0xd2, 0xbf),
+        "memory" => (0x81, 0x8c, 0xf8),
+        "conversation" => (0x38, 0xbd, 0xf8),
+        _ => (0x94, 0xa3, 0xb8),
+    };
+    Color::from_rgb_u8(r, g, b)
+}
+
 pub fn paint(window: &AppWindow, view: &View) {
     let usage = &view.usage;
     window.set_usage_percent(usage.percent.map_or(-1, i32::from));
+    window.set_usage_percent_text(usage.percent.map(|p| format!("{p}%")).unwrap_or_default().into());
     window.set_usage_arc(arc(usage.percent.unwrap_or(0)).into());
     window.set_usage_tokens(tokens(usage).into());
+    let total: u64 = usage.categories.iter().map(|c| c.tokens).sum();
+    let parts: Vec<ContextPart> = usage
+        .categories
+        .iter()
+        .map(|c| ContextPart {
+            id: c.id.as_str().into(),
+            label: c.label.as_str().into(),
+            tokens: grouped(c.tokens).into(),
+            share: if total > 0 { c.tokens as f32 / total as f32 } else { 0.0 },
+            color: part_color(&c.id),
+        })
+        .collect();
+    window.set_context_parts(Rc::new(VecModel::from(parts)).into());
     window.set_usage_cache(cache(usage, crate::transcript::now()).into());
     let speed =
         if usage.speed > 0.0 { format!("{:.0} tok/s on average", usage.speed) } else { String::new() };
@@ -199,6 +255,26 @@ mod tests {
         assert_eq!(usage.percent, Some(43));
         usage.take(&json!({"context_used": 1000000, "context_max": 1000000}));
         assert_eq!((usage.percent, tokens(&usage).as_str()), (Some(100), "1,000,000 of 1,000,000 tokens"));
+    }
+
+    #[test]
+    fn the_context_is_split_into_its_parts() {
+        let mut usage = Usage::default();
+        usage.take(&json!({
+            "context_used": 509518, "context_max": 1000000, "context_estimated": true,
+            "categories": [
+                {"id": "system_prompt", "label": "System prompt", "tokens": 6600},
+                {"id": "tool_definitions", "label": "Tool definitions", "tokens": 28000},
+                {"id": "skills", "label": "Skills", "tokens": 0},
+                {"id": "conversation", "label": "Conversation", "tokens": 471000}
+            ]
+        }));
+        let labels: Vec<&str> = usage.categories.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["System prompt", "Tool definitions", "Conversation"]);
+        assert_eq!(usage.categories[2].tokens, 471000);
+        // An event without categories leaves them as they were.
+        usage.take(&json!({"avg_tps": 40.0}));
+        assert_eq!(usage.categories.len(), 3);
     }
 
     #[test]
