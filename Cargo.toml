@@ -1,6 +1,6 @@
 [package]
 name = "icyteru"
-version = "0.0.121"
+version = "0.0.122"
 edition = "2024"
 rust-version = "1.95"
 description = "Icyteru client for a Hermes Agent gateway, drawn with Slint"

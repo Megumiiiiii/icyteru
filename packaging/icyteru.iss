@@ -1,7 +1,7 @@
 ; The Icyteru installer. AppId stays the one of the first Rust builds, so an
 ; update installs over them in place; fresh installs go to a folder named Icyteru.
 #ifndef AppVersion
-  #define AppVersion "0.0.120"
+  #define AppVersion "0.0.122"
 #endif
 
 [Setup]

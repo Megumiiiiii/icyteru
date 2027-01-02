@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("ICYTERU_CODE")?.toInt() ?: 1
-        versionName = System.getenv("ICYTERU_VERSION") ?: "0.0.120"
+        versionName = System.getenv("ICYTERU_VERSION") ?: "0.0.122"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
