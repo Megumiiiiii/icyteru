@@ -517,9 +517,7 @@ fn wire(
     });
 
     let shared = state.clone();
-    window.on_split_toggle_row(move |key, open| {
-        shared.borrow_mut().split_rows.toggle(&key, open) as i32
-    });
+    window.on_split_toggle_row(move |key, open| shared.borrow_mut().split_rows.toggle(&key, open) as i32);
 
     let tx = commands.clone();
     window.on_open_split(move |id| {

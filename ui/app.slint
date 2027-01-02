@@ -3658,6 +3658,10 @@ export component AppWindow inherits Window {
     in property <string> renderer;
     private property <bool> settings-open;
     private property <bool> follow: true;
+    // The same follow state for the split pane's transcript.
+    private property <bool> split-follow: true;
+    private property <bool> split-arriving: root.wheel-down && root.split-below < (root.split-streaming ? 160px : 2px);
+    private property <length> split-below: split-transcript.content-y + split-transcript.content-height - split-transcript.visible-height;
     // Where the list was at the last check; content-y is never positive.
     private property <length> resting-y;
     // Direction of the last wheel step, set from the window's raw events.
@@ -3825,7 +3829,7 @@ export component AppWindow inherits Window {
         composer.focus();
     }
     public function split-jump-to-end() {
-        split-transcript.content-y = min(0px, split-transcript.visible-height - split-transcript.content-height);
+        root.split-resume();
     }
     // False when it was already at that end.
     public function scroll-chat(by: length) -> bool {
@@ -3846,6 +3850,16 @@ export component AppWindow inherits Window {
         settle.running = false;
         root.follow = true;
         root.pin();
+    }
+    function split-resume() {
+        root.split-follow = true;
+        root.split-pin();
+    }
+    function split-pin() {
+        if root.split-rows.length > 0 {
+            split-transcript.ensure-row-visible(root.split-rows.length - 1, ScrollBehavior.instant);
+            split-transcript.content-y = min(0px, split-transcript.visible-height - split-transcript.content-height);
+        }
     }
     function pin() {
         if root.rows.length > 0 {
@@ -8230,6 +8244,15 @@ export component AppWindow inherits Window {
                 split-transcript := ListView {
                     width: 100%;
                     height: 100%;
+                    scrolled => {
+                        if root.split-arriving { root.split-resume(); }
+                        else { root.split-follow = false; }
+                    }
+                    changed content-y => {
+                        if !root.split-follow && root.split-below < 2px { root.split-follow = true; }
+                    }
+                    changed content-height => { if root.split-follow { root.split-pin(); } }
+                    changed visible-height => { if root.split-follow { root.split-pin(); } }
                     for row[index] in root.split-rows: MessageRow {
                         entry: row;
                         assistant: root.assistant;
@@ -8244,6 +8267,12 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.split-loading: Text { text: "Loading chat…"; color: Theme.muted; font-size: 13px; }
+                if !root.split-follow && root.split-rows.length > 0 && root.split-below > 40px: JumpButton {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - 12px;
+                    working: root.split-streaming;
+                    clicked => { root.split-resume(); }
+                }
             }
             Rectangle { height: 1px; background: Theme.line; }
             HorizontalLayout {

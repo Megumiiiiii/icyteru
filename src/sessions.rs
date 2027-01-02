@@ -386,14 +386,9 @@ pub fn paint_tabs(window: &AppWindow, state: &State) {
                 .filter(|t| !t.is_empty())
                 .or_else(|| (state.view.active == *id).then_some(state.view.title.as_str()))
                 .unwrap_or("Chat");
-            let running = row.is_some_and(|s| s.running)
-                || (state.view.active == *id && state.view.streaming);
-            TabItem {
-                id: id.as_str().into(),
-                title: title.into(),
-                active: state.view.active == *id,
-                running,
-            }
+            let running =
+                row.is_some_and(|s| s.running) || (state.view.active == *id && state.view.streaming);
+            TabItem { id: id.as_str().into(), title: title.into(), active: state.view.active == *id, running }
         })
         .collect();
     window.set_open_tabs(Rc::new(VecModel::from(items)).into());
@@ -426,9 +421,7 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         }
         let mut state = shared.borrow_mut();
         if zone == 2 && !id.is_empty() {
-            if !state.view.active.is_empty()
-                && !state.open_tabs.iter().any(|t| t == &state.view.active)
-            {
+            if !state.view.active.is_empty() && !state.open_tabs.iter().any(|t| t == &state.view.active) {
                 let active = state.view.active.clone();
                 state.open_tabs.push(active);
             }

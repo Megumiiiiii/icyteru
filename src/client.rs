@@ -2364,7 +2364,13 @@ impl Client {
 
     /// Forget the open chat and stop receiving its events.
     fn close_split(&mut self) {
-        if let (Some(split), Some(conn)) = (self.split.take(), self.conn.clone())
+        let Some(split) = self.split.take() else { return };
+        // The gateway keys subscriptions by session on a connection: never detach a session the
+        // main pane is also holding, or its next prompt is refused as `resume required`.
+        if self.live.as_ref().is_some_and(|l| l.live == split.live.live || l.stored == split.live.stored) {
+            return;
+        }
+        if let Some(conn) = self.conn.clone()
             && !split.live.subscription.is_empty()
         {
             tokio::spawn(async move {
@@ -2378,9 +2384,52 @@ impl Client {
         }
     }
 
-    fn open_split(&mut self, id: String) {
+    /// Attach the split session again on the current connection (initial open, or after a
+    /// reconnect dropped every subscription the old socket held). Bumps the split epoch so a
+    /// late reply from an earlier attach is ignored.
+    fn resume_split(&mut self) {
         let Some(conn) = self.conn.clone() else { return };
+        let Some(split) = self.split.as_mut() else { return };
+        split.live.subscription.clear();
+        split.epoch += 1;
+        let epoch = split.epoch;
+        let (id, profile) = (split.live.stored.clone(), split.live.profile.clone());
+        let (rest, rest_id, rest_profile) = (conn.clone(), id.clone(), profile.clone());
+        self.spawn(
+            async move { Input::SplitHistory(epoch, latest_history(rest, rest_id, rest_profile).await) },
+        );
+        self.spawn(async move {
+            let params = json!({
+                "session_id": id,
+                "omit_messages": true,
+                "defer_history": true,
+                "profile": profile,
+            });
+            let mut result = conn.rpc("session.resume", params).await;
+            if result.as_ref().is_err_and(|e| e.contains("invalid") || e.contains("Extra")) {
+                result = conn.rpc("session.resume", json!({ "session_id": id, "profile": profile })).await;
+            }
+            Input::SplitResumed(epoch, result)
+        });
+    }
+
+    fn attach_split_again(&mut self) {
+        let Some(split) = self.split.as_ref() else { return };
+        if self.live.as_ref().is_some_and(|l| l.live == split.live.live || l.stored == split.live.stored) {
+            // An old state held the same chat in both panes; one subscription cannot be shared.
+            self.split = None;
+            return;
+        }
+        self.resume_split();
+    }
+
+    fn open_split(&mut self, id: String) {
+        let Some(_conn) = self.conn.clone() else { return };
         if self.split.as_ref().is_some_and(|s| s.live.stored == id) {
+            return;
+        }
+        if self.live.as_ref().is_some_and(|l| l.live == id || l.stored == id) {
+            self.view.notice = "That chat is already open on the left. Pick another for the split.".into();
             return;
         }
         self.close_split();
@@ -2407,21 +2456,7 @@ impl Client {
             epoch,
             loading: true,
         });
-        let (rest, rest_id, rest_profile) = (conn.clone(), id.clone(), profile.clone());
-        self.spawn(async move { Input::SplitHistory(epoch, latest_history(rest, rest_id, rest_profile).await) });
-        self.spawn(async move {
-            let params = json!({
-                "session_id": id,
-                "omit_messages": true,
-                "defer_history": true,
-                "profile": profile,
-            });
-            let mut result = conn.rpc("session.resume", params).await;
-            if result.as_ref().is_err_and(|e| e.contains("invalid") || e.contains("Extra")) {
-                result = conn.rpc("session.resume", json!({ "session_id": id, "profile": profile })).await;
-            }
-            Input::SplitResumed(epoch, result)
-        });
+        self.resume_split();
     }
 
     fn send_split(&mut self, text: String) {
@@ -2431,6 +2466,10 @@ impl Client {
         }
         let Some(conn) = self.conn.clone() else { return self.offline() };
         let Some(split) = self.split.as_mut() else { return };
+        if split.live.subscription.is_empty() {
+            self.view.notice = "The split chat is still connecting. Try again in a moment.".into();
+            return;
+        }
         let chat = Chat {
             conn,
             live: split.live.live.clone(),
@@ -2508,6 +2547,10 @@ impl Client {
     /// `keep` repaints an already visible chat after a reconnect.
     fn open(&mut self, id: String, keep: bool) {
         let Some(conn) = self.conn.clone() else { return };
+        if self.split.as_ref().is_some_and(|s| s.live.stored == id || s.live.live == id) {
+            // Main takes this session over: its split subscription would fight for the same key.
+            self.close_split();
+        }
         let kept = keep.then(|| std::mem::take(&mut self.transcript));
         self.leave_chat();
         if !keep {
@@ -2661,6 +2704,9 @@ impl Client {
         if self.target().is_none() {
             return self.give_back(draft, OFFLINE);
         }
+        if self.live.as_ref().is_some_and(|l| l.subscription.is_empty()) {
+            return self.give_back(draft, "The chat is still connecting. Try again in a moment.");
+        }
         if self.transcript.streaming && !interrupt {
             return self.queue(draft);
         }
@@ -2709,6 +2755,9 @@ impl Client {
                 self.give_back(draft, OFFLINE)
             };
         };
+        if self.live.as_ref().is_some_and(|l| l.subscription.is_empty()) {
+            return self.give_back(draft, "The chat is still connecting. Try again in a moment.");
+        }
         let entry = Queued {
             id: uuid::Uuid::new_v4().to_string(),
             text: draft.body(),
@@ -3441,18 +3490,24 @@ impl Client {
             }
             Input::SplitResumed(epoch, result) => {
                 if let Some(split) = self.split.as_mut().filter(|s| s.epoch == epoch) {
-                    if let Ok(body) = result {
-                        if let Some(id) = body["session_id"].as_str().filter(|s| !s.is_empty()) {
-                            split.live.live = id.to_string();
+                    match result {
+                        Ok(body) => {
+                            if let Some(id) = body["session_id"].as_str().filter(|s| !s.is_empty()) {
+                                split.live.live = id.to_string();
+                            }
+                            if let Some(id) = body["stored_session_id"].as_str().filter(|s| !s.is_empty()) {
+                                split.live.stored = id.to_string();
+                            }
+                            split.live.subscription = string(&body, "subscription_id");
+                            if let Some(true) = body["running"].as_bool() {
+                                split.transcript.streaming = true;
+                            } else if let Some(false) = body["running"].as_bool() {
+                                split.transcript.settle();
+                            }
                         }
-                        if let Some(id) = body["stored_session_id"].as_str().filter(|s| !s.is_empty()) {
-                            split.live.stored = id.to_string();
-                        }
-                        split.live.subscription = string(&body, "subscription_id");
-                        if let Some(true) = body["running"].as_bool() {
-                            split.transcript.streaming = true;
-                        } else if let Some(false) = body["running"].as_bool() {
-                            split.transcript.settle();
+                        Err(error) => {
+                            split.loading = false;
+                            self.view.notice = format!("Could not attach the split chat: {error}");
                         }
                     }
                 }
@@ -4367,6 +4422,8 @@ impl Client {
                 self.send_again();
             }
         }
+        // The split pane's subscription died with the old socket too; attach it again.
+        self.attach_split_again();
         self.poll_queue();
         self.poll_remote();
         self.poll_news();
@@ -4476,6 +4533,10 @@ impl Client {
                 self.remote.clear();
                 self.view.prompt = None;
                 self.transcript.settle();
+                if let Some(split) = self.split.as_mut() {
+                    split.live.subscription.clear();
+                    split.transcript.settle();
+                }
                 self.retry(reason);
             }
             SocketEvent::Request { id, method, params } => match request_prompt(&id, &method, &params) {
