@@ -3549,6 +3549,8 @@ export component AppWindow inherits Window {
     in property <[string]> refs;
     in property <bool> prompt-remote;
     in property <bool> prompt-reason;
+    in property <int> prompt-count: 0;
+    in property <int> prompt-index: 1;
     // Whether the composer currently answers the open question.
     private property <bool> answering: root.prompt-visible && !root.prompt-remote;
 
@@ -3670,6 +3672,7 @@ export component AppWindow inherits Window {
     callback prompt-choose(int);
     callback prompt-deny;
     callback prompt-submit(string);
+    callback prompt-step(int);
     callback clear-notice;
     callback attach;
     callback paste() -> bool;
@@ -4260,7 +4263,52 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding: 14px;
                             spacing: 10px;
-                            Text { text: root.prompt-title; color: Theme.ink; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.prompt-title;
+                                    color: Theme.ink;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                if root.prompt-count > 1: Rectangle {
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: Theme.line;
+                                    background: Theme.panel;
+                                    HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 4px;
+                                        spacing: 4px;
+                                        alignment: center;
+                                        TouchArea {
+                                            width: 20px;
+                                            height: 20px;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.prompt-step(-1); }
+                                            Text { text: "‹"; color: Theme.ink; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                        Text {
+                                            text: "\{root.prompt-index} of \{root.prompt-count}";
+                                            color: Theme.muted;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            width: 20px;
+                                            height: 20px;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.prompt-step(1); }
+                                            Text { text: "›"; color: Theme.ink; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
                             if root.prompt-body != "": prompt-scroll := Flickable {
                                 height: min(180px, prompt-text-item.preferred-height);
                                 content-height: prompt-text-item.preferred-height;

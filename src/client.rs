@@ -420,6 +420,8 @@ pub struct View {
     pub loading: bool,
     pub has_more: bool,
     pub prompt: Option<Arc<Prompt>>,
+    /// All pending prompts (active chat first, followed by remote chats).
+    pub prompts: Vec<Arc<Prompt>>,
     /// Changes whenever another chat is shown, so the view jumps to its end.
     pub epoch: u64,
     pub provider: String,
@@ -1511,6 +1513,16 @@ impl Client {
         if !messages.is_empty() {
             threads::place(&mut messages, &self.cards, self.view.has_more);
         }
+        let mut prompts: Vec<Arc<Prompt>> = Vec::new();
+        if let Some(local) = &self.view.prompt {
+            prompts.push(local.clone());
+        }
+        for remote in &self.remote {
+            if !prompts.iter().any(|p| p.key() == remote.key()) {
+                prompts.push(remote.clone());
+            }
+        }
+        let prompt = prompts.first().cloned();
         View {
             title: match (row, stored.is_empty()) {
                 (Some(row), _) => row.title.clone(),
@@ -1526,7 +1538,8 @@ impl Client {
             streaming: self.transcript.streaming,
             status: self.transcript.status.clone(),
             epoch: self.chat_epoch,
-            prompt: self.view.prompt.clone().or_else(|| self.remote.first().cloned()),
+            prompt,
+            prompts,
             ..self.view.clone()
         }
     }

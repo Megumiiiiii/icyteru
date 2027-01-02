@@ -68,6 +68,8 @@ pub struct State {
     pub sessions: Rc<VecModel<SessionItem>>,
     pub view: View,
     prompt: Option<Arc<Prompt>>,
+    prompts: Vec<Arc<Prompt>>,
+    prompt_index: usize,
     answers: Vec<String>,
     selected: BTreeSet<usize>,
     /// Kept only until the gateway accepts them.
@@ -168,6 +170,8 @@ pub fn run() -> Result<(), String> {
         sessions: Rc::new(VecModel::default()),
         view: View::default(),
         prompt: None,
+        prompts: vec![],
+        prompt_index: 0,
         answers: vec![],
         selected: BTreeSet::new(),
         unsaved: None,
@@ -627,14 +631,31 @@ fn wire(
     window.on_prompt_secret_submit(move |send| {
         let window = weak.unwrap();
         let mut state = shared.borrow_mut();
-        let Some(prompt) = state.prompt.take() else { return };
+        let Some(prompt) = state.prompt.clone() else { return };
         let secret = window.get_prompt_secret_text().to_string();
         let answers = match (send, prompt.kind) {
             (false, _) => vec![],
             (true, PromptKind::Login) => vec![window.get_prompt_text().into(), secret],
             (true, _) => vec![secret],
         };
-        let _ = tx.send(Command::Answer(prompt, answers));
+        let _ = tx.send(Command::Answer(prompt.clone(), answers));
+        advance_prompt(&window, &mut state, &prompt);
+        paint_prompt(&window, &state);
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_prompt_step(move |delta| {
+        let window = weak.unwrap();
+        let mut state = shared.borrow_mut();
+        let len = state.prompts.len();
+        if len <= 1 {
+            return;
+        }
+        let next = (state.prompt_index as isize + delta as isize).rem_euclid(len as isize) as usize;
+        state.prompt_index = next;
+        state.prompt = state.prompts.get(next).cloned();
+        state.answers.clear();
+        state.selected.clear();
         window.set_prompt_text("".into());
         window.set_prompt_secret_text("".into());
         paint_prompt(&window, &state);
@@ -680,14 +701,32 @@ fn wire(
     });
 }
 
+fn advance_prompt(window: &AppWindow, state: &mut State, answered: &Prompt) {
+    let key = answered.key();
+    state.prompts.retain(|p| p.key() != key);
+    if state.prompts.is_empty() {
+        state.prompt_index = 0;
+        state.prompt = None;
+    } else {
+        if state.prompt_index >= state.prompts.len() {
+            state.prompt_index = state.prompts.len() - 1;
+        }
+        state.prompt = state.prompts.get(state.prompt_index).cloned();
+    }
+    state.answers.clear();
+    state.selected.clear();
+    window.set_prompt_text("".into());
+    window.set_prompt_secret_text("".into());
+}
+
 fn answer(window: &AppWindow, state: &mut State, tx: &mpsc::UnboundedSender<Command>, text: String) {
     let Some(prompt) = state.prompt.clone() else { return };
     state.answers.push(text);
     state.selected.clear();
     window.set_prompt_text("".into());
     if prompt.kind == PromptKind::Approval || state.answers.len() >= prompt.questions.len() {
-        let _ = tx.send(Command::Answer(prompt, std::mem::take(&mut state.answers)));
-        state.prompt = None;
+        let _ = tx.send(Command::Answer(prompt.clone(), std::mem::take(&mut state.answers)));
+        advance_prompt(window, state, &prompt);
     }
     paint_prompt(window, state);
 }
@@ -844,11 +883,25 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
         let card = state.view.connection.clone();
         connection::paint(window, &mut state.connection, card.as_deref());
     }
-    if state.view.prompt != state.prompt && state.view.prompt != previous.prompt {
-        window.set_prompt_text("".into());
-        state.prompt = state.view.prompt.clone();
-        state.answers.clear();
-        state.selected.clear();
+    if state.view.prompts != previous.prompts || state.view.prompt != previous.prompt {
+        let current_key = state.prompt.as_ref().map(|p| p.key().to_string());
+        state.prompts = state.view.prompts.clone();
+        if let Some(key) = current_key.as_deref()
+            && let Some(pos) = state.prompts.iter().position(|p| p.key() == key)
+        {
+            state.prompt_index = pos;
+        } else if state.prompt_index >= state.prompts.len() {
+            state.prompt_index = state.prompts.len().saturating_sub(1);
+        }
+        let next = state.prompts.get(state.prompt_index).cloned();
+        let changed = next.as_ref().map(|p| p.key()) != current_key.as_deref();
+        state.prompt = next;
+        if changed {
+            window.set_prompt_text("".into());
+            window.set_prompt_secret_text("".into());
+            state.answers.clear();
+            state.selected.clear();
+        }
         paint_prompt(window, &state);
     }
     let selection = state.selection.clone().filter(|_| opened || added > 0);
@@ -918,6 +971,8 @@ fn status_line(view: &View, started: Option<Instant>) -> String {
 
 fn paint_prompt(window: &AppWindow, state: &State) {
     let Some(prompt) = &state.prompt else {
+        window.set_prompt_count(0);
+        window.set_prompt_index(1);
         window.set_prompt_visible(false);
         return;
     };
@@ -951,5 +1006,7 @@ fn paint_prompt(window: &AppWindow, state: &State) {
     window.set_prompt_choices(Rc::new(VecModel::from(choices)).into());
     window.set_prompt_secret(matches!(prompt.kind, PromptKind::Secret | PromptKind::Login));
     window.set_prompt_login(prompt.kind == PromptKind::Login);
+    window.set_prompt_count(state.prompts.len() as i32);
+    window.set_prompt_index((state.prompt_index + 1) as i32);
     window.set_prompt_visible(true);
 }
