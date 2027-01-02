@@ -100,6 +100,8 @@ pub struct Settings {
     pub side: f32,
     /// Width of the chat list.
     pub sidebar: f32,
+    /// Share of the chat area given to the left pane when a split is open (0.2..0.8).
+    pub split: f32,
     /// Up to when a Telegram or Discord chat was read, by profile and chat.
     pub seen: HashMap<String, f64>,
     /// What the system said, newest first.
@@ -149,6 +151,7 @@ impl Default for Settings {
             side_auto: true,
             side: 460.0,
             sidebar: 270.0,
+            split: 0.5,
             seen: HashMap::new(),
             notices: vec![],
             volume: 1.0,

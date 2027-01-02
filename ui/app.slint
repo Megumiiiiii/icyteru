@@ -3521,6 +3521,7 @@ export component AppWindow inherits Window {
     private property <bool> tune-shown: root.tune-name != "" && root.page == "bots" && root.signed-in;
     changed tune-shown => { if !self.tune-shown { root.tune-name = ""; root.tune-closed(); } }
     callback sidebar-resized;
+    callback split-resized;
     // Whether the dragged chat was let go over the composer.
     callback session-dropped(int);
     in property <[TabItem]> open-tabs;
@@ -3662,6 +3663,13 @@ export component AppWindow inherits Window {
     private property <bool> split-follow: true;
     private property <bool> split-arriving: root.wheel-down && root.split-below < (root.split-streaming ? 160px : 2px);
     private property <length> split-below: split-transcript.content-y + split-transcript.content-height - split-transcript.visible-height;
+    // Width of the chat area beside the sidebar/panel, and the share the left pane takes.
+    in-out property <float> split-ratio: 0.5;
+    private property <length> split-room: root.width - root.nav-width - root.side-space;
+    private property <length> split-min: min(280px, root.split-room * 0.4);
+    private property <length> split-left: root.split-open && !root.compact
+        ? clamp(root.split-room * root.split-ratio, root.split-min, root.split-room - root.split-min)
+        : root.split-room;
     // Where the list was at the last check; content-y is never positive.
     private property <length> resting-y;
     // Direction of the last wheel step, set from the window's raw events.
@@ -3973,7 +3981,7 @@ export component AppWindow inherits Window {
             opacity: root.page == "" && !root.agents-open ? 1 : 0;
             x: root.nav-width;
             y: 0px;
-            width: root.split-open && !root.compact ? (root.width - root.nav-width - root.side-space) / 2 : root.width - root.nav-width - root.side-space;
+            width: root.split-left;
             height: parent.height;
             background: Theme.panel;
             VerticalLayout {
@@ -8198,9 +8206,9 @@ export component AppWindow inherits Window {
     }
     Rectangle {
         visible: root.signed-in && root.split-open && !root.compact && root.page == "" && !root.agents-open;
-        x: root.nav-width + (root.width - root.nav-width - root.side-space) / 2;
+        x: root.nav-width + root.split-left;
         y: root.inset-top;
-        width: (root.width - root.nav-width - root.side-space) / 2;
+        width: root.split-room - root.split-left;
         height: root.height - root.inset-top - root.inset-bottom;
         background: Theme.panel;
         Rectangle { x: 0px; width: 1px; height: 100%; background: Theme.line; }
@@ -8289,6 +8297,29 @@ export component AppWindow inherits Window {
                 if root.split-streaming: Chip { text: "Stop"; danger: true; clicked => { root.split-stop(); } }
                 if !root.split-streaming: Chip { text: "Send"; primary: true; clicked => { root.split-send(root.split-draft); } }
             }
+        }
+    }
+    // Drags the divider between the chat and the split pane.
+    if root.signed-in && root.split-open && !root.compact && root.page == "" && !root.agents-open: TouchArea {
+        x: root.nav-width + root.split-left - 4px;
+        y: root.inset-top;
+        width: 8px;
+        height: root.height - root.inset-top - root.inset-bottom;
+        mouse-cursor: ew-resize;
+        moved => {
+            if self.pressed {
+                let room = max(1px, root.split-room);
+                let edge = min(280px, room * 0.4);
+                let at = (self.absolute-position.x + self.mouse-x - root.nav-width) / room;
+                root.split-ratio = clamp(at, edge / room, 1.0 - edge / room);
+            }
+        }
+        pointer-event(event) => { if event.kind == PointerEventKind.up { root.split-resized(); } }
+        Rectangle {
+            x: 3px;
+            width: 2px;
+            height: 100%;
+            background: parent.has-hover || parent.pressed ? Theme.accent.with-alpha(0.6) : transparent;
         }
     }
     if Drag.id != "": drag-ghost := Rectangle {

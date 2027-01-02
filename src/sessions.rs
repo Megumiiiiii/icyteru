@@ -397,11 +397,19 @@ pub fn paint_tabs(window: &AppWindow, state: &State) {
 pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender<Command>) {
     window.set_group_chats(state.borrow().settings.grouped);
     window.set_sidebar_width(state.borrow().settings.sidebar.clamp(200.0, 440.0));
+    window.set_split_ratio(state.borrow().settings.split.clamp(0.2, 0.8));
 
     let (weak, shared) = (window.as_weak(), state.clone());
     window.on_sidebar_resized(move || {
         let mut state = shared.borrow_mut();
         state.settings.sidebar = weak.unwrap().get_sidebar_width();
+        let _ = state.settings.save();
+    });
+
+    let (weak, shared) = (window.as_weak(), state.clone());
+    window.on_split_resized(move || {
+        let mut state = shared.borrow_mut();
+        state.settings.split = weak.unwrap().get_split_ratio().clamp(0.2, 0.8);
         let _ = state.settings.save();
     });
 
