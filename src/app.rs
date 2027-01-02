@@ -66,6 +66,7 @@ pub struct State {
     pub rows: Rows,
     selection: Option<Selection>,
     pub sessions: Rc<VecModel<SessionItem>>,
+    pub open_tabs: Vec<String>,
     pub view: View,
     prompt: Option<Arc<Prompt>>,
     prompts: Vec<Arc<Prompt>>,
@@ -168,6 +169,7 @@ pub fn run() -> Result<(), String> {
         rows: Rows::default(),
         selection: None,
         sessions: Rc::new(VecModel::default()),
+        open_tabs: vec![],
         view: View::default(),
         prompt: None,
         prompts: vec![],
@@ -361,7 +363,7 @@ fn watch_window(window: &AppWindow, state: &Shared, selection: Selection, keeper
                         slint::Timer::single_shot(Duration::from_millis(50), move || {
                             let Some(window) = weak.upgrade() else { return };
                             if !window.global::<Drag>().get_id().is_empty() {
-                                window.invoke_session_dropped(false);
+                                window.invoke_session_dropped(0);
                             }
                         });
                     }
@@ -839,6 +841,23 @@ fn paint(window: &AppWindow, shared: &Rc<RefCell<State>>, view: View) {
     pet::update(window, &mut state, &previous);
     artifact::update(window, &mut state, &previous);
     browse::update(window, &mut state, &previous);
+    if state.view.profile != previous.profile {
+        state.open_tabs.clear();
+    }
+    if !state.open_tabs.is_empty()
+        && !state.view.active.is_empty()
+        && !state.open_tabs.iter().any(|id| id == &state.view.active)
+    {
+        let active = state.view.active.clone();
+        state.open_tabs.push(active);
+    }
+    if state.view.profile != previous.profile
+        || state.view.active != previous.active
+        || state.view.streaming != previous.streaming
+        || !Arc::ptr_eq(&state.view.sessions, &previous.sessions)
+    {
+        sessions::paint_tabs(window, &state);
+    }
     if state.view.usage != previous.usage || state.view.active != previous.active {
         usage::paint(window, &state.view);
     }

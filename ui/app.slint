@@ -48,6 +48,7 @@ export struct Row {
 }
 
 export struct SessionItem { id: string, title: string, detail: string, active: bool, running: bool, pinned: bool, header: bool, open: bool, below: bool, threads: int }
+export struct TabItem { id: string, title: string, active: bool, running: bool }
 
 export struct ProfileItem { name: string, label: string, detail: string, initial: string, picture: image, has-picture: bool, current: bool, pinned: bool, hidden: bool }
 
@@ -3521,7 +3522,11 @@ export component AppWindow inherits Window {
     changed tune-shown => { if !self.tune-shown { root.tune-name = ""; root.tune-closed(); } }
     callback sidebar-resized;
     // Whether the dragged chat was let go over the composer.
-    callback session-dropped(bool);
+    callback session-dropped(int);
+    in property <[TabItem]> open-tabs;
+    callback tab-select(string);
+    callback tab-close(string);
+    callback tab-new;
     in property <[SessionItem]> sessions;
     in property <[Row]> rows;
     in property <image> background-image;
@@ -3946,7 +3951,7 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 // Its width comes from the window alone; the gutter is made from that.
                 x: 0px;
-                HorizontalLayout {
+                chat-header := HorizontalLayout {
                     padding: 12px;
                     padding-left: root.compact ? 12px : 20px;
                     padding-right: root.compact ? 12px : 20px;
@@ -3969,6 +3974,87 @@ export component AppWindow inherits Window {
                         current: root.side-open;
                         commands: "M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M14 4 V20";
                         clicked => { root.side-toggle(); }
+                    }
+                }
+                if root.open-tabs.length > 1 || (Drag.id != "" && !root.compact): Rectangle {
+                    private property <bool> drag-over-tabs: Drag.id != "" && Drag.x > root.nav-width && Drag.y <= chat-header.absolute-position.y + chat-header.height + 44px;
+                    height: 36px;
+                    background: drag-over-tabs ? Theme.accent.with-alpha(0.12) : Theme.panel;
+                    border-width: drag-over-tabs ? 1px : 0px;
+                    border-color: Theme.accent;
+                    HorizontalLayout {
+                        padding-left: root.compact ? 12px : 20px;
+                        padding-right: root.compact ? 12px : 20px;
+                        spacing: 6px;
+                        alignment: start;
+                        for tab in root.open-tabs: Rectangle {
+                            height: 26px;
+                            min-width: 84px;
+                            max-width: 220px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: tab.active ? Theme.accent.with-alpha(0.65) : Theme.line;
+                            background: tab.active ? Theme.card : (tab-touch.has-hover ? Theme.card.with-alpha(0.65) : transparent);
+                            HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 4px;
+                                spacing: 5px;
+                                alignment: start;
+                                tab-touch := TouchArea {
+                                    horizontal-stretch: 1;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.tab-select(tab.id); }
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        alignment: start;
+                                        if tab.running: Rectangle {
+                                            width: 6px;
+                                            height: 6px;
+                                            border-radius: 3px;
+                                            background: Theme.accent;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                        Text {
+                                            min-width: 0px;
+                                            text: tab.title;
+                                            color: tab.active ? Theme.ink : Theme.muted;
+                                            font-size: 12px;
+                                            font-weight: tab.active ? 600 : 400;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                TouchArea {
+                                    width: 18px;
+                                    height: 18px;
+                                    y: (parent.height - self.height) / 2;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.tab-close(tab.id); }
+                                    Text { text: "×"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                        if root.open-tabs.length <= 1 && Drag.id != "": Rectangle {
+                            height: 24px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.accent.with-alpha(0.7);
+                            background: Theme.accent.with-alpha(0.14);
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text { text: "Drop to open tab"; color: Theme.ink; font-size: 11.5px; font-weight: 500; vertical-alignment: center; }
+                            }
+                        }
+                        TouchArea {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            mouse-cursor: pointer;
+                            clicked => { root.tab-new(); }
+                            Text { text: "+"; color: Theme.muted; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+                        }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
@@ -4757,7 +4843,13 @@ export component AppWindow inherits Window {
                         compact: root.compact;
                         editing: !item.header && item.id == root.renaming;
                         clicked => { if item.header { root.toggle-group(item.title); } else { if root.renaming != "" { root.renamed(root.renaming, ""); } root.page = ""; root.drawer-open = false; root.open-session(item.id); } }
-                        dropped => { root.session-dropped(Drag.x > root.nav-width && Drag.y >= composer-area.absolute-position.y); }
+                        dropped => {
+                            root.session-dropped(
+                                Drag.x > root.nav-width && Drag.y >= composer-area.absolute-position.y ? 1
+                                : Drag.x > root.nav-width && Drag.y <= chat-header.absolute-position.y + chat-header.height + 44px ? 2
+                                : 0
+                            );
+                        }
                         menu => { root.ask(false); Pointer.target("session", item.id); }
                         renamed(title) => { root.renamed(item.id, title); }
                         fold => { root.toggle-group("thread:" + item.id); }
@@ -8069,19 +8161,27 @@ export component AppWindow inherits Window {
     }
     if Drag.id != "": drag-ghost := Rectangle {
         private property <bool> over-composer: Drag.x > root.nav-width && Drag.y >= composer-area.absolute-position.y;
+        private property <bool> over-tabs: !over-composer && Drag.x > root.nav-width && Drag.y <= chat-header.absolute-position.y + chat-header.height + 44px;
         x: min(Drag.x + 12px, root.width - self.width - 8px);
         y: min(Drag.y + 8px, root.height - self.height - 8px);
         width: min(260px, ghost.preferred-width);
         height: 32px;
         border-radius: 10px;
         border-width: 1px;
-        border-color: over-composer ? Theme.accent : Theme.line;
+        border-color: over-composer || over-tabs ? Theme.accent : Theme.line;
         background: Theme.solid;
         clip: true;
         ghost := HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
-            Text { min-width: 0px; text: drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title; color: Theme.ink; font-size: 12.5px; overflow: elide; vertical-alignment: center; }
+            Text {
+                min-width: 0px;
+                text: drag-ghost.over-tabs ? "Open tab: " + Drag.title : drag-ghost.over-composer ? "Mention: " + Drag.title : Drag.title;
+                color: Theme.ink;
+                font-size: 12.5px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
         }
     }
     private property <length> rested-y;

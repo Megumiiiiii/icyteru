@@ -13,7 +13,7 @@ use crate::{
     settings::Settings,
     threads,
     transcript::{Message, Role, Transcript},
-    ui::{AppWindow, Drag, ProfileItem, SessionItem},
+    ui::{AppWindow, Drag, ProfileItem, SessionItem, TabItem},
 };
 
 const GROUPS: [&str; 9] =
@@ -375,6 +375,30 @@ impl Secrets {
     }
 }
 
+pub fn paint_tabs(window: &AppWindow, state: &State) {
+    let items: Vec<TabItem> = state
+        .open_tabs
+        .iter()
+        .map(|id| {
+            let row = state.view.sessions.iter().find(|s| s.id == *id);
+            let title = row
+                .map(|s| s.title.as_str())
+                .filter(|t| !t.is_empty())
+                .or_else(|| (state.view.active == *id).then_some(state.view.title.as_str()))
+                .unwrap_or("Chat");
+            let running = row.is_some_and(|s| s.running)
+                || (state.view.active == *id && state.view.streaming);
+            TabItem {
+                id: id.as_str().into(),
+                title: title.into(),
+                active: state.view.active == *id,
+                running,
+            }
+        })
+        .collect();
+    window.set_open_tabs(Rc::new(VecModel::from(items)).into());
+}
+
 pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender<Command>) {
     window.set_group_chats(state.borrow().settings.grouped);
     window.set_sidebar_width(state.borrow().settings.sidebar.clamp(200.0, 440.0));
@@ -386,23 +410,72 @@ pub fn wire(window: &AppWindow, state: &Shared, commands: &mpsc::UnboundedSender
         let _ = state.settings.save();
     });
 
-    let (weak, shared) = (window.as_weak(), state.clone());
-    window.on_session_dropped(move |on_composer| {
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_session_dropped(move |zone| {
         let window = weak.unwrap();
         let drag = window.global::<Drag>();
         let (id, over, after) = (drag.get_id(), drag.get_over(), drag.get_after());
         drag.set_id("".into());
         drag.set_over("".into());
-        if on_composer {
+        if zone == 1 {
             return composer::mention(&window, &shared, &id);
         }
         let mut state = shared.borrow_mut();
+        if zone == 2 && !id.is_empty() {
+            if !state.view.active.is_empty()
+                && !state.open_tabs.iter().any(|t| t == &state.view.active)
+            {
+                let active = state.view.active.clone();
+                state.open_tabs.push(active);
+            }
+            if !state.open_tabs.iter().any(|t| t == id.as_str()) {
+                state.open_tabs.push(id.to_string());
+            }
+            paint_tabs(&window, &state);
+            let _ = tx.send(Command::Open(id.to_string()));
+            return;
+        }
         if !over.is_empty() {
             let sessions = state.view.sessions.clone();
             move_pin(&mut state.settings, &sessions, &id, &over, after);
             let _ = state.settings.save();
         }
         paint(&window, &state);
+    });
+
+    let (shared, tx) = (state.clone(), commands.clone());
+    window.on_tab_select(move |id| {
+        let active = shared.borrow().view.active.clone();
+        if !id.is_empty() && id.as_str() != active {
+            let _ = tx.send(Command::Open(id.to_string()));
+        }
+    });
+
+    let (weak, shared, tx) = (window.as_weak(), state.clone(), commands.clone());
+    window.on_tab_close(move |id| {
+        let window = weak.unwrap();
+        let mut state = shared.borrow_mut();
+        let Some(pos) = state.open_tabs.iter().position(|t| t == id.as_str()) else { return };
+        let closing_active = state.view.active == id.as_str();
+        state.open_tabs.remove(pos);
+        let next = if closing_active && !state.open_tabs.is_empty() {
+            let idx = pos.min(state.open_tabs.len() - 1);
+            Some(state.open_tabs[idx].clone())
+        } else {
+            None
+        };
+        if state.open_tabs.len() <= 1 {
+            state.open_tabs.clear();
+        }
+        paint_tabs(&window, &state);
+        if let Some(target) = next {
+            let _ = tx.send(Command::Open(target));
+        }
+    });
+
+    let tx = commands.clone();
+    window.on_tab_new(move || {
+        let _ = tx.send(Command::NewChat);
     });
 
     let (shared, tx) = (state.clone(), commands.clone());
